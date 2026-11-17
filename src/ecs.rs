@@ -236,6 +236,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 .run_if(on_timer(CLOSED_WINDOW_CHECK_FREQ)),
             systems::auto_discover_unmanaged_focused_windows,
             systems::retry_front_switch,
+            triggers::recheck_float_rules,
         )
             .in_set(UpdateSet::Events),
     );
@@ -357,6 +358,7 @@ pub fn register_triggers(app: &mut bevy::app::App) {
             .run_if(autofill::fill_inputs_changed),
     );
     app.add_observer(triggers::window_unmanaged_trigger)
+        .add_observer(triggers::pad_managed_window)
         .add_observer(triggers::window_managed_trigger)
         .add_observer(triggers::window_minimized_trigger)
         .add_observer(triggers::spawn_window_trigger)
@@ -578,6 +580,18 @@ impl Timeout {
             on_expire: None,
         });
     }
+}
+
+/// Re-checks the window rule that floated a window on spawn because its
+/// full-screen button read as disabled. Chromium apps disable that button on a
+/// window torn off a tab strip until the tab is dropped, so the rule is asked
+/// again once the mouse button comes up. Lives on its own entity, with a
+/// [`Timeout`] bounding how long the window is watched.
+#[derive(Component)]
+pub struct FloatRuleRecheck {
+    pub window: Entity,
+    /// Until when, after the latest mouse-up, the rule is re-checked each frame.
+    pub settle_until: Option<Duration>,
 }
 
 /// Component used as a retry mechanism for stray focus events that arrive before the target window is fully created.

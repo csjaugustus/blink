@@ -11,7 +11,7 @@ use crate::events::{DestroySource, Event};
 use crate::manager::app::MockApplicationApi;
 use crate::manager::{
     Application, Display, MockProcessApi, MockWindowApi, MockWindowManagerApi, Origin, Size,
-    Window, origin_from, origin_to,
+    Window, WindowPadding, origin_from, origin_to,
 };
 use crate::platform::{Modifiers, Pid, ProcessSerialNumber, WinID, WorkspaceId};
 
@@ -46,6 +46,9 @@ pub(crate) struct MockWindowData {
     pub(crate) border_radius: Option<f64>,
     pub(crate) horizontal_padding: i32,
     pub(crate) vertical_padding: i32,
+    /// The last (horizontal, vertical) padding fih set, kept apart from the
+    /// fields above so frames in existing tests are unaffected.
+    pub(crate) requested_padding: (i32, i32),
     pub(crate) child_role: bool,
 }
 
@@ -67,6 +70,7 @@ impl Default for MockWindowData {
             border_radius: None,
             horizontal_padding: 0,
             vertical_padding: 0,
+            requested_padding: (0, 0),
             child_role: false,
         }
     }
@@ -293,6 +297,16 @@ impl MockState {
     }
 
     // --- State Mutation Methods ---
+
+    /// The last (horizontal, vertical) padding fih set on the window.
+    pub fn requested_padding(&self, id: WinID) -> (i32, i32) {
+        self.inner
+            .force_read()
+            .windows
+            .get(&id)
+            .map(|w| w.requested_padding)
+            .unwrap_or_default()
+    }
 
     pub fn update_window<F>(&self, id: WinID, f: F)
     where
@@ -678,7 +692,13 @@ impl MockState {
             .returning(move |_psn, _focused, _focused_psn| {
                 s.set_focused_window(id);
             });
-        mw.expect_set_padding().return_const(());
+        let s = self.clone();
+        mw.expect_set_padding().returning(move |padding| {
+            s.update_window(id, |w| match padding {
+                WindowPadding::Vertical(padding) => w.requested_padding.1 = padding,
+                WindowPadding::Horizontal(padding) => w.requested_padding.0 = padding,
+            });
+        });
 
         Window::new(Box::new(mw))
     }

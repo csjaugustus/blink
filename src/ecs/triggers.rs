@@ -7,6 +7,7 @@ use bevy::ecs::observer::On;
 use bevy::ecs::query::{Added, Has, With, Without};
 use bevy::ecs::system::{Commands, NonSendMut, ParamSet, Populated, Query, Res, ResMut, Single};
 use bevy::math::IRect;
+use bevy::time::Time;
 use notify::event::{DataChange, MetadataKind, ModifyKind};
 use notify::{EventKind, Watcher};
 use std::cmp::Ordering;
@@ -14,9 +15,9 @@ use std::time::Duration;
 use tracing::{Level, debug, error, info, instrument, trace, warn};
 
 use super::{
-    ActiveDisplayMarker, BProcess, FocusedMarker, FreshMarker, MissionControlActive,
-    PreviousManagedStrip, RetryFrontSwitch, SpawnWindowTrigger, StrayFocusEvent, SystemTheme,
-    Timeout, Unmanaged,
+    ActiveDisplayMarker, BProcess, FloatRuleRecheck, FocusedMarker, FreshMarker,
+    MissionControlActive, PreviousManagedStrip, RetryFrontSwitch, SpawnWindowTrigger,
+    StrayFocusEvent, SystemTheme, Timeout, Unmanaged,
 };
 use crate::config::Config;
 use crate::ecs::autofill::WidthIntent;
@@ -30,7 +31,7 @@ use crate::ecs::{
     MinimizedFromFloating, Position, ResizeMarker, RestoreWindowState, Scrolling,
     SendMessageTrigger, SpawnCommandsExt, VerifyWindowPosition, WidthRatio, WindowProperties,
 };
-use crate::events::{DestroySource, Event};
+use crate::events::{DestroySource, Event, InputEvent};
 use crate::manager::{
     Application, Display, Origin, Process, Size, Window, WindowManager, WindowPadding,
     forget_enhanced_ui_state,
@@ -1205,10 +1206,7 @@ pub(super) fn apply_window_defaults(
             }
             continue;
         }
-        let vpadding = properties.vertical_padding();
-        let hpadding = properties.horizontal_padding();
-        window.set_padding(WindowPadding::Vertical(vpadding.clamp(0, 50)));
-        window.set_padding(WindowPadding::Horizontal(hpadding.clamp(0, 50)));
+        apply_rule_padding(window, &properties);
         let display_width = f64::from(active_display.bounds().width());
         if let Ok(frame) = window.update_frame() {
             position.0 = frame.min;
@@ -1233,6 +1231,143 @@ pub(super) fn apply_window_defaults(
             }
         }
     }
+}
+
+/// Gives a tiled window the padding its window rules ask for. Floating windows
+/// get none.
+fn apply_rule_padding(window: &mut Window, properties: &WindowProperties) {
+    let vpadding = properties.vertical_padding();
+    let hpadding = properties.horizontal_padding();
+    window.set_padding(WindowPadding::Vertical(vpadding.clamp(0, 50)));
+    window.set_padding(WindowPadding::Horizontal(hpadding.clamp(0, 50)));
+}
+
+/// How long after a mouse-up a [`FloatRuleRecheck`] keeps asking the rule
+/// again: the app has to see the release and re-enable its button first.
+const FLOAT_RULE_SETTLE: Duration = Duration::from_secs(2);
+/// How long a window floated over a disabled full-screen button is watched.
+/// Long enough to outlast a tab drag.
+const FLOAT_RULE_WATCH: Duration = Duration::from_secs(60);
+
+/// Tiles a window that a rule floated on spawn only because its full-screen
+/// button read as disabled, once that no longer holds.
+///
+/// Chromium apps (Edge, Chrome, ...) disable the button on a window torn off a
+/// tab strip while the tab is still being dragged, so a `fullscreenable =
+/// false` rule floated every such window for good. After each mouse-up the
+/// rule is asked again for a short while; if it no longer floats the window,
+/// the window joins the strip where it was dropped.
+pub(super) fn recheck_float_rules(
+    mut messages: MessageReader<InputEvent>,
+    rechecks: Populated<(Entity, &mut FloatRuleRecheck)>,
+    windows: Query<(&Window, &ChildOf, Option<&Unmanaged>)>,
+    apps: Query<&Application>,
+    config: Res<Config>,
+    clock: Res<Time>,
+    mut commands: Commands,
+) {
+    let released = messages
+        .read()
+        .any(|InputEvent(event)| matches!(event, Event::MouseUp { .. }));
+    let now = clock.elapsed();
+
+    for (recheck_entity, mut recheck) in rechecks {
+        let window_entity = recheck.window;
+        let done = |commands: &mut Commands| {
+            if let Ok(mut entity_commands) = commands.get_entity(recheck_entity) {
+                entity_commands.try_despawn();
+            }
+        };
+        let Ok((window, child, unmanaged)) = windows.get(window_entity) else {
+            done(&mut commands);
+            continue;
+        };
+        // Gone from floating some other way: tiled by hand, or minimized.
+        if !matches!(unmanaged, Some(Unmanaged::Floating)) {
+            done(&mut commands);
+            continue;
+        }
+
+        if released {
+            recheck.settle_until = Some(now + FLOAT_RULE_SETTLE);
+        }
+        let Some(until) = recheck.settle_until else {
+            continue;
+        };
+        if now > until {
+            recheck.settle_until = None;
+            continue;
+        }
+
+        let Ok(app) = apps.get(child.parent()) else {
+            continue;
+        };
+        if WindowProperties::new(app, window, &config).floating() {
+            continue;
+        }
+
+        debug!(
+            "window {} no longer matches a floating rule, tiling it",
+            window.id()
+        );
+        // `pad_managed_window` gives it the padding it spawned without.
+        if let Ok(mut entity_commands) = commands.get_entity(window_entity) {
+            entity_commands.try_remove::<Unmanaged>();
+        }
+        done(&mut commands);
+    }
+}
+
+/// Gives a window going from floating back to tiled the padding its rules ask
+/// for. A window that spawned floating never got any in
+/// [`apply_window_defaults`], so without this a window tiled by hand, or by
+/// [`recheck_float_rules`], sits flush against its neighbours.
+pub(super) fn pad_managed_window(
+    trigger: On<Remove, Unmanaged>,
+    mut windows: Query<(&mut Window, &mut Position, &mut Bounds, &ChildOf)>,
+    apps: Query<&Application>,
+    config: Res<Config>,
+    initializing: Option<Res<Initializing>>,
+) {
+    if initializing.is_some() {
+        return;
+    }
+    let Ok((mut window, mut position, mut bounds, child)) = windows.get_mut(trigger.event().entity)
+    else {
+        return;
+    };
+    let Ok(app) = apps.get(child.parent()) else {
+        return;
+    };
+    let properties = WindowProperties::new(app, &window, &config);
+    let vpadding = properties.vertical_padding().clamp(0, 50);
+    let hpadding = properties.horizontal_padding().clamp(0, 50);
+    // Back from minimized or hidden it was tiled before, and already padded.
+    if window.vertical_padding() == vpadding && window.horizontal_padding() == hpadding {
+        return;
+    }
+    apply_rule_padding(&mut window, &properties);
+    // Also fails when the window is being destroyed, which is fine.
+    if let Ok(frame) = window.update_frame() {
+        position.0 = frame.min;
+        bounds.0 = frame.size();
+    }
+}
+
+/// A disabled full-screen button may only mean a tab is still being dragged
+/// out of this window: ask the floating rule again after the drop.
+fn watch_float_rule(window: &Window, entity: Entity, commands: &mut Commands) {
+    if !matches!(window.fullscreenable(), Ok(false)) {
+        return;
+    }
+    let timeout = Timeout::new(FLOAT_RULE_WATCH, None, commands);
+    commands.spawn((
+        FloatRuleRecheck {
+            window: entity,
+            settle_until: None,
+        },
+        timeout,
+    ));
 }
 
 #[instrument(level = Level::DEBUG, skip_all)]
@@ -1284,6 +1419,9 @@ pub(super) fn apply_window_positions(
             if let Ok(mut entity_commands) = ctx.commands.get_entity(entity) {
                 // Avoid managing window if it's floating.
                 entity_commands.try_insert(Unmanaged::Floating);
+            }
+            if initializing.is_none() {
+                watch_float_rule(window, entity, &mut ctx.commands);
             }
             continue;
         }

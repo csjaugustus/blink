@@ -309,8 +309,8 @@ pub trait WindowApi: Send + Sync {
     /// [`Self::is_alive`] for that.
     fn role(&self) -> Result<String>;
     fn subrole(&self) -> Result<String>;
-    /// Whether the window has an enabled full-screen title-bar button. Cached
-    /// after the first successful read.
+    /// Whether the window has an enabled full-screen title-bar button. Only a
+    /// `true` read is cached; a `false` one is read again next time.
     fn fullscreenable(&self) -> Result<bool>;
     /// Whether the window's AX element still answers. Always a fresh
     /// cross-process read, never cached.
@@ -415,8 +415,10 @@ pub struct WindowOS {
     /// Never caches `AXUnknown`: some apps report it briefly while a window
     /// is still being created.
     subrole: OnceLock<String>,
-    /// Whether the full-screen button is present and enabled, cached like `role`.
-    fullscreenable: OnceLock<bool>,
+    /// Set once the full-screen button has been seen enabled. Never caches a
+    /// disabled one: Chromium apps disable it on a window torn off a tab strip
+    /// until the tab is dropped.
+    fullscreenable: OnceLock<()>,
 }
 
 impl WindowOS {
@@ -763,11 +765,13 @@ impl WindowApi for WindowOS {
     }
 
     fn fullscreenable(&self) -> Result<bool> {
-        if let Some(fullscreenable) = self.fullscreenable.get() {
-            return Ok(*fullscreenable);
+        if self.fullscreenable.get().is_some() {
+            return Ok(true);
         }
         let fullscreenable = self.ax_element.fullscreenable()?;
-        let _ = self.fullscreenable.set(fullscreenable);
+        if fullscreenable {
+            let _ = self.fullscreenable.set(());
+        }
         Ok(fullscreenable)
     }
 

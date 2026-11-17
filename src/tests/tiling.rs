@@ -970,6 +970,128 @@ floating = true
         .run(commands);
 }
 
+fn tick() -> Event {
+    Event::Command {
+        command: Command::PrintState,
+    }
+}
+
+fn utility_rule_config() -> Config {
+    Config::try_from(
+        r#"
+[options]
+
+[bindings]
+
+[windows.utility]
+title = ".*"
+fullscreenable = false
+floating = true
+"#,
+    )
+    .expect("config should parse")
+}
+
+fn floating_rule_state(world: &mut World, id: crate::platform::WinID) -> (bool, bool) {
+    let entity = find_window_entity(id, world);
+    let floating = matches!(
+        world.entity(entity).get::<crate::ecs::Unmanaged>(),
+        Some(crate::ecs::Unmanaged::Floating)
+    );
+    let tiled = world
+        .query::<&LayoutStrip>()
+        .iter(world)
+        .any(|strip| strip.contains(entity));
+    (floating, tiled)
+}
+
+fn release_mouse(world: &mut World) {
+    world.write_message(Event::MouseUp {
+        point: objc2_core_foundation::CGPoint::new(0.0, 0.0),
+        modifiers: crate::platform::Modifiers::empty(),
+    });
+}
+
+/// A window torn off a Chromium tab strip shows a disabled full-screen button
+/// until the tab is dropped, so a `fullscreenable = false` rule floats it on
+/// spawn. Once the button is enabled after the mouse-up, it joins the strip.
+#[test]
+fn torn_off_tab_window_tiles_after_the_drop() {
+    TestHarness::new()
+        .with_config(utility_rule_config())
+        .with_windows(1)
+        .on_iteration(0, |world, state| {
+            let frame = IRect::new(0, 0, TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT);
+            let window = state.spawn_window(TEST_PROCESS_ID, TEST_WORKSPACE_ID, 1, frame);
+            state.update_window(1, |window| window.fullscreenable = false);
+            world.trigger(SpawnWindowTrigger(vec![window]));
+        })
+        .on_iteration(1, |world, _state| {
+            assert_eq!(
+                floating_rule_state(world, 1),
+                (true, false),
+                "mid-drag, the rule floats it"
+            );
+            // Released before the app re-enables the button.
+            release_mouse(world);
+        })
+        .on_iteration(2, |world, state| {
+            assert_eq!(floating_rule_state(world, 1), (true, false));
+            state.update_window(1, |window| window.fullscreenable = true);
+        })
+        .on_iteration(3, |world, _state| {
+            assert_eq!(
+                floating_rule_state(world, 1),
+                (false, true),
+                "after the drop it tiles"
+            );
+        })
+        .run(vec![tick(), tick(), tick(), tick()]);
+}
+
+/// A window that really has no full-screen button keeps floating however
+/// often the mouse comes up.
+#[test]
+fn utility_window_keeps_floating_after_a_mouse_up() {
+    TestHarness::new()
+        .with_config(utility_rule_config())
+        .with_windows(1)
+        .on_iteration(0, |world, state| {
+            let frame = IRect::new(0, 0, TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT);
+            let window = state.spawn_window(TEST_PROCESS_ID, TEST_WORKSPACE_ID, 1, frame);
+            state.update_window(1, |window| window.fullscreenable = false);
+            world.trigger(SpawnWindowTrigger(vec![window]));
+        })
+        .on_iteration(1, |world, _state| release_mouse(world))
+        .on_iteration(2, |world, _state| {
+            assert_eq!(floating_rule_state(world, 1), (true, false));
+        })
+        .run(vec![tick(), tick(), tick()]);
+}
+
+/// A window floated by the rule and then tiled by hand is left alone.
+#[test]
+fn hand_tiled_utility_window_is_not_rechecked() {
+    TestHarness::new()
+        .with_config(utility_rule_config())
+        .with_windows(1)
+        .on_iteration(0, |world, state| {
+            let frame = IRect::new(0, 0, TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT);
+            let window = state.spawn_window(TEST_PROCESS_ID, TEST_WORKSPACE_ID, 1, frame);
+            state.update_window(1, |window| window.fullscreenable = false);
+            world.trigger(SpawnWindowTrigger(vec![window]));
+        })
+        .on_iteration(1, |world, _state| {
+            let entity = find_window_entity(1, world);
+            world.entity_mut(entity).remove::<crate::ecs::Unmanaged>();
+        })
+        .on_iteration(2, |world, _state| {
+            let mut rechecks = world.query::<&crate::ecs::FloatRuleRecheck>();
+            assert_eq!(rechecks.iter(world).count(), 0);
+        })
+        .run(vec![tick(), tick(), tick()]);
+}
+
 /// Regression test: during startup (`Initializing`), `apply_window_defaults` and
 /// `apply_window_positions` must classify floating windows as `Unmanaged::Floating`
 /// *before* `finish_setup` populates the workspace strip and selects the initial
@@ -1621,4 +1743,55 @@ fn a_window_made_full_on_purpose_keeps_its_width() {
         [width(&mut harness, 0), width(&mut harness, 1)],
         [half, half]
     );
+}
+
+/// A window that spawned floating never got the rule padding; tiling it by
+/// hand gives it the same gaps as its neighbours.
+#[test]
+fn hand_tiled_floating_window_gets_rule_padding() {
+    let config = Config::try_from(
+        r#"
+[options]
+
+[bindings]
+
+[windows.gaps]
+title = ".*"
+horizontal_padding = 4
+vertical_padding = 4
+
+[windows.utility]
+title = ".*"
+fullscreenable = false
+floating = true
+"#,
+    )
+    .expect("config should parse");
+
+    TestHarness::new()
+        .with_config(config)
+        .with_windows(2)
+        .with_window(1, |window| window.fullscreenable = false)
+        .on_iteration(0, move |world, state| {
+            assert_eq!(floating_rule_state(world, 1), (true, false));
+            assert_eq!(
+                state.requested_padding(1),
+                (0, 0),
+                "floating windows get none"
+            );
+            assert_eq!(state.requested_padding(0), (4, 4));
+            state.focus_window(1);
+        })
+        .on_iteration(1, |world, _state| crate::assert_focused!(world, 1))
+        .on_iteration(2, move |world, state| {
+            assert_eq!(floating_rule_state(world, 1), (false, true));
+            assert_eq!(state.requested_padding(1), (4, 4), "tiled, it is padded");
+        })
+        .run(vec![
+            tick(),
+            tick(),
+            Event::Command {
+                command: Command::Window(Operation::Manage),
+            },
+        ]);
 }
