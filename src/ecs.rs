@@ -488,18 +488,14 @@ pub struct FullWidthMarker {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct StripPinBasis(pub i32);
 
-/// A column narrowed to fit beside a pinned window, and the width it had
-/// before, so unpinning gives it back.
+/// A window kept narrower than it wants by a pin, and the width it wants.
 #[derive(Component, Clone, Copy, Debug)]
-pub struct ShrunkForPin {
-    pub width: i32,
-}
-
-/// A column squeezed to let the focused window sit beside a pin without
-/// leaving part of the screen empty, and the width it goes back to.
-#[derive(Component, Clone, Copy, Debug)]
-pub struct GaveWayToPin {
-    pub width: i32,
+pub struct PinnedWidth {
+    /// What it gets back once no pin is in the way.
+    pub wanted: i32,
+    /// Squeezed for the focused window, so it regrows as soon as that is over.
+    /// Otherwise it is only too wide for the space a pin leaves.
+    pub giving_way: bool,
 }
 
 /// Enum component indicating the unmanaged state of a window.

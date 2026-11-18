@@ -608,6 +608,45 @@ fn a_window_that_gave_way_gets_its_width_back_when_the_pin_goes() {
 }
 
 #[test]
+fn a_full_width_window_that_gave_way_is_full_width_again_when_the_pin_goes() {
+    use crate::commands::ResizeDirection;
+    let config = Config::try_from("[options]\n[columns]\nbuiltin = 3\nexternal = 3\n[bindings]\n")
+        .expect("config should parse");
+    let mut harness = TestHarness::new().with_config(config).with_windows(3);
+    harness.advance(std::time::Duration::from_millis(500));
+    for operation in [
+        Operation::Focus(Direction::Nth(2)),
+        Operation::Resize(ResizeDirection::Shrink),
+        Operation::Focus(Direction::Nth(1)),
+        Operation::Resize(ResizeDirection::Grow),
+        Operation::Resize(ResizeDirection::Grow),
+        Operation::Focus(Direction::First),
+        Operation::Pin,
+        Operation::Focus(Direction::East),
+    ] {
+        step(&mut harness, operation);
+    }
+    assert_eq!(frame(harness.world(), 1).width(), TWO_THIRDS);
+
+    step(&mut harness, Operation::Focus(Direction::East));
+    assert!((frame(harness.world(), 1).width() - THIRD).abs() <= 2);
+    step(&mut harness, Operation::Focus(Direction::West));
+    assert_eq!(frame(harness.world(), 1).width(), TWO_THIRDS);
+    step(&mut harness, Operation::Focus(Direction::East));
+
+    harness.mock_state.os_vanish_window(0);
+    harness
+        .app
+        .world_mut()
+        .write_message(Event::WindowDestroyed {
+            window_id: 0,
+            source: DestroySource::SpaceNotification,
+        });
+    harness.advance(std::time::Duration::from_millis(500));
+    assert_eq!(frame(harness.world(), 1).width(), TEST_DISPLAY_WIDTH);
+}
+
+#[test]
 fn pinning_to_the_right_is_gone() {
     assert!(crate::config::parse_command(&["window", "pin", "left"]).is_ok());
     assert!(crate::config::parse_command(&["window", "pin", "right"]).is_err());

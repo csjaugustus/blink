@@ -28,9 +28,9 @@ use crate::ecs::params::{ActiveDisplay, ActiveDisplayMut, Windows};
 use crate::ecs::scroll::{PageFocusRequest, PageGestureState, PageInFlight};
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, DockPosition, FocusedMarker,
-    FullWidthMarker, GaveWayToPin, ManualStripOffset, NativeFullscreenMarker, Position,
-    RaiseWindow, RepositionMarker, SelectedVirtualMarker, SendMessageTrigger, SpawnCommandsExt,
-    Timeout, Unmanaged,
+    FullWidthMarker, ManualStripOffset, NativeFullscreenMarker, PinnedWidth, Position, RaiseWindow,
+    RepositionMarker, SelectedVirtualMarker, SendMessageTrigger, SpawnCommandsExt, Timeout,
+    Unmanaged,
 };
 use crate::events::Event;
 use crate::manager::{Application, Display, Origin, Size, Window, WindowManager, origin_from};
@@ -1813,7 +1813,7 @@ fn strip_columns_and_widths(
             // and go, with no earlier width left to go back to.
             if let Ok(mut cmds) = commands.get_entity(entity) {
                 cmds.try_insert(WidthIntent::Fill);
-                cmds.try_remove::<GaveWayToPin>();
+                cmds.try_remove::<PinnedWidth>();
             }
         }
     }

@@ -18,9 +18,9 @@ use crate::ecs::columns::ColumnChoices;
 use crate::ecs::params::Windows;
 use crate::ecs::workspace::{PreviousStripPosition, SnapStripMarker};
 use crate::ecs::{
-    ActiveWorkspaceMarker, Bounds, DockPosition, EnsureVisibleMarker, FocusedMarker, GaveWayToPin,
-    Initializing, LayoutPosition, ManualStripOffset, Position, RepositionMarker,
-    ReshuffleAroundMarker, ResizeMarker, Scrolling, ShrunkForPin, SpawnCommandsExt, StripPinBasis,
+    ActiveWorkspaceMarker, Bounds, DockPosition, EnsureVisibleMarker, FocusedMarker, Initializing,
+    LayoutPosition, ManualStripOffset, PinnedWidth, Position, RepositionMarker,
+    ReshuffleAroundMarker, ResizeMarker, Scrolling, SpawnCommandsExt, StripPinBasis,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window};
@@ -247,29 +247,29 @@ fn pinned_viewport_may_change(
 fn sync_pinned_viewport(
     strips: PinSyncStrips,
     mut displays: Query<(&mut Display, Option<&DockPosition>)>,
-    shrunk: Query<&ShrunkForPin>,
-    gave_way: Query<(Entity, &GaveWayToPin)>,
+    pinned_widths: Query<(Entity, &PinnedWidth)>,
     windows: Windows,
     choices: Res<ColumnChoices>,
     config: Res<Config>,
     mut commands: Commands,
 ) {
-    // With no pin beside it any more, a window that gave way takes its width
-    // back; one also narrowed by the pin gets that width below instead.
-    for (entity, gave) in &gave_way {
-        let beside_pin = strips
-            .iter()
-            .any(|(_, strip, ..)| strip.pinned().is_some() && strip.contains(entity));
-        if beside_pin {
+    // With no pin beside it any more, a window takes its width back.
+    for (entity, pinned_width) in &pinned_widths {
+        let strip = strips.iter().find(|(_, strip, ..)| strip.contains(entity));
+        if strip.is_some_and(|(_, strip, ..)| strip.pinned().is_some()) {
             continue;
         }
-        if !shrunk.contains(entity)
-            && let Some(size) = windows.size(entity)
-        {
-            commands.resize_entity(entity, size.with_x(gave.width));
+        let edge_width = strip
+            .and_then(|(.., child_of, _, _)| displays.get(child_of.parent()).ok())
+            .map(|(display, dock)| display.edge_bounds(dock, &config).width());
+        if let Some(size) = windows.size(entity) {
+            let width = edge_width.map_or(pinned_width.wanted, |edge_width| {
+                pinned_width.wanted.min(edge_width)
+            });
+            commands.resize_entity(entity, size.with_x(width));
         }
         if let Ok(mut entity_commands) = commands.get_entity(entity) {
-            entity_commands.try_remove::<GaveWayToPin>();
+            entity_commands.try_remove::<PinnedWidth>();
         }
     }
 
@@ -327,19 +327,15 @@ fn sync_pinned_viewport(
             let Some(size) = windows.size(entity) else {
                 continue;
             };
-            let previous = shrunk.get(entity).ok().map(|shrunk| shrunk.width);
-            if let Some(width) = previous.filter(|_| wanted.is_none()) {
-                // Unpinned: give back the width the pin took.
-                commands.resize_entity(entity, size.with_x(width.min(viewport_width)));
-                if let Ok(mut entity_commands) = commands.get_entity(entity) {
-                    entity_commands.try_remove::<ShrunkForPin>();
-                }
-            } else if size.x > viewport_width {
+            if size.x > viewport_width {
                 commands.resize_entity(entity, size.with_x(viewport_width));
-                if previous.is_none()
+                if !pinned_widths.contains(entity)
                     && let Ok(mut entity_commands) = commands.get_entity(entity)
                 {
-                    entity_commands.try_insert(ShrunkForPin { width: size.x });
+                    entity_commands.try_insert(PinnedWidth {
+                        wanted: size.x,
+                        giving_way: false,
+                    });
                 }
             }
         }
@@ -1934,23 +1930,25 @@ fn can_give_way(column: &Column, intents: &Query<&WidthIntent>, config: &Config)
     }
 }
 
-/// Narrows `column` to `wanted`, or gives it back its `natural` width. Returns
+/// Narrows `column` to `narrowed`, or gives it back its `natural` width. Returns
 /// the width it is heading to, and whether that changed.
 fn set_column_give_way(
     column: &Column,
-    wanted: Option<i32>,
+    narrowed: Option<i32>,
     natural: i32,
-    gave_way: &Query<&GaveWayToPin>,
+    pinned_widths: &Query<&PinnedWidth>,
     windows: &Windows,
     commands: &mut Commands,
 ) -> (i32, bool) {
     const TOLERANCE: i32 = 2;
     let top = column.top();
-    let giving_way = top.is_some_and(|top| gave_way.contains(top));
+    let giving_way = top
+        .and_then(|top| pinned_widths.get(top).ok())
+        .is_some_and(|pinned_width| pinned_width.giving_way);
     let current = top
         .and_then(|top| windows.moving_frame(top))
         .map_or(natural, |frame| frame.width());
-    let width = match wanted {
+    let width = match narrowed {
         Some(width) if giving_way && (current - width).abs() <= TOLERANCE => {
             return (current, false);
         }
@@ -1962,11 +1960,18 @@ fn set_column_give_way(
         if let Some(size) = windows.size(entity) {
             commands.resize_entity(entity, size.with_x(width));
         }
+        let wanted = pinned_widths
+            .get(entity)
+            .map_or(natural, |pinned_width| pinned_width.wanted);
         if let Ok(mut entity_commands) = commands.get_entity(entity) {
-            if wanted.is_some() {
-                entity_commands.try_insert(GaveWayToPin { width: natural });
+            // One too wide for the viewport still wants more than it gets back.
+            if narrowed.is_some() || wanted > natural {
+                entity_commands.try_insert(PinnedWidth {
+                    wanted,
+                    giving_way: narrowed.is_some(),
+                });
             } else {
-                entity_commands.try_remove::<GaveWayToPin>();
+                entity_commands.try_remove::<PinnedWidth>();
             }
         }
     }
@@ -2012,7 +2017,7 @@ fn clear_pin_edge(
     scrolling: Query<(), With<Scrolling>>,
     displays: DisplayViewports,
     windows: Windows,
-    gave_way: Query<&GaveWayToPin>,
+    pinned_widths: Query<&PinnedWidth>,
     intents: Query<&WidthIntent>,
     config: Res<Config>,
     mut commands: Commands,
@@ -2055,8 +2060,11 @@ fn clear_pin_edge(
                 .map(|(column, width)| {
                     column
                         .top()
-                        .and_then(|top| gave_way.get(top).ok())
-                        .map_or(*width, |gave| gave.width.min(viewport.width()))
+                        .and_then(|top| pinned_widths.get(top).ok())
+                        .filter(|pinned_width| pinned_width.giving_way)
+                        .map_or(*width, |pinned_width| {
+                            pinned_width.wanted.min(viewport.width())
+                        })
                 })
                 .collect::<Vec<_>>();
             let floor = display.pin_inset().unwrap_or(i32::MAX) - TOLERANCE;
@@ -2074,7 +2082,7 @@ fn clear_pin_edge(
                     column,
                     wanted,
                     natural[index],
-                    &gave_way,
+                    &pinned_widths,
                     &windows,
                     &mut commands,
                 );
