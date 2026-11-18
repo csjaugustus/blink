@@ -541,6 +541,7 @@ pub(super) fn dispatch_application_messages(
     applications: Query<(&Application, &Children)>,
     unmanaged_query: Query<&Unmanaged>,
     floated_before_minimize: Query<(), With<MinimizedFromFloating>>,
+    active_workspace: Option<Single<Entity, With<ActiveWorkspaceMarker>>>,
     mut commands: Commands,
 ) {
     let find_window = |window_id| windows.find(window_id);
@@ -554,7 +555,9 @@ pub(super) fn dispatch_application_messages(
                     if matches!(unmanaged_query.get(entity), Ok(Unmanaged::Floating)) {
                         entity_commands.try_insert(MinimizedFromFloating);
                     }
-                    entity_commands.try_insert(Unmanaged::Minimized);
+                    entity_commands
+                        .try_remove::<(PreviousManagedStrip, super::workspace::WorkspaceAnchor)>()
+                        .try_insert(Unmanaged::Minimized);
                 }
             }
 
@@ -565,6 +568,10 @@ pub(super) fn dispatch_application_messages(
                 {
                     // A floating window comes back floating, not into the strip.
                     if floated_before_minimize.contains(entity) {
+                        if let Some(workspace) = &active_workspace {
+                            entity_commands
+                                .try_insert(super::workspace::WorkspaceAnchor(**workspace));
+                        }
                         entity_commands
                             .try_remove::<MinimizedFromFloating>()
                             .try_insert(Unmanaged::Floating);
@@ -613,13 +620,16 @@ pub(super) fn dispatch_application_messages(
 }
 
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub(super) fn window_unmanaged_trigger(
     trigger: On<Add, Unmanaged>,
     apps: Query<(Entity, &Application)>,
-    mut workspaces: Query<(&mut LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    mut workspaces: Query<(Entity, &mut LayoutStrip, Has<ActiveWorkspaceMarker>)>,
     // `Option<Single>` rather than `Single`: an unresolvable display would skip the
     // whole observer, but the strip removal below must still run without one.
     active_display: Option<ActiveDisplayViewport>,
+    existing_owner: Query<&super::workspace::WorkspaceAnchor>,
+    window_manager: Res<WindowManager>,
     initializing: Option<Res<Initializing>>,
     mut ctx: WindowCtx,
 ) {
@@ -674,15 +684,37 @@ pub(super) fn window_unmanaged_trigger(
     // is actually looking at.
     let parked_out_of_view = workspaces
         .iter()
-        .any(|(strip, active)| !active && strip.contains(entity));
+        .any(|(_, strip, active)| !active && strip.contains(entity));
 
     // Drop the strip membership first, before anything below can bail early —
     // a floating window still reserves column space in the strip otherwise,
     // leaving a gap that never closes on its own.
-    for (mut strip, _) in &mut workspaces {
+    let mut owner = false;
+    for (strip_entity, mut strip, _) in &mut workspaces {
         if strip.contains(entity) {
+            ctx.commands
+                .entity(entity)
+                .insert(super::workspace::WorkspaceAnchor(strip_entity));
+            owner = true;
             strip.remove(entity);
         }
+    }
+
+    if !owner
+        && !existing_owner.contains(entity)
+        && let Some(window) = ctx.windows.get(entity)
+        && let Some((strip_entity, _, _)) = workspaces
+            .iter()
+            .filter(|(_, strip, _)| {
+                window_manager
+                    .windows_in_workspace(strip.id())
+                    .is_ok_and(|windows| windows.contains(&window.id()))
+            })
+            .min_by_key(|(_, strip, active)| (!*active, strip.virtual_index))
+    {
+        ctx.commands
+            .entity(entity)
+            .insert(super::workspace::WorkspaceAnchor(strip_entity));
     }
 
     let Some((display, dock)) = active_display.map(|display| *display) else {
@@ -740,13 +772,21 @@ pub(super) fn window_unmanaged_trigger(
     }
 }
 
-fn remember_managed_strip(entity: Entity, strip: &LayoutStrip, commands: &mut Commands) {
+fn remember_managed_strip(
+    entity: Entity,
+    strip_entity: Entity,
+    strip: &LayoutStrip,
+    commands: &mut Commands,
+) {
     if let Ok(mut entity_commands) = commands.get_entity(entity) {
-        entity_commands.try_insert(PreviousManagedStrip {
-            workspace_id: strip.id(),
-            virtual_index: strip.virtual_index,
-            index: strip.index_of(entity).unwrap_or(strip.len()),
-        });
+        entity_commands.try_insert((
+            super::workspace::WorkspaceAnchor(strip_entity),
+            PreviousManagedStrip {
+                workspace_id: strip.id(),
+                virtual_index: strip.virtual_index,
+                index: strip.index_of(entity).unwrap_or(strip.len()),
+            },
+        ));
     }
 }
 
@@ -754,7 +794,7 @@ fn remember_managed_strip(entity: Entity, strip: &LayoutStrip, commands: &mut Co
 pub(super) fn window_minimized_trigger(
     trigger: On<Add, Unmanaged>,
     windows: Windows,
-    workspaces: Query<(&mut LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    workspaces: Query<(Entity, &mut LayoutStrip, Has<ActiveWorkspaceMarker>)>,
     active_display: Single<&Display, With<ActiveDisplayMarker>>,
     mut config: GlobalState,
     mut commands: Commands,
@@ -763,10 +803,19 @@ pub(super) fn window_minimized_trigger(
     if let Some((_, _, Some(Unmanaged::Minimized | Unmanaged::Hidden))) =
         windows.get_managed(entity)
     {
+        let minimized = matches!(
+            windows.get_managed(entity),
+            Some((_, _, Some(Unmanaged::Minimized)))
+        );
+        if minimized {
+            commands
+                .entity(entity)
+                .try_remove::<(PreviousManagedStrip, super::workspace::WorkspaceAnchor)>();
+        }
         debug!("Entity {entity} is minimized or hidden.");
         let display_bounds = active_display.bounds();
 
-        for (mut strip, active) in workspaces {
+        for (strip_entity, mut strip, active) in workspaces {
             if active {
                 give_away_focus(
                     entity,
@@ -778,7 +827,11 @@ pub(super) fn window_minimized_trigger(
                 );
             }
             if strip.contains(entity) {
-                remember_managed_strip(entity, &strip, &mut commands);
+                // App hiding preserves ownership; minimizing releases it so
+                // unminimizing joins whichever workspace is current then.
+                if !minimized {
+                    remember_managed_strip(entity, strip_entity, &strip, &mut commands);
+                }
                 strip.remove(entity);
             }
         }
@@ -1373,7 +1426,7 @@ fn watch_float_rule(window: &Window, entity: Entity, commands: &mut Commands) {
 #[instrument(level = Level::DEBUG, skip_all)]
 pub(super) fn apply_window_positions(
     added: Populated<Entity, Added<Window>>,
-    mut workspaces: Query<(&mut LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    mut workspaces: Query<(Entity, &mut LayoutStrip, Has<ActiveWorkspaceMarker>)>,
     apps: Query<&Application>,
     initializing: Option<Res<Initializing>>,
     restore: Option<Res<crate::ecs::restore::SessionRestore>>,
@@ -1381,7 +1434,7 @@ pub(super) fn apply_window_positions(
     mut ctx: WindowCtx,
 ) {
     for entity in added {
-        if workspaces.iter().any(|(strip, _)| strip.tabbed(entity)) {
+        if workspaces.iter().any(|(_, strip, _)| strip.tabbed(entity)) {
             debug!("Ignoring tabbed {entity} attributes.");
             continue;
         }
@@ -1410,10 +1463,13 @@ pub(super) fn apply_window_positions(
         let properties = WindowProperties::new(app, window, &ctx.config);
 
         if properties.floating() {
-            if let Some(mut strip) = workspaces
+            if let Some((strip_entity, mut strip, _)) = workspaces
                 .iter_mut()
-                .find_map(|(strip, _)| strip.contains(entity).then_some(strip))
+                .find(|(_, strip, _)| strip.contains(entity))
             {
+                ctx.commands
+                    .entity(entity)
+                    .insert(super::workspace::WorkspaceAnchor(strip_entity));
                 strip.remove(entity);
             }
             if let Ok(mut entity_commands) = ctx.commands.get_entity(entity) {
@@ -1429,12 +1485,12 @@ pub(super) fn apply_window_positions(
         // During startup, the window is already inserted into some strip by finish_setup.
         let allready_inserted = workspaces
             .iter_mut()
-            .find_map(|(strip, _)| strip.contains(entity).then_some(strip));
+            .find_map(|(_, strip, _)| strip.contains(entity).then_some(strip));
         if initializing.is_none()
             && allready_inserted.is_none()
             && let Some(mut strip) = workspaces
                 .iter_mut()
-                .find_map(|(strip, active)| active.then_some(strip))
+                .find_map(|(_, strip, active)| active.then_some(strip))
         {
             // Attempt inserting the window at a pre-defined position.
             let insert_at = properties.insertion().map_or_else(

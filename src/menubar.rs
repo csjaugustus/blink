@@ -33,9 +33,9 @@ use crate::config::Config;
 use crate::config::decorations::{
     DescriptorStyle, IndicatorFormat, IndicatorStyle, MenubarOrientation,
 };
-use crate::ecs::ActiveWorkspaceMarker;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, Windows};
+use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker};
 use crate::events::{Event, EventSender};
 use crate::manager::Application;
 use crate::util::round_px;
@@ -1084,6 +1084,7 @@ pub(crate) fn menu_bar_dirty(
     // Any strip: a window moved to another workspace changes what it shows.
     strip_changed: Query<(), Changed<LayoutStrip>>,
     workspace_changed: Query<(), Added<ActiveWorkspaceMarker>>,
+    display_changed: Query<(), Added<ActiveDisplayMarker>>,
     strips_added: Query<(), Added<LayoutStrip>>,
     mut strips_removed: RemovedComponents<LayoutStrip>,
 ) -> bool {
@@ -1091,6 +1092,7 @@ pub(crate) fn menu_bar_dirty(
     let strips_removed = strips_removed.read().count() > 0;
     !strip_changed.is_empty()
         || !workspace_changed.is_empty()
+        || !display_changed.is_empty()
         || !strips_added.is_empty()
         || strips_removed
 }
@@ -1098,7 +1100,7 @@ pub(crate) fn menu_bar_dirty(
 #[allow(clippy::too_many_arguments)]
 pub fn update_menu_bar(
     active_display: ActiveDisplay,
-    workspaces: crate::ecs::numbering::CombinedWorkspaces,
+    workspaces: crate::ecs::numbering::WorkspaceCatalog,
     choices: Res<crate::ecs::columns::ColumnChoices>,
     windows: Windows,
     apps: Query<&Application>,
@@ -1123,8 +1125,8 @@ pub fn update_menu_bar(
         let (_, _, parent) = windows.find_parent(window.id())?;
         apps.get(parent).ok().map(|app| app.name().to_string())
     };
-    // Every display's workspaces, by their combined number.
-    let list = workspaces.list();
+    // The focused display has its own numbering, starting at 1.
+    let list = workspaces.on_display(active_display.entity());
     let summaries = list
         .iter()
         .zip(0u32..)
@@ -1459,6 +1461,13 @@ mod tests {
         assert_eq!(app.world().resource::<Updates>().0, 4);
         app.update();
         assert_eq!(app.world().resource::<Updates>().0, 4);
+        // Display recognition can arrive after workspace activation. The menu
+        // must then rebuild using the newly focused display's local numbers.
+        app.world_mut().spawn(crate::ecs::ActiveDisplayMarker);
+        app.update();
+        assert_eq!(app.world().resource::<Updates>().0, 5);
+        app.update();
+        assert_eq!(app.world().resource::<Updates>().0, 5);
     }
 
     #[test]

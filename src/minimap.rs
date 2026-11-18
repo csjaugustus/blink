@@ -398,7 +398,7 @@ pub(crate) fn update_minimap(
     clock: Res<Time>,
     mut state: ResMut<MinimapState>,
     manager: Option<NonSendMut<MinimapManager>>,
-    combined: crate::ecs::numbering::CombinedWorkspaces,
+    catalog: crate::ecs::numbering::WorkspaceCatalog,
 ) {
     let Some(mut manager) = manager else {
         return;
@@ -426,9 +426,8 @@ pub(crate) fn update_minimap(
     let viewport = display.actual_display_bounds(dock, &config);
     let focused = focused.iter().next();
     let workspaces = state.shows_every_workspace();
-    // Rows go by the combined numbering of every display's workspaces, the
-    // number the keyboard reaches them by.
-    let numbered = combined.list();
+    // Row numbers match this display’s numbered shortcuts.
+    let numbered = catalog.on_display(child_of.parent());
     let number_of = |entity| {
         numbered
             .iter()

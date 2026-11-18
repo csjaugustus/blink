@@ -3,6 +3,8 @@
 # fih reloads this file automatically whenever it changes.
 
 [options]
+# Remove inactive empty workspaces and keep workspace numbers consecutive.
+compact_workspaces = false
 # --- Behavior ---
 # Hovering a window focuses it, without clicking.
 focus_follows_mouse = false
@@ -111,7 +113,8 @@ window_tabbeddisplay = "ctrl + alt + shift - t"
 window_nextdisplay = "ctrl + alt - n"
 # Stop the window manager.
 quit = "ctrl + alt - q"
-# Workspaces: alt - N switches to workspace N (creating it if needed);
+# Workspaces: numbers are local to the focused display, starting at 1.
+# alt - N switches to workspace N (creating it if needed);
 # alt + shift - N moves the focused window there and follows it.
 window_virtualnum_1 = "alt - 1"
 window_virtualnum_2 = "alt - 2"

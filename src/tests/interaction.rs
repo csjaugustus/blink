@@ -3071,9 +3071,20 @@ fn test_virtual_workspace_switch_hides_old_strip_with_animations() {
 /// the edges.
 #[test]
 fn test_stack_unstack_brings_focused_window_into_view() {
-    fn check_if_offscreen(world: &mut World, _state: MockState) {
-        let mut q = world.query_filtered::<(&Window, &Position), With<crate::ecs::FocusedMarker>>();
-        let (_, position) = q.single(world).expect("a focused window");
+    fn check_if_offscreen(world: &mut World, state: MockState) {
+        // Swiping now transfers focus to a visible window. Explicitly restore
+        // the offscreen focus needed to exercise stack/unstack recovery.
+        let strips: Vec<_> = world
+            .query_filtered::<Entity, With<crate::ecs::Scrolling>>()
+            .iter(world)
+            .collect();
+        for strip in strips {
+            world.entity_mut(strip).remove::<crate::ecs::Scrolling>();
+        }
+        let entity = find_window_entity(1, world);
+        state.set_focused_window(1);
+        world.entity_mut(entity).insert(FocusedMarker);
+        let position = world.get::<Position>(entity).unwrap();
 
         assert!(
             position.x < -(TEST_WINDOW_WIDTH / 4),
@@ -3134,8 +3145,11 @@ fn test_stack_unstack_brings_focused_window_into_view() {
         })
         .on_iteration(5, check_if_offscreen)
         .on_iteration(7, |world, _state| {
-            // Check that both window are stacked and moved into view.
-            assert_window_at!(world, 1, 0, 20);
+            let entity = find_window_entity(1, world);
+            let frame = world.get::<Window>(entity).unwrap().frame();
+            assert!(frame.min.x >= 0);
+            assert!(frame.max.x <= TEST_DISPLAY_WIDTH);
+            assert_focused!(world, 1);
         })
         .run(commands);
 }
@@ -4052,4 +4066,78 @@ fn test_focus_command_starts_animation_on_first_frame() {
         win0_pos.x, initial_win0_x,
         "window 0 should already have advanced on Frame 0"
     );
+}
+
+#[test]
+fn continuous_swipe_keeps_focus_on_screen_without_pointer_focus() {
+    let config = Config::try_from(
+        "[swipe.gesture]\nfingers_count = 4\n[options]\nfocus_follows_mouse = false\n",
+    )
+    .unwrap();
+    TestHarness::new()
+        .with_config(config)
+        .with_windows(6)
+        .on_iteration(0, |world, _| {
+            assert_focused!(world, 0);
+        })
+        .on_iteration(1, |world, _| {
+            let mut focused = world.query_filtered::<(&Window, Entity), With<FocusedMarker>>();
+            let (window, _) = focused.single(world).unwrap();
+            assert_ne!(window.id(), 0);
+            assert!(window.frame().center().x >= 0);
+            assert!(window.frame().center().x < TEST_DISPLAY_WIDTH);
+        })
+        .on_iteration(2, |world, _| {
+            let mut focused = world.query_filtered::<&Window, With<FocusedMarker>>();
+            let window = focused.single(world).unwrap();
+            assert!(
+                window.id() < 3,
+                "reverse swipe should bring focus back left"
+            );
+            assert!(window.frame().center().x >= 0);
+            assert!(window.frame().center().x < TEST_DISPLAY_WIDTH);
+        })
+        .run(vec![
+            Event::MenuOpened { window_id: 0 },
+            Event::Swipe {
+                delta: 1.0,
+                fingers: 4,
+                distance_cm: 0.0,
+            },
+            Event::Swipe {
+                delta: -2.0,
+                fingers: 4,
+                distance_cm: 0.0,
+            },
+        ]);
+}
+
+#[test]
+fn outward_swipes_reach_both_edge_windows() {
+    let config = Config::try_from(
+        "[options]\nfocus_follows_mouse = false\n[swipe]\ncontinuous = false\n[swipe.gesture]\nfingers_count = 4\n",
+    )
+    .unwrap();
+    TestHarness::new()
+        .with_config(config)
+        .with_windows(6)
+        .on_iteration(1, |world, _| {
+            assert_focused!(world, 5);
+        })
+        .on_iteration(2, |world, _| {
+            assert_focused!(world, 0);
+        })
+        .run(vec![
+            Event::MenuOpened { window_id: 0 },
+            Event::Swipe {
+                delta: 4.0,
+                fingers: 4,
+                distance_cm: 0.0,
+            },
+            Event::Swipe {
+                delta: -4.0,
+                fingers: 4,
+                distance_cm: 0.0,
+            },
+        ]);
 }

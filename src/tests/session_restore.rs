@@ -937,3 +937,39 @@ fn saved_window(window_id: i32) -> SavedWindow {
         subrole: "AXStandardWindow".to_string(),
     }
 }
+
+#[test]
+fn compaction_waits_until_startup_restore_has_finished() {
+    let mut state = state_with_strips(vec![SavedStrip {
+        virtual_index: 4,
+        columns: vec![SavedColumn::Single(saved_window(0))],
+    }]);
+    state.workspaces[0].active_virtual_index = Some(4);
+    TestHarness::new()
+        .with_config(Config::try_from("[options]\ncompact_workspaces = true\n").unwrap())
+        .with_windows(1)
+        .with_state(state)
+        .on_iteration(0, |world, _| {
+            let window = find_window_entity(0, world);
+            let strip = world
+                .query::<&LayoutStrip>()
+                .iter(world)
+                .find(|strip| strip.contains(window))
+                .unwrap();
+            assert_eq!(
+                strip.virtual_index, 4,
+                "restoration still owns saved indexes"
+            );
+        })
+        .on_iteration(5, |world, _| {
+            let window = find_window_entity(0, world);
+            let strips = world
+                .query::<&LayoutStrip>()
+                .iter(world)
+                .collect::<Vec<_>>();
+            assert_eq!(strips.len(), 1);
+            assert_eq!(strips[0].virtual_index, 0);
+            assert!(strips[0].contains(window));
+        })
+        .run((0..6).map(|_| Event::MenuOpened { window_id: 0 }).collect());
+}

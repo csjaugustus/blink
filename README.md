@@ -41,7 +41,7 @@ left right = slide in workspace, up down = switch workspace, go round and round
 
 each workspace own strip, is like many monitor but cost zero
 
-have laptop and monitor? workspace on both share one number line, keyboard go everywhere
+have laptop and monitor? each display has its own workspace numbers starting at 1; numbered shortcuts and up/down stay on the focused display
 
 need one window always there? pin it, it hold one column at left or right, rest of strip slide beside it
 

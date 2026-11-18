@@ -1,4 +1,5 @@
 mod display;
+mod display_numbering;
 mod dropbar;
 mod floating;
 mod focus_or_virtual;
@@ -13,6 +14,7 @@ mod state;
 mod tabbed_display;
 mod tabs;
 mod tiling;
+mod workspace_compaction;
 
 pub(crate) use harness::*;
 pub(crate) use mocks::*;

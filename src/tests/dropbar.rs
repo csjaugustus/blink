@@ -184,13 +184,14 @@ fn each_display_gets_its_own_slots_and_its_empty_one_opens_a_workspace_there() {
             let slot = {
                 let drag = world.resource::<PaneDrag>();
                 let bar = drag.bar().expect("bar up");
-                // The external display sits above, so it is numbered first.
+                // The external display sits above, so its group appears first.
+                // Both displays start their labels at 1.
                 let numbers = bar
                     .groups
                     .iter()
                     .map(|group| group.slots.iter().map(|slot| slot.number).collect())
                     .collect::<Vec<Vec<_>>>();
-                assert_eq!(numbers, [[Some(1), None], [Some(2), None]]);
+                assert_eq!(numbers, [[Some(1), None], [Some(1), None]]);
                 assert!(bar.groups[1].slots[0].active);
                 bar.geometry.groups[0].1[1].center()
             };
@@ -246,4 +247,49 @@ fn dragging_inside_a_window_that_stays_put_shows_no_bar() {
             assert!(!drag.dragging(), "the border stays while selecting text");
         })
         .run(vec![tick(), tick(), tick()]);
+}
+
+#[test]
+fn dropping_on_workspace_one_on_another_display_uses_its_identity() {
+    let harness = TestHarness::new()
+        .with_display(
+            EXT_DISPLAY_ID,
+            IRect::new(0, -EXT_DISPLAY_HEIGHT, EXT_DISPLAY_WIDTH, 0),
+            vec![EXT_WORKSPACE_ID],
+        )
+        .with_windows(3)
+        .with_workspace_window(100, EXT_WORKSPACE_ID, |_| {});
+    drag_window_zero(harness)
+        .on_iteration(3, |world, _| {
+            let slot = {
+                let bar = world.resource::<PaneDrag>().bar().unwrap();
+                let other = bar.groups[0].slots[0];
+                let local = bar.groups[1].slots[0];
+                assert_eq!(other.number, Some(1));
+                assert_eq!(local.number, Some(1));
+                assert_ne!(other.target, local.target);
+                bar.geometry.groups[0].1[0].center()
+            };
+            mouse(world, dragged, slot);
+        })
+        .on_iteration(4, |world, _| {
+            let slot = world.resource::<PaneDrag>().bar().unwrap().geometry.groups[0].1[0].center();
+            mouse(world, up, slot);
+        })
+        .on_iteration(5, |world, _| {
+            let entity = find_window_entity(0, world);
+            let mut strips =
+                world.query::<(&LayoutStrip, bevy::ecs::query::Has<ActiveWorkspaceMarker>)>();
+            let (destination, active) = strips
+                .iter(world)
+                .find(|(strip, _)| strip.contains(entity))
+                .unwrap();
+            assert_eq!(
+                (destination.id(), destination.virtual_index),
+                (EXT_WORKSPACE_ID, 0)
+            );
+            assert!(!active);
+            assert_eq!(active_strip_len(world), 2);
+        })
+        .run(vec![tick(), tick(), tick(), tick(), tick(), tick()]);
 }

@@ -25,7 +25,7 @@ use tracing::{debug, trace};
 
 use crate::config::Config;
 use crate::ecs::MouseHeldMarker;
-use crate::ecs::numbering::CombinedWorkspaces;
+use crate::ecs::numbering::WorkspaceCatalog;
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::workspace::{DropOnWorkspaceTrigger, DropTarget};
 use crate::events::{Event, InputEvent};
@@ -148,21 +148,20 @@ pub(crate) fn slot_at(geometry: &DropBarGeometry, point: Origin) -> Option<(usiz
         })
 }
 
-/// Groups the combined workspace list by display: each display's
+/// Groups the workspace list by display: each display's
 /// workspaces with windows, then one empty slot, its first empty workspace
 /// or else a new one.
-fn drop_groups(combined: &CombinedWorkspaces) -> Vec<DropGroup> {
+fn drop_groups(catalog: &WorkspaceCatalog) -> Vec<DropGroup> {
     // Per display: its group, and its first empty workspace.
     let mut groups: Vec<(Entity, DropGroup, Option<DropSlot>)> = Vec::new();
-    for (number, workspace) in combined.list().into_iter().enumerate() {
-        let Ok(number) = u32::try_from(number) else {
-            continue;
-        };
+    let mut number = 0;
+    for workspace in catalog.list() {
         if groups
             .last()
             .is_none_or(|(display, _, _)| *display != workspace.display)
         {
-            let builtin = combined
+            number = 0;
+            let builtin = catalog
                 .display(workspace.display)
                 .is_some_and(crate::manager::Display::builtin);
             groups.push((
@@ -178,11 +177,12 @@ fn drop_groups(combined: &CombinedWorkspaces) -> Vec<DropGroup> {
             continue;
         };
         let slot = DropSlot {
-            target: DropTarget::Workspace(number),
+            target: DropTarget::Workspace(workspace.strip),
             number: Some(number + 1),
             occupied: workspace.occupied,
             active: workspace.active,
         };
+        number += 1;
         if workspace.occupied {
             group.slots.push(slot);
         } else if empty.is_none() {
@@ -258,7 +258,7 @@ pub(crate) fn track_pane_drag(
     windows: Windows,
     window_manager: Res<WindowManager>,
     active_display: ActiveDisplay,
-    combined: CombinedWorkspaces,
+    catalog: WorkspaceCatalog,
     config: Res<Config>,
     mouse_held: Query<Entity, With<MouseHeldMarker>>,
     mut drag: ResMut<PaneDrag>,
@@ -322,7 +322,7 @@ pub(crate) fn track_pane_drag(
                     trace!("dragged window {} is not tiled in front", held.window);
                     continue;
                 }
-                let groups = drop_groups(&combined);
+                let groups = drop_groups(&catalog);
                 let counts = groups.iter().map(|g| g.slots.len()).collect::<Vec<_>>();
                 let edge = active_display
                     .display()

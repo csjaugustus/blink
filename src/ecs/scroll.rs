@@ -19,7 +19,7 @@ use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::{
     ActiveWorkspaceMarker, ManualStripOffset, MissionControlActive, Position, PreUpdateSet,
-    RepositionMarker, Scrolling, SendMessageTrigger, UpdateSet,
+    RepositionMarker, Scrolling, SendMessageTrigger, SpawnCommandsExt, UpdateSet,
 };
 use crate::errors::Result;
 use bevy::ecs::schedule::common_conditions::on_message;
@@ -638,6 +638,7 @@ fn apply_scrolling_constraints(
     active_display: ActiveDisplay,
     windows: Windows,
     config: Res<Config>,
+    mut commands: Commands,
 ) {
     let viewport = active_display.actual_bounds(&config);
     let (strip, ref mut position, ref mut scroll) = *strip;
@@ -651,8 +652,49 @@ fn apply_scrolling_constraints(
         &viewport,
         &config,
     ) {
+        // An outward gesture at a clamp must still reach the edge window,
+        // even when the previously focused window remains on screen.
+        let edge_target =
+            if scroll.is_user_swiping && scroll.position < f64::from(clamped_offset) - 1.0 {
+                strip.last().ok().and_then(|column| column.top())
+            } else if scroll.is_user_swiping && scroll.position > f64::from(clamped_offset) + 1.0 {
+                strip.first().ok().and_then(|column| column.top())
+            } else {
+                None
+            };
         position.x = clamped_offset;
         scroll.position = f64::from(clamped_offset);
+
+        // Use layout coordinates: native frames can lag behind the gesture.
+        // Keep focus stable until its window's centre leaves the viewport.
+        if let Some((_, focused)) = windows.focused()
+            && strip.contains(focused)
+            && !strip.is_pinned(focused)
+        {
+            let center_x = |entity| {
+                let layout = windows.layout_position(entity)?;
+                let frame = windows.moving_frame(entity)?;
+                Some(layout.x + clamped_offset + frame.width() / 2)
+            };
+            let visible_target = || {
+                strip
+                    .columns()
+                    .filter_map(Column::top)
+                    .filter_map(|entity| center_x(entity).map(|x| (entity, x)))
+                    .filter(|(_, x)| *x >= viewport.min.x && *x < viewport.max.x)
+                    .min_by_key(|(_, x)| (x - viewport.center().x).abs())
+                    .map(|(entity, _)| entity)
+            };
+            let target = edge_target.or_else(|| {
+                center_x(focused)
+                    .is_some_and(|x| x < viewport.min.x || x >= viewport.max.x)
+                    .then(visible_target)
+                    .flatten()
+            });
+            if let Some(target) = target.filter(|target| *target != focused) {
+                commands.focus_entity(target, false);
+            }
+        }
     } else {
         scroll.velocity = 0.0;
     }

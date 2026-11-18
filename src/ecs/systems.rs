@@ -2,6 +2,7 @@ use bevy::app::AppExit;
 use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut};
 use bevy::ecs::entity::{Entity, EntityHashMap};
 use bevy::ecs::hierarchy::{ChildOf, Children};
+use bevy::ecs::lifecycle::RemovedComponents;
 use bevy::ecs::message::{MessageReader, MessageWriter};
 use bevy::ecs::query::{Added, Changed, Has, Or, With, Without};
 use bevy::ecs::system::{
@@ -30,8 +31,8 @@ use crate::ecs::params::{ActiveDisplay, FrameActivity, Windows};
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, BruteforceWindows, DockPosition, FlashMessage, FocusedMarker,
     Initializing, LowPowerMode, MissionControlActive, Position, ReadDisplayProperties,
-    RestoreWindowState, Scrolling, SendMessageTrigger, SpawnCommandsExt, SystemTheme, Unmanaged,
-    WidthRatio, WindowProperties,
+    RestoreWindowState, SendMessageTrigger, SpawnCommandsExt, SystemTheme, Unmanaged, WidthRatio,
+    WindowProperties,
 };
 use crate::events::{Event, InputEvent};
 use crate::manager::{
@@ -997,7 +998,7 @@ pub(super) struct OverlayWindowConfigCache {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn update_overlays(
-    active_workspace: Populated<(Has<Scrolling>, &LayoutStrip), With<ActiveWorkspaceMarker>>,
+    active_workspace: Populated<&LayoutStrip, With<ActiveWorkspaceMarker>>,
     windows: Windows,
     applications: Query<&Application>,
     overlay_mgr: Option<NonSendMut<OverlayManager>>,
@@ -1018,13 +1019,13 @@ pub(super) fn update_overlays(
     let dim_opacity = config.dim_inactive_opacity();
     let border_enabled = config.border_active_window();
 
-    // Hide overlays during swipe, mission control, native fullscreen spaces,
+    // Hide overlays during mission control, native fullscreen spaces,
     // or briefly after a space change (macOS space-switch animation).
-    let Some((swiping, active_strip)) = active_workspace.iter().next() else {
+    let Some(active_strip) = active_workspace.iter().next() else {
         return;
     };
 
-    if swiping || mission_control_active.0 || active_strip.is_fullscreen() {
+    if mission_control_active.0 || active_strip.is_fullscreen() {
         overlay_mgr.hide_all();
         return;
     }
@@ -1256,8 +1257,23 @@ pub(super) fn cleanup_on_exit(
     }
 }
 
+/// Animate live notices and wake once after the final one expires to remove
+/// the native panel. The empty cleanup pass must not be skipped by Populated.
+pub(crate) fn flash_messages_active(
+    messages: Query<(), With<FlashMessage>>,
+    mut removed: RemovedComponents<FlashMessage>,
+) -> bool {
+    let removed = removed.read().count() > 0;
+    !messages.is_empty() || removed
+}
+
 pub(crate) fn update_flash_messages(
-    messages: Populated<(Entity, &FlashMessage, &Timeout)>,
+    messages: Query<(
+        Entity,
+        &FlashMessage,
+        &Timeout,
+        Has<crate::ecs::TopCenterMessage>,
+    )>,
     active_display: Single<(&Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
     flash_mgr: Option<NonSendMut<FlashMessageManager>>,
     config: Res<Config>,
@@ -1293,19 +1309,19 @@ pub(crate) fn update_flash_messages(
     // `flash_manager.remove()` even though the newer ones are still
     // alive. Keep the newest (most time remaining), despawn the rest,
     // and render exactly once.
-    let mut alive: Option<(Entity, &str, &Timeout)> = None;
+    let mut alive: Option<(Entity, &str, &Timeout, bool)> = None;
     let mut stale: Vec<Entity> = Vec::new();
-    for (entity, FlashMessage(flash), timeout) in messages {
+    for (entity, FlashMessage(flash), timeout, top) in messages {
         if timeout.timer.is_finished() {
             stale.push(entity);
             continue;
         }
         match alive {
-            None => alive = Some((entity, flash, timeout)),
-            Some((prev_entity, _, prev_timeout)) => {
+            None => alive = Some((entity, flash, timeout, top)),
+            Some((prev_entity, _, prev_timeout, _)) => {
                 if timeout.timer.remaining() > prev_timeout.timer.remaining() {
                     stale.push(prev_entity);
-                    alive = Some((entity, flash, timeout));
+                    alive = Some((entity, flash, timeout, top));
                 } else {
                     stale.push(entity);
                 }
@@ -1319,9 +1335,14 @@ pub(crate) fn update_flash_messages(
         }
     }
 
-    if let Some((_, flash, timeout)) = alive {
+    if let Some((_, flash, timeout, top)) = alive {
         let opacity = timeout.timer.fraction_remaining();
-        flash_manager.show(flash, opacity, bottom_center);
+        let anchor = if top {
+            NSPoint::new(bottom_center.x, f64::from(bounds.min.y))
+        } else {
+            bottom_center
+        };
+        flash_manager.show(flash, opacity, anchor, top);
     } else {
         flash_manager.remove();
     }
@@ -1642,6 +1663,32 @@ pub(crate) fn auto_discover_unmanaged_focused_windows(
 
 #[cfg(all(test, feature = "lua"))]
 mod tests {
+    #[test]
+    fn flash_panel_gets_a_cleanup_pass_when_the_last_message_expires() {
+        use bevy::prelude::*;
+        #[derive(Resource, Default)]
+        struct RenderPasses(usize);
+        fn render(mut passes: ResMut<RenderPasses>) {
+            passes.0 += 1;
+        }
+        let mut app = App::new();
+        app.init_resource::<RenderPasses>()
+            .add_systems(Update, render.run_if(super::flash_messages_active));
+        app.update();
+        assert_eq!(app.world().resource::<RenderPasses>().0, 0);
+        let notice = app
+            .world_mut()
+            .spawn(super::FlashMessage("Notice".into()))
+            .id();
+        app.update();
+        assert_eq!(app.world().resource::<RenderPasses>().0, 1);
+        app.world_mut().despawn(notice);
+        app.update();
+        assert_eq!(app.world().resource::<RenderPasses>().0, 2);
+        app.update();
+        assert_eq!(app.world().resource::<RenderPasses>().0, 2);
+    }
+
     use std::sync::mpsc::channel;
 
     use bevy::prelude::*;

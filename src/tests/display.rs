@@ -786,8 +786,7 @@ fn test_hidden_stack_stays_off_the_display_below() {
         Event::Command {
             command: Command::Window(Operation::Stack(true)),
         },
-        // A second workspace on the same display, hiding the first. (Number
-        // 2 would be the display below's, in the combined numbering.)
+        // A second workspace on the same display, hiding the first.
         Event::Command {
             command: Command::Window(Operation::VirtualAdd),
         },
@@ -1542,11 +1541,10 @@ fn test_remove_display_populates_empty_first_workspace_on_surviving_display() {
         .run(commands);
 }
 
-/// The workspaces of every display share one numbering, so the keyboard
-/// reaches the other display's: number 2 is the display below's first, and
-/// up / down step across displays.
+/// A number past the focused display’s last workspace creates one there,
+/// even when another display already has that number.
 #[test]
-fn workspace_numbers_reach_the_other_display() {
+fn workspace_numbers_create_on_the_focused_display() {
     let mut harness = TestHarness::new()
         .with_display(
             EXT_DISPLAY_ID,
@@ -1582,21 +1580,24 @@ fn workspace_numbers_reach_the_other_display() {
         world.query_filtered::<&LayoutStrip, With<crate::ecs::ActiveWorkspaceMarker>>();
     assert_eq!(
         active.single(world).unwrap().id(),
-        EXT_WORKSPACE_ID,
-        "workspace 2 is the display below's"
+        TEST_WORKSPACE_ID,
+        "workspace 2 belongs to the focused display"
     );
-    let mut focused = world.query_filtered::<&Window, With<crate::ecs::FocusedMarker>>();
+    assert_eq!(active.single(world).unwrap().virtual_index, 1);
+    let mut strips = world.query::<&LayoutStrip>();
     assert_eq!(
-        focused.single(world).unwrap().id(),
-        100,
-        "focus follows it there"
+        strips
+            .iter(world)
+            .filter(|strip| strip.id() == EXT_WORKSPACE_ID)
+            .count(),
+        1
     );
 }
 
-/// Moving a window to a workspace number on the other display takes it
-/// across, and with `Follow` focus goes with it.
+/// Numbered moves target the focused display, even when another display
+/// has workspaces. Follow keeps focus on the moved window.
 #[test]
-fn moving_a_window_by_number_crosses_displays() {
+fn moving_a_window_by_number_stays_on_the_focused_display() {
     use crate::commands::MoveFocus;
 
     let mut harness = TestHarness::new()
@@ -1638,8 +1639,8 @@ fn moving_a_window_by_number_crosses_displays() {
         .expect("the window is in a strip");
     assert_eq!(
         holder.id(),
-        EXT_WORKSPACE_ID,
-        "it moved to the display below"
+        TEST_WORKSPACE_ID,
+        "it stays on the focused display"
     );
     let mut focused = world.query_filtered::<&Window, With<crate::ecs::FocusedMarker>>();
     assert_eq!(focused.single(world).unwrap().id(), 0, "focus followed it");

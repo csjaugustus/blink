@@ -505,6 +505,7 @@ fn autocenter_window_on_focus(
     focused: Single<Entity, Added<FocusedMarker>>,
     mouse_held: Query<&MouseHeldMarker>,
     restored: Query<&RestoreFocusMarker>,
+    scrolling: Query<(), With<Scrolling>>,
     global_state: GlobalState,
     active_display: ActiveDisplay,
     mut ctx: WindowCtx,
@@ -518,7 +519,11 @@ fn autocenter_window_on_focus(
         return;
     }
 
-    if global_state.skip_reshuffle() || global_state.initializing() || !mouse_held.is_empty() {
+    if global_state.skip_reshuffle()
+        || global_state.initializing()
+        || !mouse_held.is_empty()
+        || !scrolling.is_empty()
+    {
         return;
     }
     if active_display.active_strip().tabbed(entity) {

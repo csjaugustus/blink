@@ -1,8 +1,6 @@
-//! One numbering for the virtual workspaces of every display, so the
-//! keyboard reaches all of them: displays in their arrangement, left to right
-//! (then top to bottom), and each display's workspaces in order, on the macOS
-//! Space it is showing. Adding a workspace on one display shifts the numbers
-//! of those after it.
+//! Workspace discovery across displays, with independent numbering on each.
+//! Numbered shortcuts and occupied-workspace navigation stay on the display
+//! in front. Explicit drag targets can still reach another display.
 
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
@@ -11,14 +9,15 @@ use bevy::ecs::query::Has;
 use bevy::ecs::system::{Commands, Query, Res, SystemParam};
 
 use crate::commands::{Direction, Operation, filter_window_operations};
-use crate::ecs::focus::FocusHistory;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::ActiveDisplay;
-use crate::ecs::{ActiveWorkspaceMarker, SelectedVirtualMarker, SpawnCommandsExt};
+use crate::ecs::workspace::WorkspaceAnchor;
+use crate::ecs::{ActiveWorkspaceMarker, SelectedVirtualMarker, SpawnCommandsExt, Unmanaged};
 use crate::events::Event;
 use crate::manager::{Display, WindowManager};
+use std::collections::HashSet;
 
-/// One workspace in the combined numbering.
+/// One workspace and its owning display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NumberedWorkspace {
     pub strip: Entity,
@@ -36,8 +35,8 @@ pub(crate) struct WorkspaceEntry {
     pub workspace: NumberedWorkspace,
 }
 
-/// Puts workspaces in their combined order: by display, left to right then
-/// top to bottom, and by virtual index on each.
+/// Groups workspaces by display, left to right then top to bottom, and
+/// orders each display’s workspaces by virtual index.
 pub(crate) fn order_workspaces(mut entries: Vec<WorkspaceEntry>) -> Vec<NumberedWorkspace> {
     entries.sort_by_key(|entry| (entry.display_origin, entry.virtual_index));
     entries.into_iter().map(|entry| entry.workspace).collect()
@@ -86,17 +85,24 @@ type NumberedStrips<'w, 's> = Query<
     ),
 >;
 
-/// The workspaces of every display in one numbering.
+/// Discovers the workspaces on the native Space each display is showing.
 #[derive(SystemParam)]
-pub(crate) struct CombinedWorkspaces<'w, 's> {
+pub(crate) struct WorkspaceCatalog<'w, 's> {
     strips: NumberedStrips<'w, 's>,
     displays: Query<'w, 's, (Entity, &'static Display)>,
     window_manager: Res<'w, WindowManager>,
+    anchors: Query<'w, 's, (&'static WorkspaceAnchor, &'static Unmanaged)>,
 }
 
-impl CombinedWorkspaces<'_, '_> {
+impl WorkspaceCatalog<'_, '_> {
     /// Every display's workspaces, on the Space it is showing, in order.
     pub fn list(&self) -> Vec<NumberedWorkspace> {
+        let occupied: HashSet<Entity> = self
+            .anchors
+            .iter()
+            .filter(|(_, unmanaged)| !matches!(unmanaged, Unmanaged::Minimized))
+            .map(|(anchor, _)| anchor.0)
+            .collect();
         let entries = self
             .displays
             .iter()
@@ -115,6 +121,7 @@ impl CombinedWorkspaces<'_, '_> {
                             .map(|(_, strip, _, _, _)| strip.id())
                     });
                 let origin = display.bounds().min;
+                let occupied = &occupied;
                 self.strips
                     .iter()
                     .filter(move |(_, strip, child_of, _, _)| {
@@ -126,13 +133,22 @@ impl CombinedWorkspaces<'_, '_> {
                         workspace: NumberedWorkspace {
                             strip: strip_entity,
                             display: display_entity,
-                            occupied: !strip.all_windows().is_empty(),
+                            occupied: !strip.all_windows().is_empty()
+                                || occupied.contains(&strip_entity),
                             active,
                         },
                     })
             })
             .collect();
         order_workspaces(entries)
+    }
+
+    /// The numbered workspaces of one display, starting at zero.
+    pub fn on_display(&self, display: Entity) -> Vec<NumberedWorkspace> {
+        self.list()
+            .into_iter()
+            .filter(|workspace| workspace.display == display)
+            .collect()
     }
 
     pub fn strip(&self, entity: Entity) -> Option<&LayoutStrip> {
@@ -147,15 +163,12 @@ impl CombinedWorkspaces<'_, '_> {
     }
 }
 
-/// Switches to a workspace by its combined number (`alt + N`), or to the
-/// next one with windows up or down, on whichever display it is. Focus moves
-/// to that display with it. A number past the last opens a new workspace on
-/// the display in front.
-pub(crate) fn switch_combined_workspace(
+/// Switches by display-local number, or steps through occupied workspaces
+/// on the focused display. A number past the last opens a new workspace there.
+pub(crate) fn switch_numbered_workspace(
     mut messages: MessageReader<Event>,
-    workspaces: CombinedWorkspaces,
+    workspaces: WorkspaceCatalog,
     active_display: ActiveDisplay,
-    focus_history: Res<FocusHistory>,
     mut commands: Commands,
 ) {
     let Some(operation) = filter_window_operations(&mut messages, |op| {
@@ -169,7 +182,7 @@ pub(crate) fn switch_combined_workspace(
         return;
     };
 
-    let list = workspaces.list();
+    let list = workspaces.on_display(active_display.entity());
     let Some(current) = list.iter().position(|workspace| workspace.active) else {
         return;
     };
@@ -198,32 +211,12 @@ pub(crate) fn switch_combined_workspace(
     if let Ok(mut entity_commands) = commands.get_entity(target.strip) {
         entity_commands.try_insert(ActiveWorkspaceMarker);
     }
-    if target.display == list[current].display {
-        return;
-    }
-    // Across displays, focus has to follow: onto the workspace's last-focused
-    // window, or with nothing to focus, the pointer onto the display.
-    let Some(strip) = workspaces.strip(target.strip) else {
-        return;
-    };
-    let window = focus_history
-        .last_managed(strip.id())
-        .filter(|entity| strip.contains(*entity))
-        .or_else(|| strip.all_columns().into_iter().next());
-    if let Some(window) = window {
-        commands.focus_entity(window, true);
-        commands.reshuffle_around(window);
-    } else if let Some(display) = workspaces.display(target.display) {
-        workspaces
-            .window_manager
-            .warp_mouse(display.bounds().center());
-    }
 }
 
 /// Opens a new, empty workspace after the last one on the display in front,
 /// and switches to it.
 fn open_workspace(
-    workspaces: &CombinedWorkspaces,
+    workspaces: &WorkspaceCatalog,
     active_display: &ActiveDisplay,
     commands: &mut Commands,
 ) {
@@ -231,7 +224,9 @@ fn open_workspace(
     let next_index = workspaces
         .strips
         .iter()
-        .filter(|(_, strip, _, _, _)| strip.id() == space)
+        .filter(|(_, strip, parent, _, _)| {
+            strip.id() == space && parent.parent() == active_display.entity()
+        })
         .map(|(_, strip, _, _, _)| strip.virtual_index)
         .max()
         .map_or(0, |index| index + 1);
@@ -263,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn displays_are_numbered_left_to_right_then_by_workspace() {
+    fn workspace_catalog_groups_displays_left_to_right_then_by_workspace() {
         // A laptop on the right with one workspace, a monitor on the left
         // with two.
         let ordered = order_workspaces(vec![
@@ -279,27 +274,15 @@ mod tests {
     }
 
     #[test]
-    fn up_and_down_skip_empty_workspaces_and_wrap_across_displays() {
+    fn up_and_down_skip_empty_workspaces_and_wrap_on_one_display() {
         let list = order_workspaces(vec![
-            entry(2, (0, 0), 0, true),
-            entry(2, (0, 0), 1, false),
-            entry(1, (1920, 0), 0, true),
+            entry(1, (0, 0), 0, true),
+            entry(1, (0, 0), 1, false),
+            entry(1, (0, 0), 2, true),
         ]);
-        assert_eq!(
-            next_occupied(&list, 0, true),
-            Some(2),
-            "skips the empty one"
-        );
-        assert_eq!(
-            next_occupied(&list, 2, true),
-            Some(0),
-            "wraps past the last"
-        );
-        assert_eq!(
-            next_occupied(&list, 0, false),
-            Some(2),
-            "wraps past the first"
-        );
+        assert_eq!(next_occupied(&list, 0, true), Some(2));
+        assert_eq!(next_occupied(&list, 2, true), Some(0));
+        assert_eq!(next_occupied(&list, 0, false), Some(2));
         let alone = order_workspaces(vec![entry(1, (0, 0), 0, true)]);
         assert_eq!(next_occupied(&alone, 0, true), None);
     }

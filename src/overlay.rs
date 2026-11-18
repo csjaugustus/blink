@@ -494,7 +494,7 @@ pub struct FlashMessageManager {
     window: Option<Retained<NSWindow>>,
     /// The message drawn and where, so a frame that only fades it changes the
     /// window's alpha instead of redrawing it.
-    shown: Option<(String, (CGFloat, CGFloat))>,
+    shown: Option<(String, (CGFloat, CGFloat), bool)>,
 }
 
 impl FlashMessageManager {
@@ -507,13 +507,10 @@ impl FlashMessageManager {
     }
 
     #[allow(clippy::cast_precision_loss)]
-    /// Shows `message` centred on `bottom_center_abs_cg` (absolute CG coords),
-    /// sitting just above that point.
-    pub fn show(&mut self, message: &str, opacity: f32, bottom_center_abs_cg: NSPoint) {
-        let key = (
-            message.to_owned(),
-            (bottom_center_abs_cg.x, bottom_center_abs_cg.y),
-        );
+    /// Shows a fading message above a bottom anchor or below a top anchor
+    /// (absolute CG coordinates), inset from the display edge.
+    pub fn show(&mut self, message: &str, opacity: f32, anchor: NSPoint, top: bool) {
+        let key = (message.to_owned(), (anchor.x, anchor.y), top);
         if let Some(window) = &self.window
             && self.shown.as_ref() == Some(&key)
         {
@@ -543,8 +540,12 @@ impl FlashMessageManager {
             NSSize::new(width, TEXT_HEIGHT)
         };
 
-        let cocoa_origin_x = bottom_center_abs_cg.x - size.width / 2.0;
-        let cocoa_origin_y = screen_h - bottom_center_abs_cg.y + BOTTOM_MARGIN;
+        let cocoa_origin_x = anchor.x - size.width / 2.0;
+        let cocoa_origin_y = if top {
+            screen_h - anchor.y - BOTTOM_MARGIN - size.height
+        } else {
+            screen_h - anchor.y + BOTTOM_MARGIN
+        };
 
         let frame = NSRect::new(NSPoint::new(cocoa_origin_x, cocoa_origin_y), size);
 

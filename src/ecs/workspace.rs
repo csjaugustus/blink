@@ -4,9 +4,10 @@ use bevy::ecs::component::Component;
 use bevy::ecs::entity::{Entity, EntityHashMap};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::lifecycle::Add;
+use bevy::ecs::lifecycle::RemovedComponents;
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::observer::On;
-use bevy::ecs::query::{Added, Has, With, Without};
+use bevy::ecs::query::{Added, Changed, Has, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::schedule::common_conditions::{not, resource_exists};
 use bevy::ecs::system::{Commands, Local, ParamSet, Populated, Query, Res, ResMut, Single};
@@ -14,7 +15,7 @@ use bevy::ecs::world::World;
 use bevy::math::IRect;
 use bevy::prelude::Event as BevyEvent;
 use bevy::time::common_conditions::on_timer;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tracing::{Level, debug, error, instrument, warn};
 
@@ -37,6 +38,11 @@ use crate::manager::{Application, Display, Origin, Window, WindowManager};
 use crate::platform::{WinID, WorkspaceId};
 
 pub struct WorkspaceEventsPlugin;
+
+/// Floating ownership follows the selected virtual workspace on its display.
+/// Hidden applications retain their workspace; minimized windows have none.
+#[derive(Component)]
+pub(crate) struct WorkspaceAnchor(pub Entity);
 
 /// Suppresses the popup for a strip activated by startup session restore.
 /// Removed after that activation so later user switches still flash.
@@ -105,7 +111,9 @@ impl Plugin for WorkspaceEventsPlugin {
         const DISPLAY_CHANGE_CHECK_FREQ: Duration = Duration::from_secs(1);
 
         let reap_workspaces = |config: Option<Res<Config>>| {
-            config.is_some_and(|config| config.reap_empty_workspaces())
+            config.is_some_and(|config| {
+                config.reap_empty_workspaces() && !config.compact_workspaces()
+            })
         };
         let workspace_or_display_activated =
             |workspace_activated: Query<(), Added<ActiveWorkspaceMarker>>,
@@ -117,7 +125,7 @@ impl Plugin for WorkspaceEventsPlugin {
             PreUpdate,
             (
                 switch_virtual_workspace_bind,
-                crate::ecs::numbering::switch_combined_workspace,
+                crate::ecs::numbering::switch_numbered_workspace,
                 move_virtual_workspace_bind,
             )
                 .in_set(super::PreUpdateSet::Dispatch),
@@ -149,6 +157,9 @@ impl Plugin for WorkspaceEventsPlugin {
             PostUpdate,
             (
                 workspace_destroyed_handler.in_set(super::PostUpdateSet::Bookkeeping),
+                compact_virtual_workspaces
+                    .in_set(super::PostUpdateSet::Animate)
+                    .run_if(compaction_dirty),
                 flash_workspace_on_activation
                     .in_set(super::PostUpdateSet::Ui)
                     .run_if(workspace_or_display_activated)
@@ -742,7 +753,7 @@ fn cleanup_active_workspace_marker(
 #[allow(clippy::too_many_arguments)]
 fn flash_workspace_on_activation(
     active_display: Single<Entity, With<ActiveDisplayMarker>>,
-    combined: crate::ecs::numbering::CombinedWorkspaces,
+    catalog: crate::ecs::numbering::WorkspaceCatalog,
     displays: Query<(Entity, &Display)>,
     strips: PopupStrips,
     window_manager: Res<WindowManager>,
@@ -794,9 +805,9 @@ fn flash_workspace_on_activation(
     }
     // With the minimap on, its rows carry the workspace number instead.
     if switched && config.workspace_popup_status() && !config.minimap_enabled() {
-        // The combined number every display's workspaces share.
-        let number = combined
-            .list()
+        // The number on this display, matching its shortcuts and menu.
+        let number = catalog
+            .on_display(display.parent())
             .iter()
             .position(|workspace| workspace.strip == entity)
             .unwrap_or(usize::try_from(strip.virtual_index).unwrap_or(0));
@@ -1179,7 +1190,7 @@ fn move_window_to_display(
     window: Entity,
     target: crate::ecs::numbering::NumberedWorkspace,
     move_focus: MoveFocus,
-    combined: &crate::ecs::numbering::CombinedWorkspaces,
+    catalog: &crate::ecs::numbering::WorkspaceCatalog,
     active_display: &ActiveDisplay,
     commands: &mut Commands,
 ) {
@@ -1200,7 +1211,7 @@ fn move_window_to_display(
         }
     });
     // Onto the other display; its strip lays it out from there.
-    if let Some(display) = combined.display(target.display) {
+    if let Some(display) = catalog.display(target.display) {
         commands.reposition_entity(window, display.bounds().min);
     }
     if let Some(neighbour) = neighbour {
@@ -1232,7 +1243,7 @@ fn move_virtual_workspace_bind(
     windows: Windows,
     active_display: ActiveDisplay,
     workspaces: Query<(Entity, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
-    combined: crate::ecs::numbering::CombinedWorkspaces,
+    catalog: crate::ecs::numbering::WorkspaceCatalog,
     config: Res<Config>,
     mut commands: Commands,
 ) {
@@ -1288,21 +1299,11 @@ fn move_virtual_workspace_bind(
             }
             (last_virtual_index, *move_focus)
         }
-        // A number is in the combined numbering of every display's
-        // workspaces: one on this Space moves as before, one on another
-        // display moves the window across, and one past the last opens a new
-        // workspace here.
+        // Numbered moves stay on the focused display, like numbered switches.
         Operation::VirtualMoveNumber(number, move_focus) => {
             let highest = rows.last().map_or(0, |(_, strip, _)| strip.virtual_index);
-            let Some(target) = numbered_move_target(
-                focused_entity,
-                *number,
-                *move_focus,
-                highest,
-                &combined,
-                &active_display,
-                &mut commands,
-            ) else {
+            let Some(target) = numbered_move_target(*number, highest, &catalog, &active_display)
+            else {
                 return;
             };
             (target, *move_focus)
@@ -1320,39 +1321,22 @@ fn move_virtual_workspace_bind(
     debug!("Moving {focused_entity} to new virtual space {target_virtual_index}");
 }
 
-/// Where moving `window` to the workspace numbered `number`, in the combined
-/// numbering of every display's workspaces, takes it on this Space: the
-/// virtual index to move it to. One past the last opens a new workspace here
-/// (after `highest`); one on another display moves the window across right
-/// away, and that or the window's own workspace leaves nothing more to do.
+/// Resolves a display-local number to its virtual index. A number past the
+/// last opens the next workspace on this display; the current one is a no-op.
 fn numbered_move_target(
-    window: Entity,
     number: u32,
-    move_focus: MoveFocus,
     highest: u32,
-    combined: &crate::ecs::numbering::CombinedWorkspaces,
+    catalog: &crate::ecs::numbering::WorkspaceCatalog,
     active_display: &ActiveDisplay,
-    commands: &mut Commands,
 ) -> Option<u32> {
-    let workspaces = combined.list();
+    let workspaces = catalog.on_display(active_display.entity());
     let Some(target) = usize::try_from(number)
         .ok()
         .and_then(|number| workspaces.get(number).copied())
     else {
         return Some(highest + 1);
     };
-    let target_strip = combined.strip(target.strip)?;
-    if target_strip.id() != active_display.active_strip().id() {
-        move_window_to_display(
-            window,
-            target,
-            move_focus,
-            combined,
-            active_display,
-            commands,
-        );
-        return None;
-    }
+    let target_strip = catalog.strip(target.strip)?;
     (target_strip.virtual_index != active_display.active_strip().virtual_index)
         .then_some(target_strip.virtual_index)
 }
@@ -1360,8 +1344,8 @@ fn numbered_move_target(
 /// A place on the workspace drop bar a window can be dropped on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DropTarget {
-    /// The workspace numbered so, in the combined numbering.
-    Workspace(u32),
+    /// A concrete workspace, including its display, independent of its label.
+    Workspace(Entity),
     /// A new workspace, after the last one on this display.
     NewOn(Entity),
 }
@@ -1380,7 +1364,7 @@ fn drop_on_workspace(
     active_display: ActiveDisplay,
     workspaces: Query<&LayoutStrip>,
     displays: Query<(&Display, Option<&DockPosition>)>,
-    combined: crate::ecs::numbering::CombinedWorkspaces,
+    catalog: crate::ecs::numbering::WorkspaceCatalog,
     config: Res<Config>,
     mut commands: Commands,
 ) {
@@ -1396,17 +1380,45 @@ fn drop_on_workspace(
             .max()
     };
     let space = active_display.active_strip().id();
-    let number = match target {
-        DropTarget::Workspace(number) => number,
+    let target_virtual_index = match target {
+        DropTarget::Workspace(entity) => {
+            let Some(target) = catalog
+                .list()
+                .into_iter()
+                .find(|workspace| workspace.strip == entity)
+            else {
+                return;
+            };
+            if target.display != active_display.entity() {
+                move_window_to_display(
+                    window,
+                    target,
+                    MoveFocus::Stay,
+                    &catalog,
+                    &active_display,
+                    &mut commands,
+                );
+                return;
+            }
+            let Some(strip) = catalog.strip(entity) else {
+                return;
+            };
+            if entity == active_display.active_strip_entity() {
+                return;
+            }
+            strip.virtual_index
+        }
         // On this display, a number past the last opens a new workspace here.
-        DropTarget::NewOn(display) if display == active_display.entity() => u32::MAX,
+        DropTarget::NewOn(display) if display == active_display.entity() => {
+            highest_on(space).map_or(0, |highest| highest + 1)
+        }
         DropTarget::NewOn(display) => {
             // The Space the display shows, by the strips numbered on it.
-            let Some(space) = combined
+            let Some(space) = catalog
                 .list()
                 .iter()
                 .find(|workspace| workspace.display == display)
-                .and_then(|workspace| combined.strip(workspace.strip))
+                .and_then(|workspace| catalog.strip(workspace.strip))
                 .map(LayoutStrip::id)
             else {
                 return;
@@ -1425,17 +1437,6 @@ fn drop_on_workspace(
             );
             return;
         }
-    };
-    let Some(target_virtual_index) = numbered_move_target(
-        window,
-        number,
-        MoveFocus::Stay,
-        highest_on(space).unwrap_or(0),
-        &combined,
-        &active_display,
-        &mut commands,
-    ) else {
-        return;
     };
     if let Ok(mut entity_commands) = commands.get_entity(window) {
         entity_commands.try_insert(VirtualMoveMarker {
@@ -1752,6 +1753,137 @@ fn reap_empty_virtual_workspaces(
             && let Ok(mut entity_commands) = commands.get_entity(entity)
         {
             entity_commands.try_despawn();
+        }
+    }
+}
+
+/// Runs after Update has settled moves and closes, before UI snapshots use
+/// workspace numbers. Static worlds stay idle.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn compaction_dirty(
+    config: Option<Res<Config>>,
+    changed: Query<
+        (),
+        Or<(
+            Changed<LayoutStrip>,
+            Added<ActiveWorkspaceMarker>,
+            Added<SelectedVirtualMarker>,
+        )>,
+    >,
+    detached: Query<(), Or<(Changed<WorkspaceAnchor>, Changed<Unmanaged>)>>,
+    mut removed_strips: RemovedComponents<LayoutStrip>,
+    mut removed_windows: RemovedComponents<Window>,
+    restore: Option<Res<crate::ecs::restore::SessionRestore>>,
+    initializing: Option<Res<Initializing>>,
+    mut was_restoring: Local<bool>,
+) -> bool {
+    let restoring = restore.is_some() || initializing.is_some();
+    let finished_restore = *was_restoring && !restoring;
+    *was_restoring = restoring;
+    let removed = removed_strips.read().count() + removed_windows.read().count() > 0;
+    config
+        .as_ref()
+        .is_some_and(|config| config.compact_workspaces())
+        && !restoring
+        && (config.is_some_and(|config| config.is_changed())
+            || finished_restore
+            || removed
+            || !changed.is_empty()
+            || !detached.is_empty())
+}
+
+#[allow(clippy::type_complexity)]
+fn compact_virtual_workspaces(
+    mut strips: Query<(
+        Entity,
+        &mut LayoutStrip,
+        &ChildOf,
+        Has<ActiveWorkspaceMarker>,
+        Has<SelectedVirtualMarker>,
+    )>,
+    mut detached: Query<
+        (
+            Option<&mut WorkspaceAnchor>,
+            Option<&mut super::PreviousManagedStrip>,
+            &Unmanaged,
+        ),
+        With<Unmanaged>,
+    >,
+    mut commands: Commands,
+) {
+    // Floating windows stay visible when virtual workspaces switch. Their
+    // ownership follows the selected row on the same display/native Space,
+    // rather than keeping an otherwise empty row alive behind it.
+    let selected: HashMap<_, _> = strips
+        .iter()
+        .filter(|(_, _, _, active, selected)| *active || *selected)
+        .map(|(entity, strip, parent, _, _)| ((parent.parent(), strip.id()), entity))
+        .collect();
+    for (anchor, _, unmanaged) in &mut detached {
+        if !matches!(unmanaged, Unmanaged::Floating) {
+            continue;
+        }
+        let Some(mut anchor) = anchor else {
+            continue;
+        };
+        let Ok((_, strip, parent, _, _)) = strips.get(anchor.0) else {
+            continue;
+        };
+        if let Some(target) = selected.get(&(parent.parent(), strip.id()))
+            && anchor.0 != *target
+        {
+            anchor.0 = *target;
+        }
+    }
+
+    let anchored: HashSet<Entity> = detached
+        .iter()
+        .filter(|(_, _, unmanaged)| !matches!(unmanaged, Unmanaged::Minimized))
+        .filter_map(|(anchor, _, _)| anchor.map(|anchor| anchor.0))
+        .collect();
+    let mut groups: HashMap<(Entity, WorkspaceId), Vec<(Entity, u32, bool)>> = HashMap::new();
+    for (entity, strip, child, active, selected) in &strips {
+        let keep =
+            active || selected || !strip.all_windows().is_empty() || anchored.contains(&entity);
+        groups
+            .entry((child.parent(), strip.id()))
+            .or_default()
+            .push((entity, strip.virtual_index, keep));
+    }
+    let mut new_indexes = HashMap::new();
+    for rows in groups.values_mut() {
+        rows.sort_by_key(|(entity, index, _)| (*index, *entity));
+        // Every native Space retains at least one row, even when entirely empty.
+        if !rows.iter().any(|(_, _, keep)| *keep)
+            && let Some(row) = rows.first_mut()
+        {
+            row.2 = true;
+        }
+        let mut next = 0;
+        for &(entity, _, keep) in rows.iter() {
+            if keep {
+                if let Ok((_, mut strip, _, _, _)) = strips.get_mut(entity) {
+                    if strip.virtual_index != next {
+                        strip.virtual_index = next;
+                    }
+                    new_indexes.insert(entity, next);
+                    next += 1;
+                }
+            } else {
+                commands.entity(entity).try_despawn();
+            }
+        }
+    }
+    // Hidden applications return to their workspace after it is renumbered.
+    for (anchor, previous, unmanaged) in &mut detached {
+        if matches!(unmanaged, Unmanaged::Minimized) {
+            continue;
+        }
+        if let Some(index) = anchor.and_then(|anchor| new_indexes.get(&anchor.0))
+            && let Some(mut previous) = previous
+            && previous.virtual_index != *index
+        {
+            previous.virtual_index = *index;
         }
     }
 }

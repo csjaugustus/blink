@@ -496,6 +496,128 @@ fn pinning_the_right_window_of_two_in_three_columns_fills_the_rest() {
     pin_with_three_columns_and_two_windows(Direction::Last, Direction::East);
 }
 
+#[test]
+fn horizontal_resize_is_blocked_with_either_pin_and_works_after_unpinning() {
+    use crate::commands::ResizeDirection;
+    use crate::ecs::{FlashMessage, TopCenterMessage};
+    for east in [false, true] {
+        for operation in [
+            Operation::Resize(ResizeDirection::Grow),
+            Operation::Resize(ResizeDirection::Shrink),
+            Operation::StepWidth(ResizeDirection::Grow),
+            Operation::StepWidth(ResizeDirection::Shrink),
+            Operation::SetWidth(0.75),
+        ] {
+            let config = Config::try_from(
+                "[options]\nauto_fill_width = true\npreset_column_widths = [0.5, 1.0]\n",
+            )
+            .unwrap();
+            TestHarness::new()
+                .with_config(config)
+                .with_windows(2)
+                .with_focused_window(0)
+                .on_iteration(3, move |world, _| {
+                    let pin_x = if east { PIN_WIDTH } else { 0 };
+                    let pane_x = if east { 0 } else { PIN_WIDTH };
+                    assert_eq!(
+                        frame(world, 0),
+                        IRect::new(
+                            pin_x,
+                            TEST_MENUBAR_HEIGHT,
+                            pin_x + PIN_WIDTH,
+                            TEST_DISPLAY_HEIGHT
+                        )
+                    );
+                    assert_eq!(
+                        frame(world, 1),
+                        IRect::new(
+                            pane_x,
+                            TEST_MENUBAR_HEIGHT,
+                            pane_x + PIN_WIDTH,
+                            TEST_DISPLAY_HEIGHT
+                        )
+                    );
+                    assert_focused!(world, 1);
+                    let mut notices =
+                        world.query_filtered::<&FlashMessage, With<TopCenterMessage>>();
+                    assert_eq!(
+                        notices.single(world).unwrap().0,
+                        "Can't resize while a window is pinned"
+                    );
+                })
+                .on_iteration(7, |world, _| {
+                    assert_eq!(pin_inset(world), None);
+                    assert_eq!(frame(world, 1).width(), TEST_DISPLAY_WIDTH);
+                })
+                .run(vec![
+                    Event::MenuOpened { window_id: 0 },
+                    command(Operation::Pin(if east {
+                        Direction::East
+                    } else {
+                        Direction::West
+                    })),
+                    command(Operation::Focus(if east {
+                        Direction::West
+                    } else {
+                        Direction::East
+                    })),
+                    command(operation),
+                    command(Operation::Focus(if east {
+                        Direction::East
+                    } else {
+                        Direction::West
+                    })),
+                    command(Operation::Pin(if east {
+                        Direction::East
+                    } else {
+                        Direction::West
+                    })),
+                    command(Operation::Focus(Direction::Nth(1))),
+                    command(Operation::Resize(ResizeDirection::Grow)),
+                ]);
+        }
+    }
+}
+
+#[test]
+fn blocked_center_explains_why_in_a_brief_top_notice() {
+    use crate::ecs::{FlashMessage, TopCenterMessage};
+    for direction in [Direction::West, Direction::East] {
+        TestHarness::new()
+            .with_windows(2)
+            .with_focused_window(0)
+            .on_iteration(1, |_, state| {
+                state.set_cursor_position(crate::manager::Origin::new(123, 123));
+            })
+            .on_iteration(2, |world, state| {
+                let mut notices = world.query_filtered::<&FlashMessage, With<TopCenterMessage>>();
+                assert_eq!(
+                    notices.single(world).unwrap().0,
+                    "Can't center while a window is pinned"
+                );
+                assert_eq!(state.cursor_position(), IVec2::new(123, 123));
+                assert_focused!(world, 0);
+            })
+            .on_iteration(6, |world, _| {
+                let mut notices = world.query_filtered::<Entity, With<TopCenterMessage>>();
+                assert_eq!(
+                    notices.iter(world).count(),
+                    0,
+                    "the notice expires automatically"
+                );
+            })
+            .run(vec![
+                Event::MenuOpened { window_id: 0 },
+                command(Operation::Pin(direction)),
+                command(Operation::Center),
+                command(Operation::Center),
+                Event::MenuOpened { window_id: 0 },
+                Event::MenuOpened { window_id: 0 },
+                Event::MenuOpened { window_id: 0 },
+            ]);
+    }
+}
+
 /// Narrowing the windows beside a pin keeps the focused one centred where it
 /// was, which cuts its neighbour at the pin's edge. That neighbour is parked,
 /// so the strip has to move or a gap is left beside the pin.

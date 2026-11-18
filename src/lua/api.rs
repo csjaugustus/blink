@@ -671,6 +671,7 @@ fn config_to_lua_table(lua: &Lua, config: &Config) -> mlua::Result<Table> {
         window_width_step: _,
         window_height_step: _,
         reap_empty_workspaces: _,
+        compact_workspaces: _,
         disable_native_tabs: _,
         virtual_workspace_animations: _,
         insert_windows_mid_strip: _,
@@ -701,6 +702,7 @@ fn config_to_lua_table(lua: &Lua, config: &Config) -> mlua::Result<Table> {
     options.set("window_width_step", config.window_width_step())?;
     options.set("window_height_step", config.window_height_step())?;
     options.set("reap_empty_workspaces", config.reap_empty_workspaces())?;
+    options.set("compact_workspaces", config.compact_workspaces())?;
     options.set("disable_native_tabs", !config.native_tabs_enabled())?;
     options.set(
         "virtual_workspace_animations",

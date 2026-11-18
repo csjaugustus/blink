@@ -311,7 +311,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
                     .run_if(|config: Res<Config>| config.minimap_enabled()),
                 crate::minimap::minimap_on_workspace_switch,
                 crate::minimap::update_minimap.run_if(crate::minimap::minimap_active),
-                systems::update_flash_messages,
+                systems::update_flash_messages.run_if(systems::flash_messages_active),
             )
                 .chain(),
             crate::dropbar::update_drop_bar.run_if(resource_changed::<crate::dropbar::PaneDrag>),
@@ -380,6 +380,10 @@ pub struct SelectedVirtualMarker;
 
 #[derive(Component)]
 pub struct FlashMessage(pub String);
+
+/// A brief command explanation placed below the active display's menu bar.
+#[derive(Component)]
+pub struct TopCenterMessage;
 
 /// Marker component for the currently active display.
 #[derive(Component)]
@@ -709,6 +713,8 @@ pub trait SpawnCommandsExt {
 
     fn flash_message(&mut self, message: String, duration: f32);
 
+    fn flash_notice(&mut self, message: String);
+
     // Spawns a layout strip in a single place, to properly insert all components.
     fn spawn_layout_strip(
         &mut self,
@@ -768,6 +774,12 @@ impl SpawnCommandsExt for Commands<'_, '_> {
     fn flash_message(&mut self, message: String, duration: f32) {
         let timeout = Timeout::new(Duration::from_secs_f32(duration), None, self);
         self.spawn((timeout, FlashMessage(message)));
+    }
+
+    #[instrument(level = Level::TRACE, skip(self))]
+    fn flash_notice(&mut self, message: String) {
+        let timeout = Timeout::new(Duration::from_millis(1600), None, self);
+        self.spawn((timeout, FlashMessage(message), TopCenterMessage));
     }
 
     #[instrument(level = Level::TRACE, skip(self))]

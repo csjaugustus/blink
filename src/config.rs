@@ -911,6 +911,12 @@ impl Config {
         self.options().horizontal_mouse_warp_offset.unwrap_or(0)
     }
 
+    pub fn compact_workspaces(&self) -> bool {
+        self.options()
+            .compact_workspaces
+            .is_some_and(|enabled| enabled)
+    }
+
     pub fn reap_empty_workspaces(&self) -> bool {
         // Default is disabled..
         self.options()
@@ -1436,6 +1442,9 @@ pub struct MainOptions {
     /// If enabled, an empty virtual workspace will be removed.
     /// Default: true.
     pub reap_empty_workspaces: Option<bool>,
+
+    /// Remove inactive empty workspaces and close numbering gaps. Default: false.
+    pub compact_workspaces: Option<bool>,
 
     /// Disable detection of native macOS tabs. When set, newly-spawned windows are
     /// never auto-merged into a tab group with an existing same-app sibling.

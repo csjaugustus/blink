@@ -958,6 +958,12 @@ fn command_center_window(
         return;
     }
 
+    // Centering a strip with a reserved pin slice is intentionally disabled.
+    if active_display.active_strip().pinned().is_some() {
+        commands.flash_notice("Can't center while a window is pinned".to_owned());
+        return;
+    }
+
     if let Some((_, entity)) = windows.focused()
         && let Some(size) = windows.size(entity)
         && let Some(mut origin) = windows.origin(entity)
@@ -1016,6 +1022,11 @@ fn resize_window(
         return;
     };
 
+    if active_display.active_strip().pinned().is_some() {
+        commands.flash_notice("Can't resize while a window is pinned".to_owned());
+        return;
+    }
+
     let Some((frame, entity)) = windows
         .focused()
         .and_then(|(_, entity)| windows.frame(entity).zip(Some(entity)))
@@ -1028,14 +1039,11 @@ fn resize_window(
         cmds.try_remove::<FullWidthMarker>();
     }
 
-    // Ratios are of the whole display, so a half-width window stays half the
-    // display beside a pin; the pin's slice then caps how wide it can get.
-    let viewport = active_display.actual_bounds(&config);
+    // Presets are relative to the display's usable width.
     let display_width = active_display
         .display()
         .edge_bounds(active_display.dock(), &config)
         .width();
-    let pinned = active_display.display().pin_inset().is_some();
     let current_ratio = f64::from(frame.width()) / f64::from(display_width);
     // A workspace laid out in columns keeps to them: one column wide, or the
     // full width. Until a column count is chosen, the configured presets.
@@ -1095,10 +1103,7 @@ fn resize_window(
         return;
     }
 
-    let mut new_width = round_px(next_ratio * f64::from(display_width));
-    if pinned {
-        new_width = new_width.min(viewport.width());
-    }
+    let new_width = round_px(next_ratio * f64::from(display_width));
     let size = Size::new(new_width, frame.height());
 
     // Resize all windows in the column so stacked siblings share the new width.
