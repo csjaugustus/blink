@@ -189,6 +189,7 @@ impl Plugin for LayoutEventsPlugin {
                     reshuffle_layout_strip,
                     ensure_visible_in_strip,
                     left_align_fitting_strips.run_if(fitting_inputs_changed),
+                    clear_pin_edge.run_if(fitting_inputs_changed),
                     position_layout_strips,
                     position_layout_windows,
                 )
@@ -1822,6 +1823,119 @@ fn ensure_visible_in_strip(
 
 /// Reacts to changes in the position or target offset of the `LayoutStrip`, and
 /// marks all the windows in the strip as requiring re-positioning.
+/// How far to move a strip so no column is cut by the edge of a pin's slice.
+/// `columns` are each column's offset in the strip and width, `strip_x` where
+/// the strip starts.
+///
+/// A window reaching into the pinned slice is parked whole, so a column cut by
+/// that edge leaves its visible part empty. The column goes behind the edge,
+/// unless it holds focus or that would leave the far end of the viewport empty:
+/// then it comes fully into view.
+fn pin_edge_shift(
+    columns: &[(i32, i32)],
+    strip_x: i32,
+    viewport: (i32, i32),
+    pin_east: bool,
+    focused: Option<usize>,
+) -> i32 {
+    // Rounding of column widths does not count as being cut.
+    const TOLERANCE: i32 = 2;
+    let (min, max) = viewport;
+    let edge = if pin_east { max } else { min };
+    let total = columns.iter().map(|(_, width)| width).sum::<i32>();
+    let Some((index, left, right)) =
+        columns
+            .iter()
+            .enumerate()
+            .find_map(|(index, (start, width))| {
+                let left = strip_x + start;
+                let right = left + width;
+                (left < edge - TOLERANCE && right > edge + TOLERANCE)
+                    .then_some((index, left, right))
+            })
+    else {
+        return 0;
+    };
+    // Wider than the viewport, it is cut whatever the strip does.
+    if right - left > max - min {
+        return 0;
+    }
+    let (hide, reveal) = if pin_east {
+        (max - left, max - right)
+    } else {
+        (min - right, min - left)
+    };
+    let leaves_space = if pin_east {
+        strip_x + hide > min + TOLERANCE
+    } else {
+        strip_x + total + hide < max - TOLERANCE
+    };
+    if focused == Some(index) || leaves_space {
+        reveal
+    } else {
+        hide
+    }
+}
+
+/// Moves the active strip off the edge of a pin's slice after sizes or columns
+/// change, as [`pin_edge_shift`] says. A resize keeps a window centred where it
+/// was, which can leave its neighbour cut by that edge and so a gap beside the
+/// pin. Swipes are left alone: they settle by snapping.
+#[instrument(level = Level::DEBUG, skip_all)]
+fn clear_pin_edge(
+    strips: StripPlacements,
+    scrolling: Query<(), With<Scrolling>>,
+    displays: DisplayViewports,
+    windows: Windows,
+    config: Res<Config>,
+    mut commands: Commands,
+) {
+    if config.auto_center() {
+        return;
+    }
+    for (strip, strip_entity, position, child, active, reposition, _) in &strips {
+        let Some(pin) = strip.pinned() else {
+            continue;
+        };
+        if active.is_none() || scrolling.contains(strip_entity) {
+            continue;
+        }
+        let Ok((display, dock)) = displays.get(child.parent()) else {
+            continue;
+        };
+        // Laid out by the widths windows are heading to, as mid-resize the
+        // slots still reflect the old ones.
+        let mut start = 0;
+        let Some(columns) = strip
+            .columns()
+            .map(|column| {
+                let width = windows.moving_frame(column.top()?)?.width();
+                let slot = (start, width);
+                start += width;
+                Some(slot)
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let viewport = display.actual_display_bounds(dock, &config);
+        let target = reposition.map_or(position.0, |reposition| reposition.0);
+        let focused = windows
+            .focused()
+            .and_then(|(_, entity)| strip.index_of(entity).ok());
+        let shift = pin_edge_shift(
+            &columns,
+            target.x,
+            (viewport.min.x, viewport.max.x),
+            pin.east,
+            focused,
+        );
+        if shift != 0 {
+            commands.reposition_entity(strip_entity, target + Origin::new(shift, 0));
+        }
+    }
+}
+
 #[instrument(level = Level::DEBUG, skip_all)]
 fn position_layout_strips(
     moved_strips: MovedStrips,
@@ -2192,6 +2306,49 @@ fn position_layout_windows(
 mod tests {
     use super::*;
     use bevy::prelude::*;
+
+    #[test]
+    fn a_column_cut_by_a_left_pin_goes_behind_it() {
+        // Viewport 300..900: the second column spans 200..500.
+        let columns = [(0, 300), (300, 300), (600, 300), (900, 300)];
+        assert_eq!(
+            pin_edge_shift(&columns, -100, (300, 900), false, Some(2)),
+            -200
+        );
+    }
+
+    #[test]
+    fn a_focused_column_cut_by_a_pin_comes_into_view() {
+        let columns = [(0, 300), (300, 300), (600, 300), (900, 300)];
+        assert_eq!(
+            pin_edge_shift(&columns, -100, (300, 900), false, Some(1)),
+            100
+        );
+    }
+
+    #[test]
+    fn a_cut_column_comes_back_rather_than_empty_the_far_end() {
+        // Hiding the second column (250..550) would end the strip at 600.
+        let columns = [(0, 300), (300, 300), (600, 300)];
+        assert_eq!(
+            pin_edge_shift(&columns, -50, (300, 900), false, Some(2)),
+            50
+        );
+    }
+
+    #[test]
+    fn a_column_cut_by_a_right_pin_goes_behind_it() {
+        // Viewport 0..600: the third column spans 500..800.
+        let columns = [(0, 300), (300, 300), (600, 300), (900, 300)];
+        assert_eq!(pin_edge_shift(&columns, -100, (0, 600), true, Some(1)), 100);
+    }
+
+    #[test]
+    fn columns_flush_with_the_pin_stay() {
+        let columns = [(0, 300), (300, 300), (600, 300)];
+        assert_eq!(pin_edge_shift(&columns, 0, (300, 900), false, None), 0);
+        assert_eq!(pin_edge_shift(&columns, 1, (300, 900), false, None), 0);
+    }
 
     fn harness_with_orphaned_display() -> crate::tests::TestHarness {
         use std::time::Duration;

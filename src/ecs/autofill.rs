@@ -70,10 +70,12 @@ pub(crate) fn fill_width(windows: usize, columns: u8, edge: i32, full: i32, othe
 }
 
 /// The intent of a window that had none, such as one already open when fih
-/// started: full width beside other windows reads as full on purpose,
-/// anything else as filling.
-pub(crate) fn infer_intent(width: i32, full: i32, columns: usize) -> WidthIntent {
-    if columns > 1 && width >= full - TOLERANCE {
+/// started or one tiled after floating: full width beside other windows reads
+/// as full on purpose, anything else as filling. `edge` is the display's usable
+/// width, not the viewport: beside a pin the viewport can be a single column,
+/// and a window that wide is an ordinary column.
+pub(crate) fn infer_intent(width: i32, edge: i32, columns: usize) -> WidthIntent {
+    if columns > 1 && width >= edge - TOLERANCE {
         WidthIntent::Full
     } else {
         WidthIntent::Fill
@@ -143,7 +145,7 @@ pub(crate) fn auto_fill_widths(
                 let entity = column.top()?;
                 let width = windows.moving_frame(entity)?.width();
                 let intent = intents.get(entity).copied().unwrap_or_else(|_| {
-                    let intent = infer_intent(width, viewport_width, column_count);
+                    let intent = infer_intent(width, edge_width, column_count);
                     if let Ok(mut entity_commands) = commands.get_entity(entity) {
                         entity_commands.try_insert(intent);
                     }
@@ -262,5 +264,12 @@ mod tests {
         // Alone, full width is just filling.
         assert_eq!(infer_intent(FULL, FULL, 1), WidthIntent::Fill);
         assert_eq!(infer_intent(HALF, FULL, 2), WidthIntent::Fill);
+    }
+
+    #[test]
+    fn a_window_as_wide_as_the_viewport_beside_a_pin_is_a_column() {
+        // Two columns with a pin leave a viewport of HALF: the display's width
+        // is what full width is measured against.
+        assert_eq!(infer_intent(HALF, FULL, 3), WidthIntent::Fill);
     }
 }

@@ -362,6 +362,82 @@ fn a_pinned_window_takes_one_column() {
     assert_eq!(pinned_width(&mut harness), TEST_DISPLAY_WIDTH / 2);
 }
 
+/// A tab dragged out of a half-width browser window is floated by a
+/// `fullscreenable = false` rule, then tiled on the drop with no width intent.
+/// Beside a pin in two columns it is exactly as wide as the viewport, which is
+/// one column and not full width on purpose: it still follows the column count.
+#[test]
+fn window_tiled_beside_a_pin_follows_the_column_count() {
+    let config = Config::try_from(
+        r#"
+[options]
+auto_fill_width = true
+
+[columns]
+builtin = 2
+external = 2
+
+[bindings]
+
+[windows.utility]
+title = ".*"
+fullscreenable = false
+floating = true
+"#,
+    )
+    .expect("config should parse");
+    let settle = std::time::Duration::from_millis(500);
+    let mut harness = TestHarness::new().with_config(config).with_windows(3);
+    harness.advance(settle);
+    harness
+        .app
+        .world_mut()
+        .write_message(command(Operation::Pin(Direction::West)));
+    harness.advance(settle);
+
+    let dragged_out = 3;
+    let window = harness.mock_state.spawn_window(
+        TEST_PROCESS_ID,
+        TEST_WORKSPACE_ID,
+        dragged_out,
+        IRect::new(0, 0, TEST_DISPLAY_WIDTH / 2, TEST_WINDOW_HEIGHT),
+    );
+    harness
+        .mock_state
+        .update_window(dragged_out, |window| window.fullscreenable = false);
+    harness
+        .app
+        .world_mut()
+        .trigger(crate::ecs::SpawnWindowTrigger(vec![window]));
+    harness.advance(settle);
+
+    harness
+        .mock_state
+        .update_window(dragged_out, |window| window.fullscreenable = true);
+    harness.app.world_mut().write_message(Event::MouseUp {
+        point: objc2_core_foundation::CGPoint::new(0.0, 0.0),
+        modifiers: crate::platform::Modifiers::empty(),
+    });
+    harness.advance(settle);
+    assert!(
+        pin_and_column(harness.world(), dragged_out).1.is_some(),
+        "the dropped window is tiled"
+    );
+
+    harness
+        .app
+        .world_mut()
+        .write_message(command(Operation::SetColumns(3)));
+    harness.advance(settle);
+    for id in 0..=dragged_out {
+        let width = frame(harness.world(), id).width();
+        assert!(
+            (width - TEST_DISPLAY_WIDTH / 3).abs() <= 1,
+            "window {id} is {width} wide"
+        );
+    }
+}
+
 /// Three columns, auto-fill on, two windows open: pinning one leaves a third
 /// of the screen to the other, which grows into the empty space beside it,
 /// and is back to a column once a third window comes.
@@ -418,4 +494,44 @@ fn pinning_the_left_window_of_two_in_three_columns_fills_the_rest() {
 #[test]
 fn pinning_the_right_window_of_two_in_three_columns_fills_the_rest() {
     pin_with_three_columns_and_two_windows(Direction::Last, Direction::East);
+}
+
+/// Narrowing the windows beside a pin keeps the focused one centred where it
+/// was, which cuts its neighbour at the pin's edge. That neighbour is parked,
+/// so the strip has to move or a gap is left beside the pin.
+#[test]
+fn changing_columns_leaves_no_gap_beside_a_pin() {
+    let config = Config::try_from(
+        "[options]\nauto_fill_width = true\n[columns]\nbuiltin = 2\nexternal = 2\n[bindings]\n",
+    )
+    .expect("config should parse");
+    let settle = std::time::Duration::from_millis(500);
+    let mut harness = TestHarness::new().with_config(config).with_windows(5);
+    harness.advance(settle);
+    for operation in [
+        Operation::Focus(Direction::First),
+        Operation::Pin(Direction::West),
+        Operation::Focus(Direction::Nth(2)),
+        Operation::SetColumns(3),
+    ] {
+        harness.app.world_mut().write_message(command(operation));
+        harness.advance(settle);
+    }
+
+    let (pinned, _) = (0..5)
+        .map(|id| (id, pin_and_column(harness.world(), id).1))
+        .find(|(_, column)| column.is_none())
+        .expect("a pinned window");
+    let pin_edge = frame(harness.world(), pinned).max.x;
+    let nearest = (0..5)
+        .filter(|id| *id != pinned)
+        .map(|id| frame(harness.world(), id))
+        .filter(|frame| frame.min.y < VIEWPORT_HEIGHT / 2 && frame.min.x < TEST_DISPLAY_WIDTH - 20)
+        .map(|frame| frame.min.x)
+        .min()
+        .expect("a window beside the pin");
+    assert!(
+        (nearest - pin_edge).abs() <= 2,
+        "the nearest window starts at {nearest}, the pin ends at {pin_edge}"
+    );
 }
