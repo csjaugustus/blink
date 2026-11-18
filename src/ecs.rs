@@ -495,6 +495,13 @@ pub struct ShrunkForPin {
     pub width: i32,
 }
 
+/// A column squeezed to let the focused window sit beside a pin without
+/// leaving part of the screen empty, and the width it goes back to.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct GaveWayToPin {
+    pub width: i32,
+}
+
 /// Enum component indicating the unmanaged state of a window.
 #[derive(Component, Debug)]
 pub enum Unmanaged {

@@ -43,7 +43,7 @@ each workspace own strip, is like many monitor but cost zero
 
 have laptop and monitor? each display has its own workspace numbers starting at 1; numbered shortcuts and up/down stay on the focused display
 
-need one window always there? pin it, it hold one column at left or right, rest of strip slide beside it
+need one window always there? pin it, it hold one column at left, rest of strip slide beside it
 
 ## strip map
 
@@ -88,10 +88,10 @@ hold ⌃⌥ (control + option), add ⇧ to move window, not just look
 | ⌃⌥ ↑ ↓ | go to next workspace with window in it |
 | ⌃⌥⇧ ← → | move window |
 | ⌥ 1–9 | go to workspace 1–9, ⇧ = take window there |
-| ⌃⌥ R | one column or full |
+| ⌃⌥ R | next column width, up to full |
 | ⌃⌥ F | fill screen |
 | ⌃⌥ C | center |
-| ⌃⌥ P / ⌃⌥⇧ P | pin left / right, again = unpin |
+| ⌃⌥ P | pin left, again = unpin |
 | ⌃⌥ T | float, again = back in strip |
 | ⌃⌥ Q | quit |
 

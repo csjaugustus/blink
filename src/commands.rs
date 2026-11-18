@@ -16,8 +16,9 @@ mod query;
 
 use crate::config::Config;
 use crate::config::snippet::{RuleSubject, SnippetDialect, window_rule_snippet};
-use crate::ecs::autofill::{WidthIntent, fill_width};
+use crate::ecs::autofill::{TOLERANCE, WidthIntent, fill_width};
 use crate::ecs::columns::ColumnChoices;
+use crate::ecs::columns::column_widths;
 use crate::ecs::display::FloatingLayer;
 use crate::ecs::focus::{FocusHistory, PageHapticRequest};
 use crate::ecs::layout::{
@@ -27,9 +28,9 @@ use crate::ecs::params::{ActiveDisplay, ActiveDisplayMut, Windows};
 use crate::ecs::scroll::{PageFocusRequest, PageGestureState, PageInFlight};
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, DockPosition, FocusedMarker,
-    FullWidthMarker, ManualStripOffset, NativeFullscreenMarker, Position, RaiseWindow,
-    RepositionMarker, SelectedVirtualMarker, SendMessageTrigger, SpawnCommandsExt, Timeout,
-    Unmanaged,
+    FullWidthMarker, GaveWayToPin, ManualStripOffset, NativeFullscreenMarker, Position,
+    RaiseWindow, RepositionMarker, SelectedVirtualMarker, SendMessageTrigger, SpawnCommandsExt,
+    Timeout, Unmanaged,
 };
 use crate::events::Event;
 use crate::manager::{Application, Display, Origin, Size, Window, WindowManager, origin_from};
@@ -191,14 +192,12 @@ pub(crate) fn get_window_in_direction(
     entity: Entity,
     strip: &LayoutStrip,
 ) -> Option<Entity> {
-    // The pinned window sits beside the columns: stepping away from its edge
-    // enters the strip, and stepping off the strip's end reaches it.
+    // The pinned window sits left of the columns: stepping east from it enters
+    // the strip, and stepping west off the strip's start reaches it.
     let pin = strip.pinned();
-    if let Some(pin) = pin.filter(|pin| pin.entity == entity) {
+    if strip.is_pinned(entity) {
         let column = match direction {
-            Direction::East if !pin.east => strip.first(),
-            Direction::West if pin.east => strip.last(),
-            Direction::First => strip.first(),
+            Direction::East | Direction::First => strip.first(),
             Direction::Last => strip.last(),
             Direction::Nth(index) => strip.get(*index),
             _ => return None,
@@ -209,14 +208,10 @@ pub(crate) fn get_window_in_direction(
     let index = strip.index_of(entity).ok()?;
 
     match direction {
-        Direction::West => strip.left_neighbour(entity).or_else(|| {
-            pin.filter(|pin| !pin.east && index == 0)
-                .map(|pin| pin.entity)
-        }),
-        Direction::East => strip.right_neighbour(entity).or_else(|| {
-            pin.filter(|pin| pin.east && index + 1 == strip.len())
-                .map(|pin| pin.entity)
-        }),
+        Direction::West => strip
+            .left_neighbour(entity)
+            .or_else(|| pin.filter(|_| index == 0).map(|pin| pin.entity)),
+        Direction::East => strip.right_neighbour(entity),
 
         Direction::First => strip.first().ok().and_then(|column| column.top()),
 
@@ -1022,14 +1017,43 @@ fn resize_window(
         return;
     };
 
-    if active_display.active_strip().pinned().is_some() {
+    // Presets are relative to the display's usable width.
+    let display_width = active_display
+        .display()
+        .edge_bounds(active_display.dock(), &config)
+        .width();
+    let strip = active_display.active_strip();
+    let pinned = strip.pinned().is_some();
+    // A workspace laid out in columns keeps to them: a whole number of columns
+    // wide. Until a column count is chosen, the configured presets.
+    let screen = active_display.display().screen();
+    let columns = choices
+        .chosen(strip, &screen)
+        .or_else(|| config.configured_columns(screen.builtin));
+    // A pin must stay visible, so nothing may outgrow the space it leaves.
+    let max_ratio = if pinned {
+        f64::from(active_display.actual_bounds(&config).width()) / f64::from(display_width)
+    } else {
+        1.0
+    };
+    let widths = match columns {
+        Some(count) => column_widths(count, max_ratio),
+        None => config.preset_column_widths(),
+    };
+    let focused = windows.focused().map(|(_, entity)| entity);
+    // Beside a pin, only stepping between the column widths that fit is
+    // possible, and the pin itself stays a column wide.
+    if pinned
+        && (!matches!(operation, Operation::Resize(_))
+            || columns.is_none()
+            || widths.len() < 2
+            || focused.is_some_and(|entity| strip.is_pinned(entity)))
+    {
         commands.flash_notice("Can't resize while a window is pinned".to_owned());
         return;
     }
 
-    let Some((frame, entity)) = windows
-        .focused()
-        .and_then(|(_, entity)| windows.frame(entity).zip(Some(entity)))
+    let Some((frame, entity)) = focused.and_then(|entity| windows.frame(entity).zip(Some(entity)))
     else {
         return;
     };
@@ -1039,49 +1063,15 @@ fn resize_window(
         cmds.try_remove::<FullWidthMarker>();
     }
 
-    // Presets are relative to the display's usable width.
-    let display_width = active_display
-        .display()
-        .edge_bounds(active_display.dock(), &config)
-        .width();
     let current_ratio = f64::from(frame.width()) / f64::from(display_width);
-    // A workspace laid out in columns keeps to them: one column wide, or the
-    // full width. Until a column count is chosen, the configured presets.
-    let screen = active_display.display().screen();
-    let columns = choices
-        .chosen(active_display.active_strip(), &screen)
-        .or_else(|| config.configured_columns(screen.builtin));
-    let widths = match columns {
-        Some(count) => vec![1.0 / f64::from(count), 1.0],
-        None => config.preset_column_widths(),
-    };
-    let fallback = *widths.first().unwrap_or(&0.5);
-    let cycle = config.window_resize_cycle();
     let next_ratio = match operation {
         Operation::SetWidth(ratio) if ratio.is_finite() && *ratio > 0.0 => *ratio,
-        Operation::Resize(ResizeDirection::Grow) => widths
-            .iter()
-            .copied()
-            .find(|&r| r > current_ratio + 0.05)
-            .unwrap_or_else(|| {
-                if cycle {
-                    fallback
-                } else {
-                    *widths.last().unwrap_or(&fallback)
-                }
-            }),
-        Operation::Resize(ResizeDirection::Shrink) => widths
-            .iter()
-            .rev()
-            .copied()
-            .find(|&r| r < current_ratio - 0.05)
-            .unwrap_or_else(|| {
-                if cycle {
-                    *widths.last().unwrap_or(&fallback)
-                } else {
-                    fallback
-                }
-            }),
+        Operation::Resize(direction) => next_width_ratio(
+            &widths,
+            current_ratio,
+            *direction,
+            config.window_resize_cycle(),
+        ),
         Operation::StepWidth(direction) => {
             // Pending resizes count, so holding the key keeps stepping instead
             // of re-reading a mid-animation width.
@@ -1098,7 +1088,9 @@ fn resize_window(
         _ => return,
     };
 
-    if config.auto_fill_width() && record_width_intent(operation, next_ratio, entity, &mut commands)
+    let column_ratio = columns.map(|count| 1.0 / f64::from(count.max(1)));
+    if config.auto_fill_width()
+        && record_width_intent(operation, next_ratio, column_ratio, entity, &mut commands)
     {
         return;
     }
@@ -1126,19 +1118,44 @@ fn resize_window(
     commands.reshuffle_around(entity);
 }
 
+/// The width after `current` in `widths` (ascending) going `direction`; past
+/// either end it wraps around when `cycle` is set, and otherwise stops there.
+fn next_width_ratio(widths: &[f64], current: f64, direction: ResizeDirection, cycle: bool) -> f64 {
+    let first = *widths.first().unwrap_or(&0.5);
+    let last = *widths.last().unwrap_or(&first);
+    match direction {
+        ResizeDirection::Grow => widths
+            .iter()
+            .copied()
+            .find(|&ratio| ratio > current + 0.05)
+            .unwrap_or(if cycle { first } else { last }),
+        ResizeDirection::Shrink => widths
+            .iter()
+            .rev()
+            .copied()
+            .find(|&ratio| ratio < current - 0.05)
+            .unwrap_or(if cycle { last } else { first }),
+    }
+}
+
 /// With auto-fill, a resize says what the window means to be: toggled up to
-/// full width it stays full, toggled back it fills again, and stepped it
+/// full width it stays full, to several columns (`column_ratio` being one of
+/// them) it keeps that width, toggled back it fills again, and stepped it
 /// keeps the width it is given. Returns whether auto-fill now sizes it, so
 /// the resize itself is left to it.
 fn record_width_intent(
     operation: &Operation,
     next_ratio: f64,
+    column_ratio: Option<f64>,
     entity: Entity,
     commands: &mut Commands,
 ) -> bool {
     let (intent, auto_filled) = match operation {
-        Operation::Resize(_) if next_ratio < 1.0 => (WidthIntent::Fill, true),
-        Operation::Resize(_) => (WidthIntent::Full, false),
+        Operation::Resize(_) if next_ratio >= 1.0 => (WidthIntent::Full, false),
+        Operation::Resize(_) if column_ratio.is_some_and(|column| next_ratio > column + 0.05) => {
+            (WidthIntent::Manual, false)
+        }
+        Operation::Resize(_) => (WidthIntent::Fill, true),
         _ => (WidthIntent::Manual, false),
     };
     if let Ok(mut cmds) = commands.get_entity(entity) {
@@ -1700,8 +1717,8 @@ fn balance_strip(
 }
 
 /// Lays the active workspace out in columns, and resets widths. "Reset
-/// Widths" sets every full-width window in the workspace back to the width it
-/// should have now (see [`fill_width`]) and leaves the rest. Without
+/// Widths" sets every window wider than it should be now (see [`fill_width`])
+/// back to that width and leaves the rest. Without
 /// auto-fill, switching to a different column count resizes the windows that
 /// are not full width.
 fn strip_columns_and_widths(
@@ -1713,8 +1730,9 @@ fn strip_columns_and_widths(
     mut commands: Commands,
 ) {
     // `Some(true)` resizes the windows that are not full width (a new column
-    // count without auto-fill), `Some(false)` only the full-width ones (Reset
-    // Widths: everything full width goes back to the width it should have).
+    // count without auto-fill), `Some(false)` only the ones too wide (Reset
+    // Widths: full width or several columns goes back to the width it should
+    // have).
     let mut reset = None;
     for operation in filter_window_operations(&mut messages, |op| {
         matches!(op, Operation::SetColumns(_) | Operation::ResetWidths)
@@ -1761,12 +1779,24 @@ fn strip_columns_and_widths(
                 .is_some_and(|size| size.x >= viewport_width - 2)
     };
 
+    let is_too_wide = |entity| {
+        is_full_width(entity)
+            || windows
+                .size(entity)
+                .is_some_and(|size| size.x > width + TOLERANCE)
+    };
+
     let mut anchor = None;
     for column in strip.columns() {
         if matches!(column, Column::Fullscren(_)) {
             continue;
         }
-        if column.window_iter().any(is_full_width) == not_full_width {
+        let keep = if not_full_width {
+            column.window_iter().any(is_full_width)
+        } else {
+            !column.window_iter().any(is_too_wide)
+        };
+        if keep {
             continue;
         }
         for entity in column.window_iter() {
@@ -1780,9 +1810,10 @@ fn strip_columns_and_widths(
                 anchor.get_or_insert(entity);
             }
             // Sized as auto-fill would, so it keeps filling as windows come
-            // and go.
+            // and go, with no earlier width left to go back to.
             if let Ok(mut cmds) = commands.get_entity(entity) {
                 cmds.try_insert(WidthIntent::Fill);
+                cmds.try_remove::<GaveWayToPin>();
             }
         }
     }
@@ -1953,12 +1984,12 @@ pub fn pin_window(
     mut active_display: ActiveDisplayMut,
     mut commands: Commands,
 ) {
-    let Some(Operation::Pin(direction)) =
-        filter_window_operations(&mut messages, |op| matches!(op, Operation::Pin(_))).next()
-    else {
+    if filter_window_operations(&mut messages, |op| matches!(op, Operation::Pin))
+        .next()
+        .is_none()
+    {
         return;
-    };
-    let east = matches!(direction, Direction::East);
+    }
     let Some((_, entity)) = windows.focused() else {
         return;
     };
@@ -1968,17 +1999,14 @@ pub fn pin_window(
         // Floating windows have no place in the strip to be pinned from.
         return;
     }
-    let message = match strip.pinned() {
-        Some(pin) if pin.entity == entity && pin.east == east => {
-            strip.unpin();
-            "Unpinned"
+    let message = if strip.is_pinned(entity) {
+        strip.unpin();
+        "Unpinned"
+    } else {
+        if strip.pin(entity).is_err() {
+            return;
         }
-        _ => {
-            if strip.pin(entity, east).is_err() {
-                return;
-            }
-            if east { "Pinned right" } else { "Pinned left" }
-        }
+        "Pinned left"
     };
 
     // The pin decides its width now, so a full-width toggle no longer applies.

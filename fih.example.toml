@@ -136,7 +136,6 @@ window_virtualmovenum_8 = "alt + shift - 8"
 window_virtualmovenum_9 = "alt + shift - 9"
 # Pin the focused window to the left / right half; press again to unpin.
 window_pin_left = "ctrl + alt - p"
-window_pin_right = "ctrl + alt + shift - p"
 
 [windows]
 

@@ -112,12 +112,11 @@ fn parse_operation(argv: &[&str]) -> Result<Operation> {
         "stack" => Operation::Stack(true),
         "unstack" => Operation::Stack(false),
         "tabbeddisplay" => Operation::ToggleTabbedDisplay,
-        // `window_pin_left` / `window_pin_right`.
-        "pin" => Operation::Pin(match argument()? {
-            "left" => Direction::West,
-            "right" => Direction::East,
+        // `window_pin_left`.
+        "pin" => match argument()? {
+            "left" => Operation::Pin,
             _ => return Err(err()),
-        }),
+        },
         "nextdisplay" => Operation::ToNextDisplay(MoveFocus::Follow),
         "nextdisplaysend" => Operation::ToNextDisplay(MoveFocus::Stay),
         "snap" => Operation::Snap,
@@ -231,8 +230,7 @@ impl Operation {
             Operation::Manage => owned(&["manage"]),
             Operation::Stack(true) => owned(&["stack"]),
             Operation::Stack(false) => owned(&["unstack"]),
-            Operation::Pin(Direction::East) => owned(&["pin", "right"]),
-            Operation::Pin(_) => owned(&["pin", "left"]),
+            Operation::Pin => owned(&["pin", "left"]),
             Operation::ToggleTabbedDisplay => owned(&["tabbeddisplay"]),
             Operation::Snap => owned(&["snap"]),
             Operation::Virtual(direction) => vec!["virtual".to_string(), direction.token()],
@@ -302,8 +300,7 @@ mod tests {
             Operation::Manage,
             Operation::Stack(true),
             Operation::Stack(false),
-            Operation::Pin(Direction::West),
-            Operation::Pin(Direction::East),
+            Operation::Pin,
             Operation::ToggleTabbedDisplay,
             Operation::Snap,
             Operation::Virtual(Direction::First),

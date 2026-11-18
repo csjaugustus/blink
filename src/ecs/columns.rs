@@ -29,6 +29,17 @@ pub struct ColumnChoices {
     dirty: bool,
 }
 
+/// The widths a window can take in `count` columns, as ratios of the screen:
+/// each whole number of columns up to `max_ratio` of it. Rounding of a pin's
+/// width doesn't rule out the column count that exactly fills what it leaves.
+pub fn column_widths(count: u8, max_ratio: f64) -> Vec<f64> {
+    let count = count.max(1);
+    (1..=count)
+        .map(|span| f64::from(span) / f64::from(count))
+        .filter(|ratio| *ratio <= max_ratio + 0.01)
+        .collect()
+}
+
 fn key(strip: &LayoutStrip) -> String {
     format!("{}:{}", strip.id(), strip.virtual_index)
 }
@@ -132,6 +143,20 @@ mod tests {
     fn config() -> Config {
         Config::try_from("[columns]\nbuiltin = 2\nexternal = 3\n[bindings]\n")
             .expect("config should parse")
+    }
+
+    #[test]
+    fn column_widths_are_whole_columns_up_to_the_limit() {
+        let third = 1.0 / 3.0;
+        assert_eq!(
+            super::column_widths(3, 1.0),
+            [third, 2.0 / 3.0, 1.0],
+            "three columns offer a third, two thirds and full"
+        );
+        assert_eq!(super::column_widths(2, 1.0), [0.5, 1.0]);
+        // Beside a pin a column wide; its rounding doesn't lose two thirds.
+        assert_eq!(super::column_widths(3, 0.666), [third, 2.0 / 3.0]);
+        assert_eq!(super::column_widths(2, 0.5), [0.5]);
     }
 
     #[test]
