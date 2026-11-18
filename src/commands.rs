@@ -33,7 +33,7 @@ use crate::ecs::{
 };
 use crate::events::Event;
 use crate::manager::{Application, Display, Origin, Size, Window, WindowManager, origin_from};
-use crate::platform::WorkspaceId;
+use crate::platform::{WinID, WorkspaceId};
 use crate::util::round_px;
 
 pub use crate::types::commands::{
@@ -147,7 +147,12 @@ pub fn register_commands(app: &mut bevy::app::App) {
     app.init_resource::<SnippetDialect>();
     app.add_systems(
         PreUpdate,
-        (copy_window_rule, toggle_tabbed_display_handler, pin_window)
+        (
+            copy_window_rule,
+            toggle_tabbed_display_handler,
+            pin_window,
+            minimize_floats_under_strip.before(command_move_focus),
+        )
             .in_set(crate::ecs::PreUpdateSet::Dispatch),
     );
 }
@@ -387,6 +392,94 @@ fn active_focus_candidate(
     })
 }
 
+/// Whether `direction` moves along the strip.
+fn is_strip_navigation(direction: &Direction) -> bool {
+    matches!(
+        direction,
+        Direction::West | Direction::East | Direction::First | Direction::Last
+    )
+}
+
+/// The floating windows lying underneath the strip: behind, in `front_to_back`
+/// order, a tiled window they overlap. A window missing from the order is not
+/// on screen, so it neither covers anything nor is covered.
+pub(crate) fn floats_under_strip<T: Copy>(
+    front_to_back: &[WinID],
+    floats: &[(T, WinID, IRect)],
+    tiled: &[(WinID, IRect)],
+) -> Vec<T> {
+    let rank = |id: WinID| front_to_back.iter().position(|window| *window == id);
+    floats
+        .iter()
+        .filter(|(_, id, frame)| {
+            rank(*id).is_some_and(|float_rank| {
+                tiled.iter().any(|(tiled_id, tiled_frame)| {
+                    rank(*tiled_id).is_some_and(|rank| rank < float_rank)
+                        && !frame.intersect(*tiled_frame).is_empty()
+                })
+            })
+        })
+        .map(|(item, _, _)| *item)
+        .collect()
+}
+
+/// On any left or right navigation, minimizes every floating window on this
+/// workspace that lies underneath the strip. Parked windows and slivers at the
+/// display's edges cover nothing. A focused floating window is left to
+/// [`leave_floating_for_strip`].
+fn minimize_floats_under_strip(
+    mut messages: MessageReader<Event>,
+    mut page_requests: MessageReader<PageFocusRequest>,
+    windows: Windows,
+    active_display: ActiveDisplay,
+    window_manager: Res<WindowManager>,
+    config: Res<Config>,
+) {
+    let focus_keys = filter_window_operations(
+        &mut messages,
+        |op| matches!(op, Operation::Focus(direction) if is_strip_navigation(direction)),
+    )
+    .count();
+    let pages = page_requests
+        .read()
+        .filter(|request| is_strip_navigation(&request.direction))
+        .count();
+    if focus_keys + pages == 0 || active_display.fullscreen().is_some() {
+        return;
+    }
+    let Some(front_to_back) = window_manager.windows_on_screen() else {
+        return;
+    };
+
+    let strip = active_display.active_strip();
+    let display_bounds = active_display.bounds();
+    let sliver_width = config.sliver_width();
+    let focused = windows.focused().map(|(_, entity)| entity);
+    let floats = visible_floating_entities(&windows, &window_manager, strip.id(), display_bounds)
+        .into_iter()
+        .filter(|entity| Some(*entity) != focused)
+        .filter_map(|entity| {
+            let (window, _, _) = windows.get_managed(entity)?;
+            Some((entity, window.id(), windows.frame(entity)?))
+        })
+        .collect::<Vec<_>>();
+    let tiled = strip
+        .all_windows()
+        .into_iter()
+        .filter_map(|entity| {
+            let (window, _, _) = windows.get_managed(entity)?;
+            let visible = display_bounds.intersect(windows.frame(entity)?);
+            (visible.width() > sliver_width && visible.height() > sliver_width)
+                .then(|| (window.id(), visible))
+        })
+        .collect::<Vec<_>>();
+    for entity in floats_under_strip(&front_to_back, &floats, &tiled) {
+        if let Some((window, _, _)) = windows.get_managed(entity) {
+            window.minimize();
+        }
+    }
+}
+
 /// Left and right from a floating window go back to the strip: the floating
 /// window is minimized out of the way, and focus lands on the workspace's
 /// last-focused tiled window. Returns whether it did.
@@ -399,10 +492,7 @@ fn leave_floating_for_strip(
     let Some((window, _, Some(Unmanaged::Floating))) = windows.get_managed(focused) else {
         return false;
     };
-    if !matches!(
-        direction,
-        Direction::West | Direction::East | Direction::First | Direction::Last
-    ) {
+    if !is_strip_navigation(direction) {
         return false;
     }
     window.minimize();

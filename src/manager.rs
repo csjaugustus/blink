@@ -203,6 +203,7 @@ pub trait WindowManagerApi: Send + Sync {
 
     fn dim_windows(&self, windows: &[WinID], level: f32);
 
+    /// The windows on screen, frontmost first.
     fn windows_on_screen(&self) -> Option<Vec<WinID>>;
 }
 

@@ -104,6 +104,8 @@ struct MockStateInner {
     /// Windows the app keeps out of its accessibility window list while the
     /// window server still reports them on screen: a background native tab.
     background_tabs: HashSet<WinID>,
+    /// Front-to-back window order; windows not listed come after these.
+    screen_order: Vec<WinID>,
 }
 
 #[derive(Clone)]
@@ -125,6 +127,7 @@ impl MockState {
                 stale_window_ids: HashMap::new(),
                 unordered_windows: HashSet::new(),
                 background_tabs: HashSet::new(),
+                screen_order: Vec::new(),
             })),
         }
     }
@@ -350,6 +353,11 @@ impl MockState {
                 .event_queue
                 .push_back(Event::WindowResized { window_id: id });
         }
+    }
+
+    /// Sets the front-to-back order windows are reported on screen in.
+    pub fn set_screen_order(&self, order: Vec<WinID>) {
+        self.inner.force_write().screen_order = order;
     }
 
     /// Whether window `id` is minimized in the Dock.
@@ -890,14 +898,17 @@ impl MockState {
 
         let s = self.clone();
         wm.expect_windows_on_screen().returning(move || {
-            let windows = s
-                .inner
-                .force_read()
+            let inner = s.inner.force_read();
+            let mut windows = inner
                 .windows
                 .iter()
                 .filter_map(|(id, window)| window.visible.then_some(id))
                 .copied()
                 .collect::<Vec<_>>();
+            windows.sort_by_key(|id| {
+                let rank = inner.screen_order.iter().position(|window| window == id);
+                (rank.unwrap_or(usize::MAX), *id)
+            });
             Some(windows)
         });
 

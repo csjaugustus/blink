@@ -1,6 +1,7 @@
 use bevy::ecs::entity::Entity;
 use bevy::ecs::query::With;
 use bevy::ecs::world::World;
+use bevy::math::IRect;
 
 use crate::commands::{Command, Direction, Operation};
 use crate::config::{Config, MainOptions, WindowParams};
@@ -119,4 +120,94 @@ fn left_or_right_from_a_floating_window_minimizes_it_and_returns_to_the_strip() 
             );
         })
         .run(commands);
+}
+
+fn focus(direction: Direction) -> Event {
+    Event::Command {
+        command: Command::Window(Operation::Focus(direction)),
+    }
+}
+
+fn harness_with_floats_over_the_strip() -> TestHarness {
+    let config = Config::try_from(
+        r#"
+[options]
+
+[bindings]
+
+[windows.floats]
+title = "float"
+floating = true
+"#,
+    )
+    .expect("config should parse");
+    let float = |window: &mut crate::tests::mocks::MockWindowData| {
+        window.title = "float".to_string();
+    };
+    TestHarness::new()
+        .with_config(config)
+        .with_windows(2)
+        .with_window(2, float)
+        .with_window(3, float)
+        .with_window(4, float)
+}
+
+/// Left or right minimizes all the floating windows underneath the strip, and
+/// leaves the one on top of it.
+#[test]
+fn left_or_right_minimizes_every_floating_window_under_the_strip() {
+    harness_with_floats_over_the_strip()
+        .on_iteration(0, |_world, state| {
+            state.set_screen_order(vec![4, 0, 1, 2, 3]);
+        })
+        .on_iteration(2, |world, state| {
+            assert!(state.is_minimized(2), "behind the strip");
+            assert!(state.is_minimized(3), "behind the strip");
+            assert!(!state.is_minimized(4), "on top of the strip");
+            assert_floating(world, 4);
+        })
+        .run(vec![
+            Event::MenuOpened { window_id: 0 },
+            focus(Direction::East),
+            Event::Command {
+                command: Command::PrintState,
+            },
+        ]);
+}
+
+/// Other navigation leaves floating windows under the strip alone.
+#[test]
+fn numbered_focus_keeps_floating_windows_under_the_strip() {
+    harness_with_floats_over_the_strip()
+        .on_iteration(0, |_world, state| {
+            state.set_screen_order(vec![0, 1, 2, 3, 4]);
+        })
+        .on_iteration(2, |_world, state| {
+            assert!((2..=4).all(|id| !state.is_minimized(id)));
+        })
+        .run(vec![
+            Event::MenuOpened { window_id: 0 },
+            focus(Direction::Nth(1)),
+            Event::Command {
+                command: Command::PrintState,
+            },
+        ]);
+}
+
+#[test]
+fn a_float_is_under_the_strip_only_behind_a_window_it_overlaps() {
+    use crate::commands::floats_under_strip;
+    let tiled = [(1, IRect::new(0, 0, 100, 100))];
+    let overlapping = IRect::new(50, 50, 150, 150);
+    let apart = IRect::new(200, 0, 300, 100);
+    let floats = [
+        ("behind", 2, overlapping),
+        ("in front", 3, overlapping),
+        ("behind, elsewhere", 4, apart),
+        ("off screen", 5, overlapping),
+    ];
+    assert_eq!(
+        floats_under_strip(&[3, 1, 2, 4], &floats, &tiled),
+        ["behind"]
+    );
 }
