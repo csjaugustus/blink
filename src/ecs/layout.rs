@@ -13,13 +13,14 @@ use stdext::function_name;
 use tracing::{Level, instrument, trace};
 
 use crate::config::Config;
+use crate::ecs::autofill::WidthIntent;
 use crate::ecs::columns::ColumnChoices;
 use crate::ecs::params::Windows;
 use crate::ecs::workspace::{PreviousStripPosition, SnapStripMarker};
 use crate::ecs::{
-    ActiveWorkspaceMarker, Bounds, DockPosition, EnsureVisibleMarker, Initializing, LayoutPosition,
-    ManualStripOffset, Position, RepositionMarker, ReshuffleAroundMarker, ResizeMarker, Scrolling,
-    ShrunkForPin, SpawnCommandsExt, StripPinBasis,
+    ActiveWorkspaceMarker, Bounds, DockPosition, EnsureVisibleMarker, FocusedMarker, GaveWayToPin,
+    Initializing, LayoutPosition, ManualStripOffset, Position, RepositionMarker,
+    ReshuffleAroundMarker, ResizeMarker, Scrolling, ShrunkForPin, SpawnCommandsExt, StripPinBasis,
 };
 use crate::errors::{Error, Result};
 use crate::manager::{Display, Origin, Size, Window};
@@ -189,7 +190,7 @@ impl Plugin for LayoutEventsPlugin {
                     reshuffle_layout_strip,
                     ensure_visible_in_strip,
                     left_align_fitting_strips.run_if(fitting_inputs_changed),
-                    clear_pin_edge.run_if(fitting_inputs_changed),
+                    clear_pin_edge.run_if(pin_edge_inputs_changed),
                     position_layout_strips,
                     position_layout_windows,
                 )
@@ -229,14 +230,6 @@ fn pinned_viewport_may_change(
     !strips.is_empty() || !displays.is_empty() || choices.is_changed() || config.is_changed()
 }
 
-/// The width of a left pin slice; a right one does not move where strips start.
-fn left_inset(inset: Option<(bool, i32)>) -> i32 {
-    match inset {
-        Some((false, width)) => width,
-        _ => 0,
-    }
-}
-
 /// Keeps each display's reserved pin slice in step with its active strip: a
 /// pinned window gets one of the workspace's columns at its edge (half the
 /// display with 2 columns, a third with 3), and the
@@ -249,16 +242,37 @@ fn left_inset(inset: Option<(bool, i32)>) -> i32 {
 /// strip, so a strip is shifted by exactly the difference once it is active
 /// under its own slice — whether its pin changed, or it was laid out while
 /// hidden behind another strip's pin.
+#[allow(clippy::too_many_arguments)]
 #[instrument(level = Level::DEBUG, skip_all)]
 fn sync_pinned_viewport(
     strips: PinSyncStrips,
     mut displays: Query<(&mut Display, Option<&DockPosition>)>,
     shrunk: Query<&ShrunkForPin>,
+    gave_way: Query<(Entity, &GaveWayToPin)>,
     windows: Windows,
     choices: Res<ColumnChoices>,
     config: Res<Config>,
     mut commands: Commands,
 ) {
+    // With no pin beside it any more, a window that gave way takes its width
+    // back; one also narrowed by the pin gets that width below instead.
+    for (entity, gave) in &gave_way {
+        let beside_pin = strips
+            .iter()
+            .any(|(_, strip, ..)| strip.pinned().is_some() && strip.contains(entity));
+        if beside_pin {
+            continue;
+        }
+        if !shrunk.contains(entity)
+            && let Some(size) = windows.size(entity)
+        {
+            commands.resize_entity(entity, size.with_x(gave.width));
+        }
+        if let Ok(mut entity_commands) = commands.get_entity(entity) {
+            entity_commands.try_remove::<GaveWayToPin>();
+        }
+    }
+
     // Hidden strips are laid out against the slice the display reserves for
     // its active strip, before that slice is updated below.
     for (strip_entity, _, _, _, child_of, active, basis) in &strips {
@@ -267,7 +281,7 @@ fn sync_pinned_viewport(
             && let Ok((display, _)) = displays.get(child_of.parent())
             && let Ok(mut entity_commands) = commands.get_entity(strip_entity)
         {
-            entity_commands.try_insert(StripPinBasis(left_inset(display.pin_inset())));
+            entity_commands.try_insert(StripPinBasis(display.pin_inset().unwrap_or(0)));
         }
     }
 
@@ -281,8 +295,8 @@ fn sync_pinned_viewport(
         let edge = display.edge_bounds(dock, &config);
         let columns = choices.count(strip, &display.screen(), &config);
         let pin_width = round_px(f64::from(edge.width()) / f64::from(columns.max(1)));
-        let wanted = strip.pinned().map(|pin| (pin.east, pin_width));
-        let basis = basis.map_or_else(|| left_inset(display.pin_inset()), |basis| basis.0);
+        let wanted = strip.pinned().map(|_| pin_width);
+        let basis = basis.map_or_else(|| display.pin_inset().unwrap_or(0), |basis| basis.0);
 
         if let Some(pin) = strip.pinned()
             && let Some(size) = windows.size(pin.entity)
@@ -291,12 +305,12 @@ fn sync_pinned_viewport(
             commands.resize_entity(pin.entity, size.with_x(pin_width));
         }
 
-        let shift = left_inset(wanted) - basis;
+        let shift = wanted.unwrap_or(0) - basis;
         if shift != 0 {
             let target = reposition.map_or(position.0, |target| target.0);
             commands.reposition_entity(strip_entity, target + Origin::new(shift, 0));
             if let Ok(mut entity_commands) = commands.get_entity(strip_entity) {
-                entity_commands.try_insert(StripPinBasis(left_inset(wanted)));
+                entity_commands.try_insert(StripPinBasis(wanted.unwrap_or(0)));
             }
         }
 
@@ -537,12 +551,11 @@ pub struct LayoutStrip {
     pinned: Option<Pin>,
 }
 
-/// The window pinned to an edge of a [`LayoutStrip`], and where it came from.
+/// The window pinned to the left edge of a [`LayoutStrip`], and where it came
+/// from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pin {
     pub entity: Entity,
-    /// `true` for the right edge, `false` for the left.
-    pub east: bool,
     /// The column index it left, so unpinning puts it back there.
     pub index: usize,
 }
@@ -613,15 +626,11 @@ impl LayoutStrip {
         self.pinned.is_some_and(|pin| pin.entity == entity)
     }
 
-    /// Pins `entity` to the right (`east`) or left edge, taking it out of its
-    /// column. Pinning the pinned window again moves it to `east`'s edge; a
-    /// different window replaces the current pin, which goes back to its
-    /// column first. A window in a stack leaves the stack.
-    pub fn pin(&mut self, entity: Entity, east: bool) -> Result<()> {
-        if let Some(pin) = self.pinned.as_mut()
-            && pin.entity == entity
-        {
-            pin.east = east;
+    /// Pins `entity` to the left edge, taking it out of its column. A different
+    /// window replaces the current pin, which goes back to its column first. A
+    /// window in a stack leaves the stack.
+    pub fn pin(&mut self, entity: Entity) -> Result<()> {
+        if self.is_pinned(entity) {
             return Ok(());
         }
         let index = self.index_of(entity)?;
@@ -632,11 +641,7 @@ impl LayoutStrip {
         self.unpin();
         let index = self.index_of(entity)?;
         self.remove(entity);
-        self.pinned = Some(Pin {
-            entity,
-            east,
-            index,
-        });
+        self.pinned = Some(Pin { entity, index });
         Ok(())
     }
 
@@ -1101,14 +1106,12 @@ impl LayoutStrip {
         self.columns.iter()
     }
 
-    /// The columns, with the pinned window (if any) as a column at its edge:
+    /// The columns, with the pinned window (if any) as the first column:
     /// how the strip reads to anything that saves or reports its layout.
     pub fn columns_with_pin(&self) -> Vec<Column> {
         let mut columns: Vec<Column> = self.columns.iter().cloned().collect();
-        match self.pinned {
-            Some(pin) if pin.east => columns.push(Column::Single(pin.entity)),
-            Some(pin) => columns.insert(0, Column::Single(pin.entity)),
-            None => (),
+        if let Some(pin) = self.pinned {
+            columns.insert(0, Column::Single(pin.entity));
         }
         columns
     }
@@ -1334,8 +1337,7 @@ impl std::fmt::Display for LayoutStrip {
             .collect::<Vec<_>>();
         write!(f, "[{}]", out.join(", "))?;
         if let Some(pin) = self.pinned {
-            let side = if pin.east { "right" } else { "left" };
-            write!(f, " pinned {side}: {}", pin.entity)?;
+            write!(f, " pinned: {}", pin.entity)?;
         }
         Ok(())
     }
@@ -1830,18 +1832,16 @@ fn ensure_visible_in_strip(
 /// A window reaching into the pinned slice is parked whole, so a column cut by
 /// that edge leaves its visible part empty. The column goes behind the edge,
 /// unless it holds focus or that would leave the far end of the viewport empty:
-/// then it comes fully into view.
+/// then it comes fully into view, as long as the focused column stays in view.
 fn pin_edge_shift(
     columns: &[(i32, i32)],
     strip_x: i32,
     viewport: (i32, i32),
-    pin_east: bool,
     focused: Option<usize>,
 ) -> i32 {
     // Rounding of column widths does not count as being cut.
     const TOLERANCE: i32 = 2;
     let (min, max) = viewport;
-    let edge = if pin_east { max } else { min };
     let total = columns.iter().map(|(_, width)| width).sum::<i32>();
     let Some((index, left, right)) =
         columns
@@ -1850,8 +1850,7 @@ fn pin_edge_shift(
             .find_map(|(index, (start, width))| {
                 let left = strip_x + start;
                 let right = left + width;
-                (left < edge - TOLERANCE && right > edge + TOLERANCE)
-                    .then_some((index, left, right))
+                (left < min - TOLERANCE && right > min + TOLERANCE).then_some((index, left, right))
             })
     else {
         return 0;
@@ -1860,78 +1859,245 @@ fn pin_edge_shift(
     if right - left > max - min {
         return 0;
     }
-    let (hide, reveal) = if pin_east {
-        (max - left, max - right)
-    } else {
-        (min - right, min - left)
-    };
-    let leaves_space = if pin_east {
-        strip_x + hide > min + TOLERANCE
-    } else {
-        strip_x + total + hide < max - TOLERANCE
-    };
-    if focused == Some(index) || leaves_space {
+    let (hide, reveal) = (min - right, min - left);
+    let leaves_space = strip_x + total + hide < max - TOLERANCE;
+    // Bringing a column back must not push the focused one out of view.
+    let keeps_focus =
+        focused
+            .and_then(|focused| columns.get(focused))
+            .is_none_or(|(start, width)| {
+                let left = strip_x + reveal + start;
+                left >= min - TOLERANCE && left + width <= max + TOLERANCE
+            });
+    if focused == Some(index) || (leaves_space && keeps_focus) {
         reveal
     } else {
         hide
     }
 }
 
-/// Moves the active strip off the edge of a pin's slice after sizes or columns
-/// change, as [`pin_edge_shift`] says. A resize keeps a window centred where it
-/// was, which can leave its neighbour cut by that edge and so a gap beside the
-/// pin. Swipes are left alone: they settle by snapping.
+/// How far to move a strip so the column at `index` of `columns` is fully
+/// inside `viewport`.
+fn shift_exposing(columns: &[(i32, i32)], index: usize, strip_x: i32, viewport: (i32, i32)) -> i32 {
+    let (min, max) = viewport;
+    let Some(&(start, width)) = columns.get(index) else {
+        return 0;
+    };
+    let left = strip_x + start;
+    if left < min || width > max - min {
+        min - left
+    } else if left + width > max {
+        max - left - width
+    } else {
+        0
+    }
+}
+
+/// The column that has to narrow, and the width it narrows to, for the focused
+/// column to show beside a pin with no part of the viewport empty.
+///
+/// With the focused column in view, a column cut by the pin's edge is normally
+/// scrolled behind it. When too few columns are left to fill the viewport after
+/// that, the cut column keeps just its visible part instead, unless that is
+/// narrower than `floor`.
+fn column_giving_way(
+    columns: &[(i32, i32)],
+    strip_x: i32,
+    viewport: (i32, i32),
+    focused: usize,
+    floor: i32,
+) -> Option<(usize, i32)> {
+    const TOLERANCE: i32 = 2;
+    let (min, max) = viewport;
+    let strip_x = strip_x + shift_exposing(columns, focused, strip_x, viewport);
+    let total = columns.iter().map(|(_, width)| width).sum::<i32>();
+    let (index, right) = columns
+        .iter()
+        .enumerate()
+        .map(|(index, (start, width))| (index, strip_x + start, strip_x + start + width))
+        .find(|(_, left, right)| *left < min - TOLERANCE && *right > min + TOLERANCE)
+        .map(|(index, _, right)| (index, right))?;
+    let visible = right - min;
+    let leaves_space = strip_x + total + min - right < max - TOLERANCE;
+    (index != focused && leaves_space && visible >= floor).then_some((index, visible))
+}
+
+/// Whether a column can narrow for a pin: auto-fill would undo it on a column
+/// it sizes, and a fullscreen one has no width to give.
+fn can_give_way(column: &Column, intents: &Query<&WidthIntent>, config: &Config) -> bool {
+    match column {
+        Column::Fullscren(_) => false,
+        Column::Single(entity) => {
+            !config.auto_fill_width() || intents.get(*entity) != Ok(&WidthIntent::Fill)
+        }
+        _ => true,
+    }
+}
+
+/// Narrows `column` to `wanted`, or gives it back its `natural` width. Returns
+/// the width it is heading to, and whether that changed.
+fn set_column_give_way(
+    column: &Column,
+    wanted: Option<i32>,
+    natural: i32,
+    gave_way: &Query<&GaveWayToPin>,
+    windows: &Windows,
+    commands: &mut Commands,
+) -> (i32, bool) {
+    const TOLERANCE: i32 = 2;
+    let top = column.top();
+    let giving_way = top.is_some_and(|top| gave_way.contains(top));
+    let current = top
+        .and_then(|top| windows.moving_frame(top))
+        .map_or(natural, |frame| frame.width());
+    let width = match wanted {
+        Some(width) if giving_way && (current - width).abs() <= TOLERANCE => {
+            return (current, false);
+        }
+        Some(width) => width,
+        None if giving_way => natural,
+        None => return (natural, false),
+    };
+    for entity in column.window_iter() {
+        if let Some(size) = windows.size(entity) {
+            commands.resize_entity(entity, size.with_x(width));
+        }
+        if let Ok(mut entity_commands) = commands.get_entity(entity) {
+            if wanted.is_some() {
+                entity_commands.try_insert(GaveWayToPin { width: natural });
+            } else {
+                entity_commands.try_remove::<GaveWayToPin>();
+            }
+        }
+    }
+    (width, true)
+}
+
+/// Each column's offset in the strip, for columns of `widths`.
+fn column_slots(widths: &[i32]) -> Vec<(i32, i32)> {
+    let mut start = 0;
+    widths
+        .iter()
+        .map(|width| {
+            let slot = (start, *width);
+            start += width;
+            slot
+        })
+        .collect()
+}
+
+/// Whether a strip may have come to rest with a column across a pin's edge, or
+/// the focused window changed which column has to give way to it.
+fn pin_edge_inputs_changed(
+    sizes: ResizedWindowsAny,
+    strips: Query<(), Changed<LayoutStrip>>,
+    moved: Query<(), (With<LayoutStrip>, Changed<RepositionMarker>)>,
+    focus: Query<(), Added<FocusedMarker>>,
+) -> bool {
+    !sizes.is_empty() || !strips.is_empty() || !moved.is_empty() || !focus.is_empty()
+}
+
+/// Keeps part of the screen from going empty beside a pin, after the strip
+/// moves or sizes, columns or focus change. A column cut by the edge of the
+/// pin's slice is moved off it, as [`pin_edge_shift`] says: a resize keeps a
+/// window centred where it was and focus scrolls only as far as it must, either
+/// of which can leave a neighbour cut, and a cut window is parked whole. When
+/// the columns left could not fill the viewport, the cut column narrows until
+/// the focused one no longer needs it to (see [`column_giving_way`]). Swipes
+/// are left alone: they settle by snapping.
+#[allow(clippy::too_many_arguments)]
 #[instrument(level = Level::DEBUG, skip_all)]
 fn clear_pin_edge(
     strips: StripPlacements,
     scrolling: Query<(), With<Scrolling>>,
     displays: DisplayViewports,
     windows: Windows,
+    gave_way: Query<&GaveWayToPin>,
+    intents: Query<&WidthIntent>,
     config: Res<Config>,
     mut commands: Commands,
 ) {
+    const TOLERANCE: i32 = 2;
     if config.auto_center() {
         return;
     }
     for (strip, strip_entity, position, child, active, reposition, _) in &strips {
-        let Some(pin) = strip.pinned() else {
-            continue;
-        };
-        if active.is_none() || scrolling.contains(strip_entity) {
+        if strip.pinned().is_none() || active.is_none() || scrolling.contains(strip_entity) {
             continue;
         }
         let Ok((display, dock)) = displays.get(child.parent()) else {
             continue;
         };
-        // Laid out by the widths windows are heading to, as mid-resize the
-        // slots still reflect the old ones.
-        let mut start = 0;
-        let Some(columns) = strip
+        let viewport = display.actual_display_bounds(dock, &config);
+        let range = (viewport.min.x, viewport.max.x);
+        let target = reposition.map_or(position.0, |reposition| reposition.0);
+        // By the widths windows are heading to, as mid-resize the slots still
+        // reflect the old ones.
+        let Some(heading) = strip
             .columns()
-            .map(|column| {
-                let width = windows.moving_frame(column.top()?)?.width();
-                let slot = (start, width);
-                start += width;
-                Some(slot)
-            })
+            .map(|column| Some(windows.moving_frame(column.top()?)?.width()))
             .collect::<Option<Vec<_>>>()
         else {
             continue;
         };
-        let viewport = display.actual_display_bounds(dock, &config);
-        let target = reposition.map_or(position.0, |reposition| reposition.0);
         let focused = windows
             .focused()
             .and_then(|(_, entity)| strip.index_of(entity).ok());
-        let shift = pin_edge_shift(
-            &columns,
-            target.x,
-            (viewport.min.x, viewport.max.x),
-            pin.east,
-            focused,
-        );
-        if shift != 0 {
-            commands.reposition_entity(strip_entity, target + Origin::new(shift, 0));
+
+        let mut widths = heading;
+        let mut changed = false;
+        let mut giving = None;
+        // With the pin or a floating window focused, nothing needs to change.
+        if let Some(focused) = focused {
+            let natural = strip
+                .columns()
+                .zip(&widths)
+                .map(|(column, width)| {
+                    column
+                        .top()
+                        .and_then(|top| gave_way.get(top).ok())
+                        .map_or(*width, |gave| gave.width.min(viewport.width()))
+                })
+                .collect::<Vec<_>>();
+            let floor = display.pin_inset().unwrap_or(i32::MAX) - TOLERANCE;
+            giving = column_giving_way(&column_slots(&natural), target.x, range, focused, floor)
+                .filter(|(index, _)| {
+                    strip
+                        .get(*index)
+                        .is_ok_and(|column| can_give_way(&column, &intents, &config))
+                });
+            for (index, column) in strip.columns().enumerate() {
+                let wanted = giving
+                    .filter(|(at, _)| *at == index)
+                    .map(|(_, width)| width);
+                let (width, column_changed) = set_column_give_way(
+                    column,
+                    wanted,
+                    natural[index],
+                    &gave_way,
+                    &windows,
+                    &mut commands,
+                );
+                widths[index] = width;
+                changed |= column_changed;
+            }
+        }
+
+        let columns = column_slots(&widths);
+        let x = if let Some(&(start, _)) = giving.and_then(|(index, _)| columns.get(index)) {
+            // The column that gave way ends up flush with the pin.
+            range.0 - start
+        } else {
+            // Column widths moving shifts what follows them, so bring the
+            // focused one back into view before judging the edge.
+            let strip_x = target.x
+                + focused
+                    .filter(|_| changed)
+                    .map_or(0, |index| shift_exposing(&columns, index, target.x, range));
+            strip_x + pin_edge_shift(&columns, strip_x, range, focused)
+        };
+        if x != target.x {
+            commands.reposition_entity(strip_entity, target.with_x(x));
         }
     }
 }
@@ -1950,6 +2116,7 @@ fn position_layout_strips(
     }
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy)]
 struct StripWindowContext {
     strip_position: Origin,
@@ -1960,8 +2127,8 @@ struct StripWindowContext {
     /// snap directly to its target in `position_layout_windows`, bypassing
     /// the offscreen/parking magnitude heuristic.
     snap_settling: bool,
-    /// Set for the strip's pinned window: `Some(true)` for the right edge.
-    pinned_east: Option<bool>,
+    /// Set for the strip's pinned window.
+    pinned: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1993,7 +2160,7 @@ fn insert_strip_window_contexts(
                 display_entity,
                 stacked: false,
                 snap_settling,
-                pinned_east: Some(pin.east),
+                pinned: true,
             },
         );
     }
@@ -2019,7 +2186,7 @@ fn insert_column_window_contexts(
                     display_entity,
                     stacked,
                     snap_settling,
-                    pinned_east: None,
+                    pinned: false,
                 },
             );
         }
@@ -2046,7 +2213,7 @@ fn insert_column_window_contexts(
                         display_entity,
                         stacked,
                         snap_settling,
-                        pinned_east: None,
+                        pinned: false,
                     },
                 );
             }
@@ -2074,7 +2241,7 @@ fn insert_stack_item_window_contexts(
                     display_entity,
                     stacked,
                     snap_settling,
-                    pinned_east: None,
+                    pinned: false,
                 },
             );
         }
@@ -2088,7 +2255,7 @@ fn insert_stack_item_window_contexts(
                         display_entity,
                         stacked,
                         snap_settling,
-                        pinned_east: None,
+                        pinned: false,
                     },
                 );
             }
@@ -2098,40 +2265,31 @@ fn insert_stack_item_window_contexts(
 
 /// Where a window of an on-screen strip goes because of a pin, if anywhere.
 ///
-/// The pinned window itself (`pinned_east` set) ignores the strip's scroll
-/// offset and sits in the slice reserved for it at the `edge` of the display.
-/// Any other window that would reach into that slice is parked in the bottom
-/// corner of the free side instead: never over the pinned window, and not
-/// behind it either, where a translucent window would show through. It is back
-/// in the viewport as soon as it scrolls fully inside it. `None` leaves
-/// `frame` (layout slot already offset by the strip) to the usual placement.
+/// The pinned window itself (`pinned`) ignores the strip's scroll offset and
+/// sits in the slice reserved for it at the left `edge` of the display. Any
+/// other window that would reach into that slice is parked in the bottom-right
+/// corner instead: never over the pinned window, and not behind it either,
+/// where a translucent window would show through. It is back in the viewport as
+/// soon as it scrolls fully inside it. `None` leaves `frame` (layout slot
+/// already offset by the strip) to the usual placement.
 fn pinned_placement(
     frame: IRect,
-    pinned_east: Option<bool>,
-    pin_inset: Option<(bool, i32)>,
+    pinned: bool,
+    pin_inset: Option<i32>,
     viewport: IRect,
     edge: IRect,
     bounds: IRect,
     h_pad: i32,
 ) -> Option<Origin> {
-    let width = frame.width();
-    if let Some(east) = pinned_east {
-        let x = if east { edge.max.x - width } else { edge.min.x };
-        return Some(Origin::new(x, frame.min.y));
+    if pinned {
+        return Some(Origin::new(edge.min.x, frame.min.y));
     }
-    let (pin_east, _) = pin_inset?;
-    let reaches_pin = if pin_east {
-        frame.max.x > viewport.max.x + h_pad
-    } else {
-        frame.min.x < viewport.min.x - h_pad
-    };
-    reaches_pin.then(|| {
-        let x = if pin_east {
-            bounds.min.x - width + PARKED_STRIP_SLIVER
-        } else {
-            bounds.max.x - PARKED_STRIP_SLIVER
-        };
-        Origin::new(x, bounds.max.y - PARKED_STRIP_SLIVER)
+    pin_inset?;
+    (frame.min.x < viewport.min.x - h_pad).then(|| {
+        Origin::new(
+            bounds.max.x - PARKED_STRIP_SLIVER,
+            bounds.max.y - PARKED_STRIP_SLIVER,
+        )
     })
 }
 
@@ -2196,7 +2354,7 @@ fn position_layout_windows(
         if context.strip_position.y < park_row
             && let Some(origin) = pinned_placement(
                 frame,
-                context.pinned_east,
+                context.pinned,
                 display.pin_inset(),
                 viewport,
                 edge,
@@ -2311,43 +2469,54 @@ mod tests {
     fn a_column_cut_by_a_left_pin_goes_behind_it() {
         // Viewport 300..900: the second column spans 200..500.
         let columns = [(0, 300), (300, 300), (600, 300), (900, 300)];
-        assert_eq!(
-            pin_edge_shift(&columns, -100, (300, 900), false, Some(2)),
-            -200
-        );
+        assert_eq!(pin_edge_shift(&columns, -100, (300, 900), Some(2)), -200);
     }
 
     #[test]
     fn a_focused_column_cut_by_a_pin_comes_into_view() {
         let columns = [(0, 300), (300, 300), (600, 300), (900, 300)];
-        assert_eq!(
-            pin_edge_shift(&columns, -100, (300, 900), false, Some(1)),
-            100
-        );
+        assert_eq!(pin_edge_shift(&columns, -100, (300, 900), Some(1)), 100);
     }
 
     #[test]
     fn a_cut_column_comes_back_rather_than_empty_the_far_end() {
         // Hiding the second column (250..550) would end the strip at 600.
         let columns = [(0, 300), (300, 300), (600, 300)];
-        assert_eq!(
-            pin_edge_shift(&columns, -50, (300, 900), false, Some(2)),
-            50
-        );
+        assert_eq!(pin_edge_shift(&columns, -50, (300, 900), Some(2)), 50);
     }
 
     #[test]
-    fn a_column_cut_by_a_right_pin_goes_behind_it() {
-        // Viewport 0..600: the third column spans 500..800.
-        let columns = [(0, 300), (300, 300), (600, 300), (900, 300)];
-        assert_eq!(pin_edge_shift(&columns, -100, (0, 600), true, Some(1)), 100);
+    fn a_cut_column_stays_hidden_rather_than_push_focus_out() {
+        // Bringing the first column (0..600 at -200) back would push the
+        // focused second one past the viewport's right edge.
+        let columns = [(0, 600), (600, 400)];
+        assert_eq!(pin_edge_shift(&columns, -200, (300, 900), Some(1)), -100);
+    }
+
+    #[test]
+    fn a_column_gives_way_only_when_hiding_it_would_leave_space() {
+        let viewport = (300, 900);
+        // A 600 wide column and one of 300: showing the second cuts the first.
+        let two = [(0, 600), (600, 300)];
+        assert_eq!(
+            column_giving_way(&two, 300, viewport, 1, 298),
+            Some((0, 300))
+        );
+        // A further column fills the viewport once the first is hidden.
+        let three = [(0, 600), (600, 300), (900, 300)];
+        assert_eq!(column_giving_way(&three, 300, viewport, 1, 298), None);
+        // The focused column itself never gives way.
+        assert_eq!(column_giving_way(&two, 300, viewport, 0, 298), None);
+        // Nor does one that would end up narrower than a column.
+        let wide = [(0, 600), (600, 400)];
+        assert_eq!(column_giving_way(&wide, 300, viewport, 1, 298), None);
     }
 
     #[test]
     fn columns_flush_with_the_pin_stay() {
         let columns = [(0, 300), (300, 300), (600, 300)];
-        assert_eq!(pin_edge_shift(&columns, 0, (300, 900), false, None), 0);
-        assert_eq!(pin_edge_shift(&columns, 1, (300, 900), false, None), 0);
+        assert_eq!(pin_edge_shift(&columns, 0, (300, 900), None), 0);
+        assert_eq!(pin_edge_shift(&columns, 1, (300, 900), None), 0);
     }
 
     fn harness_with_orphaned_display() -> crate::tests::TestHarness {
@@ -2671,61 +2840,36 @@ mod tests {
         let bounds = IRect::new(0, 0, 1000, 800);
         let edge = IRect::new(0, 20, 1000, 800);
         let viewport = IRect::new(500, 20, 1000, 800);
-        let left_pin = Some((false, 500));
+        let left_pin = Some(500);
         let slot = |x: i32| IRect::new(x, 20, x + 500, 800);
 
         // The pinned window sits at its edge whatever the strip's offset.
         assert_eq!(
-            pinned_placement(
-                slot(-1234),
-                Some(false),
-                left_pin,
-                viewport,
-                edge,
-                bounds,
-                0
-            ),
+            pinned_placement(slot(-1234), true, left_pin, viewport, edge, bounds, 0),
             Some(Origin::new(0, 20))
         );
         // A window fully in the free pane is left to the usual placement.
         assert_eq!(
-            pinned_placement(slot(500), None, left_pin, viewport, edge, bounds, 4),
+            pinned_placement(slot(500), false, left_pin, viewport, edge, bounds, 4),
             None
         );
         // One reaching into the pinned slice, even a little, is parked in the
-        // free side's bottom corner rather than shown over or behind the pin.
+        // bottom-right corner rather than shown over or behind the pin.
         let parked = Some(Origin::new(
             1000 - PARKED_STRIP_SLIVER,
             800 - PARKED_STRIP_SLIVER,
         ));
         assert_eq!(
-            pinned_placement(slot(480), None, left_pin, viewport, edge, bounds, 4),
+            pinned_placement(slot(480), false, left_pin, viewport, edge, bounds, 4),
             parked
         );
         assert_eq!(
-            pinned_placement(slot(-900), None, left_pin, viewport, edge, bounds, 4),
+            pinned_placement(slot(-900), false, left_pin, viewport, edge, bounds, 4),
             parked
-        );
-        // Mirrored for a right pin: parked in the bottom-left corner.
-        let right_viewport = IRect::new(0, 20, 500, 800);
-        assert_eq!(
-            pinned_placement(
-                slot(20),
-                None,
-                Some((true, 500)),
-                right_viewport,
-                edge,
-                bounds,
-                4
-            ),
-            Some(Origin::new(
-                -500 + PARKED_STRIP_SLIVER,
-                800 - PARKED_STRIP_SLIVER
-            ))
         );
         // Without a pin nothing changes.
         assert_eq!(
-            pinned_placement(slot(480), None, None, viewport, edge, bounds, 4),
+            pinned_placement(slot(480), false, None, viewport, edge, bounds, 4),
             None
         );
     }
@@ -2734,12 +2878,11 @@ mod tests {
     fn test_pin_takes_a_window_out_of_its_column_and_back() {
         let (_world, mut strip, e) = setup_world_and_strip();
 
-        strip.pin(e[1], false).unwrap();
+        strip.pin(e[1]).unwrap();
         assert_eq!(
             strip.pinned(),
             Some(Pin {
                 entity: e[1],
-                east: false,
                 index: 1
             })
         );
@@ -2755,16 +2898,8 @@ mod tests {
         assert_eq!(
             tops,
             vec![e[1], e[0], e[2]],
-            "a left pin reads as the first column"
+            "a pin reads as the first column"
         );
-
-        // Pinning it again moves it to the other edge.
-        strip.pin(e[1], true).unwrap();
-        assert!(strip.pinned().is_some_and(|pin| pin.east));
-        assert!(matches!(
-            strip.columns_with_pin().last(),
-            Some(Column::Single(entity)) if *entity == e[1]
-        ));
 
         assert_eq!(strip.unpin(), Some(e[1]));
         assert_eq!(strip.pinned(), None);
@@ -2775,9 +2910,9 @@ mod tests {
     fn test_pinning_another_window_returns_the_first() {
         let (_world, mut strip, e) = setup_world_and_strip();
 
-        strip.pin(e[0], false).unwrap();
+        strip.pin(e[0]).unwrap();
         // e[2] is at index 1 now; e[0] goes back in front of it.
-        strip.pin(e[2], true).unwrap();
+        strip.pin(e[2]).unwrap();
         assert_eq!(
             strip.pinned().map(|pin| (pin.entity, pin.index)),
             Some((e[2], 2))
@@ -2792,7 +2927,7 @@ mod tests {
     fn test_removing_the_pinned_window_clears_the_pin() {
         let (_world, mut strip, e) = setup_world_and_strip();
 
-        strip.pin(e[2], true).unwrap();
+        strip.pin(e[2]).unwrap();
         strip.remove(e[2]);
         assert_eq!(strip.pinned(), None);
         assert!(!strip.contains(e[2]));

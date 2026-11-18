@@ -235,7 +235,7 @@ fn pinning_shows_the_minimap() {
                 command: Command::PrintState,
             },
             Event::Command {
-                command: Command::Window(Operation::Pin(Direction::West)),
+                command: Command::Window(Operation::Pin),
             },
         ]);
 }

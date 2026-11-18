@@ -27,7 +27,7 @@ pub struct Display {
     notch_height: i32,
     /// Width reserved at the right (`true`) or left edge for the active
     /// strip's pinned window, kept in sync by the layout.
-    pin_inset: Option<(bool, i32)>,
+    pin_inset: Option<i32>,
     /// The Mac's own screen, rather than an external monitor.
     builtin: bool,
     /// A stable identity for the screen, kept across reboots and replugging.
@@ -199,11 +199,11 @@ impl Display {
         self.notch_height = height;
     }
 
-    pub fn pin_inset(&self) -> Option<(bool, i32)> {
+    pub fn pin_inset(&self) -> Option<i32> {
         self.pin_inset
     }
 
-    pub fn set_pin_inset(&mut self, inset: Option<(bool, i32)>) {
+    pub fn set_pin_inset(&mut self, inset: Option<i32>) {
         self.pin_inset = inset;
     }
 
@@ -212,11 +212,7 @@ impl Display {
     #[instrument(level = Level::TRACE, skip_all, ret)]
     pub fn actual_display_bounds(&self, dock: Option<&DockPosition>, config: &Config) -> IRect {
         let mut viewport = self.edge_bounds(dock, config);
-        match self.pin_inset {
-            Some((true, width)) => viewport.max.x -= width,
-            Some((false, width)) => viewport.min.x += width,
-            None => (),
-        }
+        viewport.min.x += self.pin_inset.unwrap_or(0);
         viewport
     }
 

@@ -1497,7 +1497,7 @@ fn three_columns_make_resize_and_reset_use_thirds() {
         );
     }
 
-    // Resize toggles between a column and the full width, nothing between.
+    // Resize steps through a column, two of them and the full width.
     let focused = |harness: &mut TestHarness| {
         let world = harness.world();
         let mut query =
@@ -1509,11 +1509,14 @@ fn three_columns_make_resize_and_reset_use_thirds() {
             .width()
     };
     command(&mut harness, Operation::Resize(ResizeDirection::Grow));
+    assert_eq!(focused(&mut harness), two_thirds());
+    command(&mut harness, Operation::Resize(ResizeDirection::Grow));
     assert_eq!(focused(&mut harness), TEST_DISPLAY_WIDTH);
     command(&mut harness, Operation::Resize(ResizeDirection::Grow));
     assert_eq!(focused(&mut harness), TEST_DISPLAY_WIDTH / 3);
 
     // Choosing the count it already has leaves the widths alone.
+    command(&mut harness, Operation::Resize(ResizeDirection::Grow));
     command(&mut harness, Operation::Resize(ResizeDirection::Grow));
     command(&mut harness, Operation::SetColumns(3));
     assert_eq!(focused(&mut harness), TEST_DISPLAY_WIDTH);
@@ -1538,6 +1541,51 @@ fn three_columns_make_resize_and_reset_use_thirds() {
     // Reset widths resets every window, the full-width one too.
     command(&mut harness, Operation::ResetWidths);
     assert_eq!(focused(&mut harness), TEST_DISPLAY_WIDTH / 2);
+}
+
+fn two_thirds() -> i32 {
+    crate::util::round_px(f64::from(TEST_DISPLAY_WIDTH) * 2.0 / 3.0)
+}
+
+#[test]
+fn auto_fill_keeps_a_window_two_of_three_columns_wide_until_reset() {
+    let config = Config::try_from(
+        "[options]\nauto_fill_width = true\n[columns]\nbuiltin = 3\nexternal = 3\n[bindings]\n",
+    )
+    .expect("config should parse");
+    let mut harness = TestHarness::new().with_config(config).with_windows(3);
+    harness.advance(Duration::from_millis(500));
+    let command = |harness: &mut TestHarness, operation| {
+        harness
+            .app
+            .world_mut()
+            .write_message::<Event>(Event::Command {
+                command: Command::Window(operation),
+            });
+        harness.advance(Duration::from_millis(500));
+    };
+    let focused = |harness: &mut TestHarness| {
+        let world = harness.world();
+        let mut query =
+            world.query_filtered::<&crate::manager::Window, With<crate::ecs::FocusedMarker>>();
+        query
+            .single(world)
+            .expect("a focused window")
+            .frame()
+            .width()
+    };
+    assert_eq!(focused(&mut harness), TEST_DISPLAY_WIDTH / 3);
+
+    command(&mut harness, Operation::Resize(ResizeDirection::Grow));
+    assert_eq!(focused(&mut harness), two_thirds());
+    command(&mut harness, Operation::ResetWidths);
+    assert_eq!(focused(&mut harness), TEST_DISPLAY_WIDTH / 3);
+
+    command(&mut harness, Operation::Resize(ResizeDirection::Grow));
+    command(&mut harness, Operation::Resize(ResizeDirection::Grow));
+    assert_eq!(focused(&mut harness), TEST_DISPLAY_WIDTH);
+    command(&mut harness, Operation::Resize(ResizeDirection::Grow));
+    assert_eq!(focused(&mut harness), TEST_DISPLAY_WIDTH / 3);
 }
 
 fn close_runtime_window(harness: &mut TestHarness, id: i32) {
@@ -1701,7 +1749,10 @@ fn a_window_made_full_on_purpose_keeps_its_width() {
         [half, half]
     );
 
-    // Window 1 has focus: toggle it up to full width, on purpose.
+    // Window 1 has focus: step it up through two columns to full width, on
+    // purpose.
+    command(&mut harness, Operation::Resize(ResizeDirection::Grow));
+    assert_eq!(width(&mut harness, 1), two_thirds());
     command(&mut harness, Operation::Resize(ResizeDirection::Grow));
     assert_eq!(width(&mut harness, 1), TEST_DISPLAY_WIDTH);
     let third = TEST_DISPLAY_WIDTH / 3;

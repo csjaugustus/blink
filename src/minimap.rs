@@ -292,7 +292,7 @@ fn navigates_strip(operation: &Operation) -> bool {
                 | Direction::First
                 | Direction::Last
                 | Direction::Nth(_)
-        ) | Operation::Pin(_)
+        ) | Operation::Pin
     )
 }
 
@@ -514,27 +514,18 @@ fn row_columns(
             })
         })
         .collect::<Vec<_>>();
-    // The pinned window is no column, but it is on screen: it shows at the
-    // edge it is pinned to.
+    // The pinned window is no column, but it is on screen: it shows first.
     if let Some(pin) = strip.pinned()
         && let Ok((window, Bounds(size))) = windows.get(pin.entity)
     {
         let pinned = MinimapColumn {
             pid: window.pid().ok(),
-            x: if pin.east {
-                viewport.max.x - size.x
-            } else {
-                viewport.min.x
-            },
+            x: viewport.min.x,
             width: size.x,
             focused: focused == Some(pin.entity),
             pinned: true,
         };
-        if pin.east {
-            columns.push(pinned);
-        } else {
-            columns.insert(0, pinned);
-        }
+        columns.insert(0, pinned);
     }
     columns
 }

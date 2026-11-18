@@ -1,5 +1,5 @@
-//! Tests for `Operation::Pin` (`window_pin_left` / `window_pin_right`): a
-//! window held at one edge of the display while the strip scrolls in the
+//! Tests for `Operation::Pin` (`window_pin_left`): a
+//! window held at the left edge of the display while the strip scrolls in the
 //! remaining space. The pin belongs to its strip's virtual workspace.
 
 use bevy::prelude::*;
@@ -9,7 +9,7 @@ use crate::commands::{Command, Direction, MoveFocus, Operation};
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker};
-use crate::events::Event;
+use crate::events::{DestroySource, Event};
 use crate::manager::{Display, Window};
 
 use super::*;
@@ -35,7 +35,7 @@ fn pin_and_column(world: &mut World, id: i32) -> (Option<crate::ecs::layout::Pin
     (strip.pinned(), strip.index_of(entity).ok())
 }
 
-fn pin_inset(world: &mut World) -> Option<(bool, i32)> {
+fn pin_inset(world: &mut World) -> Option<i32> {
     let mut query = world.query_filtered::<&Display, With<ActiveDisplayMarker>>();
     query.single(world).expect("one active display").pin_inset()
 }
@@ -51,12 +51,12 @@ fn pinned_window_holds_the_left_edge_while_focus_moves_through_the_strip() {
     let commands = vec![
         Event::MenuOpened { window_id: 0 },
         command(Operation::Focus(Direction::Nth(1))), // 1
-        command(Operation::Pin(Direction::West)),     // 2
+        command(Operation::Pin),                      // 2
         command(Operation::Focus(Direction::East)),   // 3: pin -> first column
         command(Operation::Focus(Direction::East)),   // 4
         command(Operation::Focus(Direction::West)),   // 5
         command(Operation::Focus(Direction::West)),   // 6: first column -> pin
-        command(Operation::Pin(Direction::West)),     // 7: unpin
+        command(Operation::Pin),                      // 7: unpin
     ];
 
     TestHarness::new()
@@ -66,7 +66,7 @@ fn pinned_window_holds_the_left_edge_while_focus_moves_through_the_strip() {
                 frame(world, 1),
                 IRect::new(0, 20, PIN_WIDTH, 20 + VIEWPORT_HEIGHT)
             );
-            assert_eq!(pin_inset(world), Some((false, PIN_WIDTH)));
+            assert_eq!(pin_inset(world), Some(PIN_WIDTH));
             // The strip starts where the pinned slice ends.
             assert_eq!(frame(world, 0).min.x, PIN_WIDTH);
         })
@@ -77,7 +77,8 @@ fn pinned_window_holds_the_left_edge_while_focus_moves_through_the_strip() {
             assert_focused!(world, 2);
             // Scrolling the strip leaves the pinned window where it is.
             assert_eq!(frame(world, 1).min.x, 0);
-            assert_eq!(frame(world, 2).max.x, TEST_DISPLAY_WIDTH);
+            // The column it passed goes behind the pin, leaving no gap there.
+            assert_eq!(frame(world, 2).min.x, PIN_WIDTH);
         })
         .on_iteration(6, |world, _state| {
             assert_focused!(world, 1);
@@ -101,8 +102,8 @@ fn full_width_window_fits_beside_a_pin_and_regains_its_width() {
         command(Operation::Focus(Direction::First)), // 1
         command(Operation::FullWidth),               // 2
         command(Operation::Focus(Direction::East)),  // 3
-        command(Operation::Pin(Direction::East)),    // 4
-        command(Operation::Pin(Direction::East)),    // 5: unpin
+        command(Operation::Pin),                     // 4
+        command(Operation::Pin),                     // 5: unpin
     ];
 
     TestHarness::new()
@@ -113,16 +114,11 @@ fn full_width_window_fits_beside_a_pin_and_regains_its_width() {
         .on_iteration(4, |world, _state| {
             assert_eq!(
                 frame(world, 1),
-                IRect::new(
-                    TEST_DISPLAY_WIDTH - PIN_WIDTH,
-                    20,
-                    TEST_DISPLAY_WIDTH,
-                    20 + VIEWPORT_HEIGHT
-                )
+                IRect::new(0, 20, PIN_WIDTH, 20 + VIEWPORT_HEIGHT)
             );
             assert_eq!(
                 frame(world, 0),
-                IRect::new(0, 20, PIN_WIDTH, 20 + VIEWPORT_HEIGHT)
+                IRect::new(PIN_WIDTH, 20, TEST_DISPLAY_WIDTH, 20 + VIEWPORT_HEIGHT)
             );
         })
         .on_iteration(5, |world, _state| {
@@ -136,7 +132,7 @@ fn pin_belongs_to_its_virtual_workspace() {
     let commands = vec![
         Event::MenuOpened { window_id: 0 },
         command(Operation::Focus(Direction::First)), // 1
-        command(Operation::Pin(Direction::West)),    // 2
+        command(Operation::Pin),                     // 2
         command(Operation::Focus(Direction::East)),  // 3: window 1
         command(Operation::VirtualMoveNumber(1, MoveFocus::Stay)), // 4
         command(Operation::VirtualNumber(1)),        // 5
@@ -146,7 +142,7 @@ fn pin_belongs_to_its_virtual_workspace() {
     TestHarness::new()
         .with_windows(3)
         .on_iteration(2, |world, _state| {
-            assert_eq!(pin_inset(world), Some((false, PIN_WIDTH)));
+            assert_eq!(pin_inset(world), Some(PIN_WIDTH));
         })
         .on_iteration(5, |world, _state| {
             // The other workspace has the whole display, and the pinned window
@@ -160,7 +156,7 @@ fn pin_belongs_to_its_virtual_workspace() {
             );
         })
         .on_iteration(6, |world, _state| {
-            assert_eq!(pin_inset(world), Some((false, PIN_WIDTH)));
+            assert_eq!(pin_inset(world), Some(PIN_WIDTH));
             assert_eq!(
                 frame(world, 0),
                 IRect::new(0, 20, PIN_WIDTH, 20 + VIEWPORT_HEIGHT)
@@ -175,7 +171,7 @@ fn closing_the_pinned_window_gives_its_space_back() {
     let commands = vec![
         Event::MenuOpened { window_id: 0 },
         command(Operation::Focus(Direction::First)), // 1
-        command(Operation::Pin(Direction::West)),    // 2
+        command(Operation::Pin),                     // 2
         Event::Command {
             command: Command::PrintState,
         }, // 3
@@ -197,30 +193,6 @@ fn closing_the_pinned_window_gives_its_space_back() {
                 0,
                 "the strip uses the whole display again"
             );
-        })
-        .run(commands);
-}
-
-#[test]
-fn stepping_off_a_right_pin_lands_on_the_last_column() {
-    let commands = vec![
-        Event::MenuOpened { window_id: 0 },
-        command(Operation::Focus(Direction::First)), // 1
-        command(Operation::Pin(Direction::East)),    // 2
-        command(Operation::Focus(Direction::East)),  // 3: nothing past the edge
-        command(Operation::Focus(Direction::West)),  // 4
-    ];
-
-    TestHarness::new()
-        .with_windows(3)
-        .on_iteration(3, |world, _state| {
-            assert_focused!(world, 0);
-        })
-        .on_iteration(4, |world, _state| {
-            assert_focused!(world, 2);
-            // Scrolled into the viewport, which ends where the pin begins.
-            assert_eq!(frame(world, 2).max.x, TEST_DISPLAY_WIDTH - PIN_WIDTH);
-            assert_eq!(frame(world, 0).min.x, TEST_DISPLAY_WIDTH - PIN_WIDTH);
         })
         .run(commands);
 }
@@ -247,7 +219,7 @@ fn scrolling_beside_a_left_pin_never_enters_the_pinned_slice() {
     harness.run(vec![
         Event::MenuOpened { window_id: 0 },
         command(Operation::Focus(Direction::First)),
-        command(Operation::Pin(Direction::West)),
+        command(Operation::Pin),
     ]);
 
     // Keyboard: walk the free pane through every column and back.
@@ -289,43 +261,6 @@ fn scrolling_beside_a_left_pin_never_enters_the_pinned_slice() {
     assert_eq!(frame(harness.world(), 0).min.x, 0, "the pin never moved");
 }
 
-#[test]
-fn scrolling_beside_a_right_pin_never_enters_the_pinned_slice() {
-    let mut harness = TestHarness::new().with_windows(5);
-    harness.run(vec![
-        Event::MenuOpened { window_id: 0 },
-        command(Operation::Focus(Direction::Last)),
-        command(Operation::Pin(Direction::East)),
-    ]);
-    let free_edge = TEST_DISPLAY_WIDTH - PIN_WIDTH;
-
-    let walk =
-        std::iter::repeat_n(Direction::West, 4).chain(std::iter::repeat_n(Direction::East, 4));
-    for (step, direction) in walk.enumerate() {
-        harness
-            .world()
-            .write_message::<Event>(command(Operation::Focus(direction)));
-        for frame in 0..15 {
-            harness.advance(std::time::Duration::from_millis(20));
-            let mut query = harness.world().query::<&Window>();
-            for window in query.iter(harness.world()) {
-                let rect = window.frame();
-                let parked = rect.min.y >= TEST_DISPLAY_HEIGHT - 50;
-                assert!(
-                    window.id() == 4 || parked || rect.max.x <= free_edge,
-                    "focus step {step}, frame {frame}: window {} at {rect:?} reaches into the pinned slice",
-                    window.id()
-                );
-            }
-        }
-    }
-    assert_eq!(
-        frame(harness.world(), 4).min.x,
-        free_edge,
-        "the pin never moved"
-    );
-}
-
 /// A pinned window takes one of the workspace's columns: a third with three.
 #[test]
 fn a_pinned_window_takes_one_column() {
@@ -355,7 +290,7 @@ fn a_pinned_window_takes_one_column() {
     };
 
     command(&mut harness, Operation::SetColumns(3));
-    command(&mut harness, Operation::Pin(Direction::West));
+    command(&mut harness, Operation::Pin);
     assert_eq!(pinned_width(&mut harness), TEST_DISPLAY_WIDTH / 3);
 
     command(&mut harness, Operation::SetColumns(2));
@@ -392,7 +327,7 @@ floating = true
     harness
         .app
         .world_mut()
-        .write_message(command(Operation::Pin(Direction::West)));
+        .write_message(command(Operation::Pin));
     harness.advance(settle);
 
     let dragged_out = 3;
@@ -441,7 +376,7 @@ floating = true
 /// Three columns, auto-fill on, two windows open: pinning one leaves a third
 /// of the screen to the other, which grows into the empty space beside it,
 /// and is back to a column once a third window comes.
-fn pin_with_three_columns_and_two_windows(focus: Direction, side: Direction) {
+fn pin_with_three_columns_and_two_windows(focus: Direction) {
     let config = Config::try_from(
         "[options]\nauto_fill_width = true\n[columns]\nbuiltin = 3\nexternal = 3\n[bindings]\n",
     )
@@ -452,7 +387,7 @@ fn pin_with_three_columns_and_two_windows(focus: Direction, side: Direction) {
     harness.advance(std::time::Duration::from_millis(500));
     assert_eq!(frame(harness.world(), 0).width(), TEST_DISPLAY_WIDTH / 2);
 
-    for operation in [Operation::Focus(focus), Operation::Pin(side)] {
+    for operation in [Operation::Focus(focus), Operation::Pin] {
         harness.app.world_mut().write_message(command(operation));
         harness.advance(std::time::Duration::from_millis(500));
     }
@@ -488,134 +423,315 @@ fn pin_with_three_columns_and_two_windows(focus: Direction, side: Direction) {
 
 #[test]
 fn pinning_the_left_window_of_two_in_three_columns_fills_the_rest() {
-    pin_with_three_columns_and_two_windows(Direction::First, Direction::West);
+    pin_with_three_columns_and_two_windows(Direction::First);
 }
 
 #[test]
 fn pinning_the_right_window_of_two_in_three_columns_fills_the_rest() {
-    pin_with_three_columns_and_two_windows(Direction::Last, Direction::East);
+    pin_with_three_columns_and_two_windows(Direction::Last);
+}
+
+fn focused_width(world: &mut World) -> i32 {
+    let mut query = world.query_filtered::<&Window, With<crate::ecs::FocusedMarker>>();
+    query
+        .single(world)
+        .expect("a focused window")
+        .frame()
+        .width()
+}
+
+/// A harness of three windows in `columns` columns, the first pinned left and
+/// focused; returns it with the pinned window's id.
+fn pinned_in_columns(columns: u8, auto_fill: bool) -> (TestHarness, i32) {
+    pinned_first(3, columns, auto_fill)
+}
+
+/// `windows` windows in `columns` columns, the first pinned and focused;
+/// returns the harness with the pinned window's id.
+fn pinned_first(windows: i32, columns: u8, auto_fill: bool) -> (TestHarness, i32) {
+    let config = Config::try_from(
+        format!(
+            "[options]\nauto_fill_width = {auto_fill}\n\
+             [columns]\nbuiltin = {columns}\nexternal = {columns}\n[bindings]\n"
+        )
+        .as_str(),
+    )
+    .expect("config should parse");
+    let mut harness = TestHarness::new().with_config(config).with_windows(windows);
+    harness.advance(std::time::Duration::from_millis(500));
+    for operation in [Operation::Focus(Direction::First), Operation::Pin] {
+        harness.app.world_mut().write_message(command(operation));
+        harness.advance(std::time::Duration::from_millis(500));
+    }
+    let pinned = (0..windows)
+        .find(|id| pin_and_column(harness.world(), *id).1.is_none())
+        .expect("a pinned window");
+    (harness, pinned)
 }
 
 #[test]
-fn horizontal_resize_is_blocked_with_either_pin_and_works_after_unpinning() {
+fn beside_a_pin_three_columns_resize_between_one_and_two_columns() {
+    use crate::commands::ResizeDirection;
+    let column = TEST_DISPLAY_WIDTH / 3;
+    let rest = TEST_DISPLAY_WIDTH - column;
+    for auto_fill in [false, true] {
+        let (mut harness, pinned) = pinned_in_columns(3, auto_fill);
+        let run = |harness: &mut TestHarness, operation| {
+            harness.app.world_mut().write_message(command(operation));
+            harness.advance(std::time::Duration::from_millis(500));
+        };
+        run(&mut harness, Operation::Focus(Direction::East));
+
+        run(&mut harness, Operation::Resize(ResizeDirection::Grow));
+        assert_eq!(focused_width(harness.world()), rest);
+        // Never past what the pin leaves: it cycles back to a column.
+        run(&mut harness, Operation::Resize(ResizeDirection::Grow));
+        // Give or take the rounding of auto-fill's half of what the pin leaves.
+        let width = focused_width(harness.world());
+        assert!((width - column).abs() <= 1, "back to a column, got {width}");
+        run(&mut harness, Operation::Resize(ResizeDirection::Shrink));
+        assert_eq!(focused_width(harness.world()), rest);
+        assert_eq!(frame(harness.world(), pinned).width(), column);
+        assert!(pin_inset(harness.world()).is_some());
+    }
+}
+
+fn step(harness: &mut TestHarness, operation: Operation) {
+    harness.app.world_mut().write_message(command(operation));
+    harness.advance(std::time::Duration::from_millis(500));
+}
+
+/// Asserts window `id` spans `min..max` on screen, give or take rounding.
+fn assert_spans(world: &mut World, id: i32, min: i32, max: i32) {
+    let frame = frame(world, id);
+    assert!(
+        (frame.min.x - min).abs() <= 2 && (frame.max.x - max).abs() <= 2,
+        "window {id} spans {}..{}, not {min}..{max}",
+        frame.min.x,
+        frame.max.x
+    );
+}
+
+const THIRD: i32 = TEST_DISPLAY_WIDTH / 3;
+const TWO_THIRDS: i32 = TEST_DISPLAY_WIDTH - THIRD;
+
+/// Makes the strip's `count` columns a third wide each (auto-fill already has
+/// them so), then the one at `near_pin` two thirds, leaving it focused.
+fn thirds_with_a_wide_column(
+    harness: &mut TestHarness,
+    auto_fill: bool,
+    count: usize,
+    onward: Direction,
+    near_pin: Direction,
+) {
+    use crate::commands::ResizeDirection;
+    step(harness, Operation::Focus(near_pin.clone()));
+    if !auto_fill {
+        step(harness, Operation::Resize(ResizeDirection::Shrink));
+        for _ in 1..count {
+            step(harness, Operation::Focus(onward.clone()));
+            step(harness, Operation::Resize(ResizeDirection::Shrink));
+        }
+        step(harness, Operation::Focus(near_pin));
+    }
+    step(harness, Operation::Resize(ResizeDirection::Grow));
+}
+
+#[test]
+fn leaving_a_wide_window_beside_a_pin_brings_in_the_columns_that_fill_the_screen() {
+    for auto_fill in [false, true] {
+        // Pin, a window two columns wide, then two a column wide.
+        let (mut harness, pinned) = pinned_first(4, 3, auto_fill);
+        assert_eq!(pinned, 0);
+        thirds_with_a_wide_column(
+            &mut harness,
+            auto_fill,
+            3,
+            Direction::East,
+            Direction::First,
+        );
+        assert_focused!(harness.world(), 1);
+        assert_spans(harness.world(), 1, THIRD, TEST_DISPLAY_WIDTH);
+
+        step(&mut harness, Operation::Focus(Direction::East));
+        assert_focused!(harness.world(), 2);
+        assert_spans(harness.world(), 2, THIRD, TWO_THIRDS);
+        assert_spans(harness.world(), 3, TWO_THIRDS, TEST_DISPLAY_WIDTH);
+        assert_eq!(
+            frame(harness.world(), 1).width(),
+            TWO_THIRDS,
+            "with columns to fill the screen it keeps its width"
+        );
+    }
+}
+
+#[test]
+fn the_wide_window_narrows_for_the_last_column_until_focus_returns() {
+    for auto_fill in [false, true] {
+        let (mut harness, _) = pinned_first(3, 3, auto_fill);
+        thirds_with_a_wide_column(
+            &mut harness,
+            auto_fill,
+            2,
+            Direction::East,
+            Direction::First,
+        );
+
+        step(&mut harness, Operation::Focus(Direction::East));
+        assert_focused!(harness.world(), 2);
+        assert_spans(harness.world(), 1, THIRD, TWO_THIRDS);
+        assert_spans(harness.world(), 2, TWO_THIRDS, TEST_DISPLAY_WIDTH);
+
+        step(&mut harness, Operation::Focus(Direction::West));
+        assert_focused!(harness.world(), 1);
+        assert_spans(harness.world(), 1, THIRD, TEST_DISPLAY_WIDTH);
+    }
+}
+
+#[test]
+fn a_window_that_gave_way_gets_its_width_back_when_the_pin_goes() {
+    let (mut harness, pinned) = pinned_first(3, 3, false);
+    thirds_with_a_wide_column(&mut harness, false, 2, Direction::East, Direction::First);
+    step(&mut harness, Operation::Focus(Direction::East));
+    assert!((frame(harness.world(), 1).width() - THIRD).abs() <= 2);
+
+    harness.mock_state.os_vanish_window(pinned);
+    harness
+        .app
+        .world_mut()
+        .write_message(Event::WindowDestroyed {
+            window_id: pinned,
+            source: DestroySource::SpaceNotification,
+        });
+    harness.advance(std::time::Duration::from_millis(500));
+    assert_eq!(frame(harness.world(), 1).width(), TWO_THIRDS);
+}
+
+#[test]
+fn pinning_to_the_right_is_gone() {
+    assert!(crate::config::parse_command(&["window", "pin", "left"]).is_ok());
+    assert!(crate::config::parse_command(&["window", "pin", "right"]).is_err());
+}
+
+#[test]
+fn the_pin_itself_and_two_columns_beside_a_pin_do_not_resize() {
+    use crate::commands::ResizeDirection;
+    // The pin stays a column wide.
+    let (mut harness, pinned) = pinned_in_columns(3, true);
+    harness
+        .app
+        .world_mut()
+        .write_message(command(Operation::Resize(ResizeDirection::Grow)));
+    harness.advance(std::time::Duration::from_millis(500));
+    assert_eq!(
+        frame(harness.world(), pinned).width(),
+        TEST_DISPLAY_WIDTH / 3
+    );
+
+    // Two columns leave one beside the pin: nothing to switch between.
+    let (mut harness, _) = pinned_in_columns(2, true);
+    for operation in [
+        Operation::Focus(Direction::East),
+        Operation::Resize(ResizeDirection::Grow),
+    ] {
+        harness.app.world_mut().write_message(command(operation));
+        harness.advance(std::time::Duration::from_millis(500));
+    }
+    assert_eq!(focused_width(harness.world()), PIN_WIDTH);
+}
+
+#[test]
+fn horizontal_resize_is_blocked_beside_a_pin_and_works_after_unpinning() {
     use crate::commands::ResizeDirection;
     use crate::ecs::{FlashMessage, TopCenterMessage};
-    for east in [false, true] {
-        for operation in [
-            Operation::Resize(ResizeDirection::Grow),
-            Operation::Resize(ResizeDirection::Shrink),
-            Operation::StepWidth(ResizeDirection::Grow),
-            Operation::StepWidth(ResizeDirection::Shrink),
-            Operation::SetWidth(0.75),
-        ] {
-            let config = Config::try_from(
-                "[options]\nauto_fill_width = true\npreset_column_widths = [0.5, 1.0]\n",
-            )
-            .unwrap();
-            TestHarness::new()
-                .with_config(config)
-                .with_windows(2)
-                .with_focused_window(0)
-                .on_iteration(3, move |world, _| {
-                    let pin_x = if east { PIN_WIDTH } else { 0 };
-                    let pane_x = if east { 0 } else { PIN_WIDTH };
-                    assert_eq!(
-                        frame(world, 0),
-                        IRect::new(
-                            pin_x,
-                            TEST_MENUBAR_HEIGHT,
-                            pin_x + PIN_WIDTH,
-                            TEST_DISPLAY_HEIGHT
-                        )
-                    );
-                    assert_eq!(
-                        frame(world, 1),
-                        IRect::new(
-                            pane_x,
-                            TEST_MENUBAR_HEIGHT,
-                            pane_x + PIN_WIDTH,
-                            TEST_DISPLAY_HEIGHT
-                        )
-                    );
-                    assert_focused!(world, 1);
-                    let mut notices =
-                        world.query_filtered::<&FlashMessage, With<TopCenterMessage>>();
-                    assert_eq!(
-                        notices.single(world).unwrap().0,
-                        "Can't resize while a window is pinned"
-                    );
-                })
-                .on_iteration(7, |world, _| {
-                    assert_eq!(pin_inset(world), None);
-                    assert_eq!(frame(world, 1).width(), TEST_DISPLAY_WIDTH);
-                })
-                .run(vec![
-                    Event::MenuOpened { window_id: 0 },
-                    command(Operation::Pin(if east {
-                        Direction::East
-                    } else {
-                        Direction::West
-                    })),
-                    command(Operation::Focus(if east {
-                        Direction::West
-                    } else {
-                        Direction::East
-                    })),
-                    command(operation),
-                    command(Operation::Focus(if east {
-                        Direction::East
-                    } else {
-                        Direction::West
-                    })),
-                    command(Operation::Pin(if east {
-                        Direction::East
-                    } else {
-                        Direction::West
-                    })),
-                    command(Operation::Focus(Direction::Nth(1))),
-                    command(Operation::Resize(ResizeDirection::Grow)),
-                ]);
-        }
+    for operation in [
+        Operation::Resize(ResizeDirection::Grow),
+        Operation::Resize(ResizeDirection::Shrink),
+        Operation::StepWidth(ResizeDirection::Grow),
+        Operation::StepWidth(ResizeDirection::Shrink),
+        Operation::SetWidth(0.75),
+    ] {
+        let config = Config::try_from(
+            "[options]\nauto_fill_width = true\npreset_column_widths = [0.5, 1.0]\n",
+        )
+        .unwrap();
+        TestHarness::new()
+            .with_config(config)
+            .with_windows(2)
+            .with_focused_window(0)
+            .on_iteration(3, |world, _| {
+                assert_eq!(
+                    frame(world, 0),
+                    IRect::new(0, TEST_MENUBAR_HEIGHT, PIN_WIDTH, TEST_DISPLAY_HEIGHT)
+                );
+                assert_eq!(
+                    frame(world, 1),
+                    IRect::new(
+                        PIN_WIDTH,
+                        TEST_MENUBAR_HEIGHT,
+                        2 * PIN_WIDTH,
+                        TEST_DISPLAY_HEIGHT
+                    )
+                );
+                assert_focused!(world, 1);
+                let mut notices = world.query_filtered::<&FlashMessage, With<TopCenterMessage>>();
+                assert_eq!(
+                    notices.single(world).unwrap().0,
+                    "Can't resize while a window is pinned"
+                );
+            })
+            .on_iteration(7, |world, _| {
+                assert_eq!(pin_inset(world), None);
+                assert_eq!(frame(world, 1).width(), TEST_DISPLAY_WIDTH);
+            })
+            .run(vec![
+                Event::MenuOpened { window_id: 0 },
+                command(Operation::Pin),
+                command(Operation::Focus(Direction::East)),
+                command(operation),
+                command(Operation::Focus(Direction::West)),
+                command(Operation::Pin),
+                command(Operation::Focus(Direction::Nth(1))),
+                command(Operation::Resize(ResizeDirection::Grow)),
+            ]);
     }
 }
 
 #[test]
 fn blocked_center_explains_why_in_a_brief_top_notice() {
     use crate::ecs::{FlashMessage, TopCenterMessage};
-    for direction in [Direction::West, Direction::East] {
-        TestHarness::new()
-            .with_windows(2)
-            .with_focused_window(0)
-            .on_iteration(1, |_, state| {
-                state.set_cursor_position(crate::manager::Origin::new(123, 123));
-            })
-            .on_iteration(2, |world, state| {
-                let mut notices = world.query_filtered::<&FlashMessage, With<TopCenterMessage>>();
-                assert_eq!(
-                    notices.single(world).unwrap().0,
-                    "Can't center while a window is pinned"
-                );
-                assert_eq!(state.cursor_position(), IVec2::new(123, 123));
-                assert_focused!(world, 0);
-            })
-            .on_iteration(6, |world, _| {
-                let mut notices = world.query_filtered::<Entity, With<TopCenterMessage>>();
-                assert_eq!(
-                    notices.iter(world).count(),
-                    0,
-                    "the notice expires automatically"
-                );
-            })
-            .run(vec![
-                Event::MenuOpened { window_id: 0 },
-                command(Operation::Pin(direction)),
-                command(Operation::Center),
-                command(Operation::Center),
-                Event::MenuOpened { window_id: 0 },
-                Event::MenuOpened { window_id: 0 },
-                Event::MenuOpened { window_id: 0 },
-            ]);
-    }
+    TestHarness::new()
+        .with_windows(2)
+        .with_focused_window(0)
+        .on_iteration(1, |_, state| {
+            state.set_cursor_position(crate::manager::Origin::new(123, 123));
+        })
+        .on_iteration(2, |world, state| {
+            let mut notices = world.query_filtered::<&FlashMessage, With<TopCenterMessage>>();
+            assert_eq!(
+                notices.single(world).unwrap().0,
+                "Can't center while a window is pinned"
+            );
+            assert_eq!(state.cursor_position(), IVec2::new(123, 123));
+            assert_focused!(world, 0);
+        })
+        .on_iteration(6, |world, _| {
+            let mut notices = world.query_filtered::<Entity, With<TopCenterMessage>>();
+            assert_eq!(
+                notices.iter(world).count(),
+                0,
+                "the notice expires automatically"
+            );
+        })
+        .run(vec![
+            Event::MenuOpened { window_id: 0 },
+            command(Operation::Pin),
+            command(Operation::Center),
+            command(Operation::Center),
+            Event::MenuOpened { window_id: 0 },
+            Event::MenuOpened { window_id: 0 },
+            Event::MenuOpened { window_id: 0 },
+        ]);
 }
 
 /// Narrowing the windows beside a pin keeps the focused one centred where it
@@ -632,7 +748,7 @@ fn changing_columns_leaves_no_gap_beside_a_pin() {
     harness.advance(settle);
     for operation in [
         Operation::Focus(Direction::First),
-        Operation::Pin(Direction::West),
+        Operation::Pin,
         Operation::Focus(Direction::Nth(2)),
         Operation::SetColumns(3),
     ] {

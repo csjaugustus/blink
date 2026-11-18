@@ -37,7 +37,7 @@ pub enum WidthIntent {
 
 /// Widths a window may be off its target and still count as there (rounding,
 /// padding).
-const TOLERANCE: i32 = 2;
+pub(crate) const TOLERANCE: i32 = 2;
 
 /// What auto-fill needs to know about one column of a strip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
