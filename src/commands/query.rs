@@ -13,15 +13,15 @@ use tracing::warn;
 use super::{Command, Operation};
 
 use crate::ecs::state::{
-    PaneruActiveState, PaneruQueryState, PaneruVirtualWorkspaceState, PaneruWindowState,
-    QueryStateParams, StateEvent,
+    FihActiveState, FihQueryState, FihVirtualWorkspaceState, FihWindowState, QueryStateParams,
+    StateEvent,
 };
 use crate::ecs::{ActiveWorkspaceMarker, FocusedMarker, Unmanaged};
 use crate::events::Event;
 use crate::platform::WinID;
 use crate::types::wire::{self, Response};
 
-/// One connected `paneru subscribe` client.
+/// One connected `fih subscribe` client.
 ///
 /// The channel is only ever touched from a task on the IO pool, since writing
 /// to a peer that may not be reading can block. `alive` lets the main thread
@@ -41,8 +41,8 @@ struct StateSubscribers {
 struct StateBroadcastCache {
     workspace: Option<WorkspaceBroadcastSnapshot>,
     focus: Option<FocusBroadcastSnapshot>,
-    virtual_workspaces: Option<Vec<PaneruVirtualWorkspaceState>>,
-    on_screen: Option<Vec<PaneruWindowState>>,
+    virtual_workspaces: Option<Vec<FihVirtualWorkspaceState>>,
+    on_screen: Option<Vec<FihWindowState>>,
     titles: BTreeMap<WinID, String>,
 }
 
@@ -53,8 +53,8 @@ struct WorkspaceBroadcastSnapshot {
     virtual_workspace_number: Option<u32>,
 }
 
-impl From<&PaneruActiveState> for WorkspaceBroadcastSnapshot {
-    fn from(active: &PaneruActiveState) -> Self {
+impl From<&FihActiveState> for WorkspaceBroadcastSnapshot {
+    fn from(active: &FihActiveState) -> Self {
         Self {
             display_id: active.display_id,
             native_workspace_id: active.native_workspace_id,
@@ -71,8 +71,8 @@ struct FocusBroadcastSnapshot {
     virtual_workspace_number: Option<u32>,
 }
 
-impl From<&PaneruActiveState> for FocusBroadcastSnapshot {
-    fn from(active: &PaneruActiveState) -> Self {
+impl From<&FihActiveState> for FocusBroadcastSnapshot {
+    fn from(active: &FihActiveState) -> Self {
         Self {
             window_id: active.focused_window_id,
             bundle_id: active.focused_bundle_id.clone(),
@@ -256,7 +256,7 @@ fn state_subscribe_handler(
 #[cfg(test)]
 fn collect_state_broadcast_events<'a>(
     events: impl IntoIterator<Item = &'a Event>,
-    state: &PaneruQueryState,
+    state: &FihQueryState,
     cache: &mut StateBroadcastCache,
     title_for_window: impl Fn(WinID) -> Option<String>,
     signals: StateBroadcastSignals,
@@ -267,7 +267,7 @@ fn collect_state_broadcast_events<'a>(
 
 fn collect_state_broadcast_events_for_intent(
     intent: &StateBroadcastIntent,
-    state: Option<&PaneruQueryState>,
+    state: Option<&FihQueryState>,
     cache: &mut StateBroadcastCache,
     title_for_window: impl Fn(WinID) -> Option<String>,
 ) -> Vec<StateEvent> {
@@ -459,8 +459,8 @@ fn state_event_broadcast_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::state::{Frame, PaneruVirtualWorkspaceState, PaneruWindowState};
-    use crate::events::Event as PaneruEvent;
+    use crate::ecs::state::{FihVirtualWorkspaceState, FihWindowState, Frame};
+    use crate::events::Event as FihEvent;
 
     fn query_state_with_active_window(
         window_id: WinID,
@@ -468,8 +468,8 @@ mod tests {
         title: &str,
         virtual_workspace_number: u32,
         window_ids: Vec<WinID>,
-    ) -> PaneruQueryState {
-        let active = PaneruActiveState {
+    ) -> FihQueryState {
+        let active = FihActiveState {
             display_id: Some(1),
             native_workspace_id: Some(10),
             virtual_workspace_number: Some(virtual_workspace_number),
@@ -480,7 +480,7 @@ mod tests {
         };
         let windows = window_ids
             .into_iter()
-            .map(|window_id| PaneruWindowState {
+            .map(|window_id| FihWindowState {
                 window_id,
                 bundle_id: bundle_id.to_string(),
                 app_name: "Test App".to_string(),
@@ -500,11 +500,11 @@ mod tests {
             })
             .collect();
 
-        PaneruQueryState {
+        FihQueryState {
             version: 1,
             timestamp: 123,
             active,
-            virtual_workspaces: vec![PaneruVirtualWorkspaceState {
+            virtual_workspaces: vec![FihVirtualWorkspaceState {
                 number: virtual_workspace_number,
                 native_workspace_id: 10,
                 active: true,
@@ -524,9 +524,9 @@ mod tests {
         );
         let mut cache = StateBroadcastCache::default();
         let events = [
-            PaneruEvent::WindowFocused { window_id: 18_639 },
-            PaneruEvent::WindowFocused { window_id: 26_261 },
-            PaneruEvent::WindowFocused { window_id: 26_261 },
+            FihEvent::WindowFocused { window_id: 18_639 },
+            FihEvent::WindowFocused { window_id: 26_261 },
+            FihEvent::WindowFocused { window_id: 26_261 },
         ];
 
         let outgoing = collect_state_broadcast_events(
@@ -564,7 +564,7 @@ mod tests {
         let state =
             query_state_with_active_window(26_261, "com.cmuxterm.app", "term", 2, vec![26_261]);
         let mut cache = StateBroadcastCache::default();
-        let events = [PaneruEvent::WindowMoved { window_id: 26_261 }];
+        let events = [FihEvent::WindowMoved { window_id: 26_261 }];
         let signals = StateBroadcastSignals {
             windows_changed: true,
             ..StateBroadcastSignals::default()
@@ -634,7 +634,7 @@ mod tests {
         // A bare move (no window-list or workspace change) still has to be
         // looked at.
         let intent = StateBroadcastIntent::from_events(
-            [PaneruEvent::WindowMoved { window_id: 10 }].iter(),
+            [FihEvent::WindowMoved { window_id: 10 }].iter(),
             StateBroadcastSignals::default(),
         );
         assert!(intent.on_screen_changed);
@@ -649,7 +649,7 @@ mod tests {
         let state = query_state_with_active_window(1, "com.example.app", "term", 1, vec![1]);
         let mut cache = StateBroadcastCache::default();
         let first = collect_state_broadcast_events(
-            [PaneruEvent::WindowMoved { window_id: 1 }].iter(),
+            [FihEvent::WindowMoved { window_id: 1 }].iter(),
             &state,
             &mut cache,
             |_| None,
@@ -659,7 +659,7 @@ mod tests {
         assert!(matches!(first[0], StateEvent::OnScreenChanged { .. }));
 
         let repeat = collect_state_broadcast_events(
-            [PaneruEvent::WindowMoved { window_id: 1 }].iter(),
+            [FihEvent::WindowMoved { window_id: 1 }].iter(),
             &state,
             &mut cache,
             |_| None,
@@ -711,8 +711,8 @@ mod tests {
 
         let unrelated = StateBroadcastIntent::from_events(
             [
-                PaneruEvent::ThemeChanged,
-                PaneruEvent::MouseUp {
+                FihEvent::ThemeChanged,
+                FihEvent::MouseUp {
                     point: objc2_core_foundation::CGPoint::default(),
                     modifiers: crate::platform::Modifiers::empty(),
                 },
@@ -728,11 +728,11 @@ mod tests {
     fn test_state_broadcast_intent_classifies_relevant_events() {
         let intent = StateBroadcastIntent::from_events(
             [
-                PaneruEvent::SpaceChanged,
-                PaneruEvent::WindowMinimized { window_id: 10 },
-                PaneruEvent::WindowFocused { window_id: 11 },
-                PaneruEvent::WindowTitleChanged { window_id: 12 },
-                PaneruEvent::DisplayResized { display_id: 2 },
+                FihEvent::SpaceChanged,
+                FihEvent::WindowMinimized { window_id: 10 },
+                FihEvent::WindowFocused { window_id: 11 },
+                FihEvent::WindowTitleChanged { window_id: 12 },
+                FihEvent::DisplayResized { display_id: 2 },
             ]
             .iter(),
             StateBroadcastSignals::default(),

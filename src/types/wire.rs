@@ -4,7 +4,7 @@
 //! enums are the whole protocol and the wire encoding is generated from them.
 //!
 //! Values travel as `MessagePack` with named struct fields. JSON is still what
-//! `paneru query` prints to a terminal, but it is not what the two processes
+//! `fih query` prints to a terminal, but it is not what the two processes
 //! speak to each other.
 
 use async_mach_ports::Result;
@@ -95,7 +95,7 @@ pub enum Request {
     Command(Command),
     /// Read part of the state document.
     Query(StateQueryKind),
-    /// Read the window set — the same layout tree a `paneru.windows` handler is
+    /// Read the window set — the same layout tree a `fih.windows` handler is
     /// given inside the daemon, so a client script transforms an identical tree.
     WindowSet,
     /// Replay a transform's recorded operations against the live world.

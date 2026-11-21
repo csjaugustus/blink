@@ -27,7 +27,7 @@ pub const STATE_FILE_NAME: &str = "state.json";
 const SUPPORTED_STATE_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Resource)]
-pub struct PaneruState {
+pub struct FihState {
     pub version: u32,
     pub timestamp: u64,
     pub active_display_id: Option<CGDirectDisplayID>,
@@ -95,12 +95,11 @@ pub struct SavedWindow {
     pub subrole: String,
 }
 
-// These wire-format types live in the shared `paneru_shared_types` crate;
+// These wire-format types live in the shared `fih_shared_types` crate;
 // aliased here to the names the rest of the daemon already uses.
 pub use crate::types::state::{
-    ActiveState as PaneruActiveState, Frame, QueryState as PaneruQueryState, StateEvent,
-    StateQueryKind, VirtualWorkspaceState as PaneruVirtualWorkspaceState,
-    WindowState as PaneruWindowState,
+    ActiveState as FihActiveState, Frame, QueryState as FihQueryState, StateEvent, StateQueryKind,
+    VirtualWorkspaceState as FihVirtualWorkspaceState, WindowState as FihWindowState,
 };
 
 /// Resolves which display a window frame is on and whether more than a sliver of
@@ -162,7 +161,7 @@ impl SavedWindow {
     }
 }
 
-impl PaneruState {
+impl FihState {
     #[allow(clippy::too_many_lines)]
     pub fn extract(
         workspaces: &Query<(Option<&ChildOf>, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
@@ -441,8 +440,8 @@ impl QueryStateParams<'_, '_> {
     /// # Errors
     ///
     /// Returns an error if the window manager cannot enumerate a workspace.
-    pub fn extract(&self) -> crate::errors::Result<PaneruQueryState> {
-        PaneruQueryState::extract(
+    pub fn extract(&self) -> crate::errors::Result<FihQueryState> {
+        FihQueryState::extract(
             &self.workspaces,
             &self.displays,
             &self.windows,
@@ -641,9 +640,9 @@ pub trait QueryState: std::marker::Sized {
 
 /// Builds the query/subscribe state document from the ECS world.
 ///
-/// A free function rather than an inherent method because [`PaneruQueryState`]
+/// A free function rather than an inherent method because [`FihQueryState`]
 /// belongs to the shared protocol crate, which knows nothing about the ECS.
-impl QueryState for PaneruQueryState {
+impl QueryState for FihQueryState {
     #[allow(clippy::too_many_lines)]
     fn extract(
         workspaces: &Query<(
@@ -670,9 +669,9 @@ impl QueryState for PaneruQueryState {
 
         let mut virtual_workspaces = Vec::new();
         let mut workspace_max_numbers: HashMap<WorkspaceId, u32> = HashMap::new();
-        let mut active = PaneruActiveState {
+        let mut active = FihActiveState {
             display_id: active_display.map(|(display_id, _)| display_id),
-            ..PaneruActiveState::default()
+            ..FihActiveState::default()
         };
 
         for (child, strip, active_workspace, selected_workspace) in workspaces {
@@ -709,7 +708,7 @@ impl QueryState for PaneruQueryState {
                     let visibility = frame
                         .and_then(|frame| window_visibility(frame, displays, sliver_width))
                         .map(|(display_id, visible)| (display_id, visible && !hidden));
-                    Some(PaneruWindowState {
+                    Some(FihWindowState {
                         window_id: window.id(),
                         bundle_id,
                         app_name,
@@ -749,7 +748,7 @@ impl QueryState for PaneruQueryState {
                 active.focused_window_title = Some(window.title.clone());
             }
 
-            virtual_workspaces.push(PaneruVirtualWorkspaceState {
+            virtual_workspaces.push(FihVirtualWorkspaceState {
                 number,
                 native_workspace_id: strip.id(),
                 active: active_workspace,
@@ -771,7 +770,7 @@ impl QueryState for PaneruQueryState {
         for (workspace_id, max_number) in workspace_max_numbers {
             for number in 1..=max_number {
                 if !present_numbers.contains(&(workspace_id, number)) {
-                    virtual_workspaces.push(PaneruVirtualWorkspaceState {
+                    virtual_workspaces.push(FihVirtualWorkspaceState {
                         number,
                         native_workspace_id: workspace_id,
                         active: false,
@@ -784,7 +783,7 @@ impl QueryState for PaneruQueryState {
         virtual_workspaces
             .sort_by_key(|workspace| (workspace.native_workspace_id, workspace.number));
 
-        Ok(PaneruQueryState {
+        Ok(FihQueryState {
             version: 1,
             timestamp: now_timestamp(),
             active,
@@ -806,8 +805,8 @@ pub fn periodic_state_save(
     windows: Windows,
     apps: Query<&Application>,
 ) {
-    let state = PaneruState::extract(&workspaces, &displays, &windows, &apps);
-    let path = PaneruState::default_state_file_path();
+    let state = FihState::extract(&workspaces, &displays, &windows, &apps);
+    let path = FihState::default_state_file_path();
     if let Err(e) = state.save_to_file(&path) {
         warn!("Failed to save state: {e}");
     } else {
@@ -824,8 +823,8 @@ pub fn cleanup_on_exit(
 ) {
     if exit_events.read().next().is_some() {
         info!("Exiting, saving state...");
-        let state = PaneruState::extract(&workspaces, &displays, &windows, &apps);
-        let path = PaneruState::default_state_file_path();
+        let state = FihState::extract(&workspaces, &displays, &windows, &apps);
+        let path = FihState::default_state_file_path();
         if let Err(e) = state.save_to_file(&path) {
             error!("Failed to save state on exit: {e}");
         }

@@ -71,7 +71,7 @@ pub enum Event {
     /// The frontmost application has switched.
     ApplicationFrontSwitched { psn: ProcessSerialNumber },
     /// An application has become the active (frontmost) application. Carries
-    /// the pid for subscribers; Paneru's own focus handling uses
+    /// the pid for subscribers; fih's own focus handling uses
     /// [`Event::ApplicationFrontSwitched`] instead.
     ApplicationActivated { pid: i32 },
     /// An application has stopped being the active application.
@@ -221,7 +221,7 @@ pub enum Event {
     },
 
     /// A client has asked for the window set: the same layout value a
-    /// `paneru.windows` handler is given inside the daemon.
+    /// `fih.windows` handler is given inside the daemon.
     WindowSetQuery { respond_to: Reply },
 
     /// A client has subscribed to state events. Carries the channel they are

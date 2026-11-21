@@ -28,7 +28,7 @@ mod platform;
 mod reader;
 mod util;
 
-pub use paneru::types;
+pub use fih::types;
 
 #[cfg(test)]
 mod tests;
@@ -58,14 +58,14 @@ use accessibility_prompt::{
 pub const VERSION_STRING: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
-    env!("PANERU_LUA_VERSION"),
+    env!("FIH_LUA_VERSION"),
     ")"
 );
 #[cfg(not(feature = "lua"))]
 pub const VERSION_STRING: &str = concat!(env!("CARGO_PKG_VERSION"));
 
-/// `Paneru` is the main command-line interface structure for the window manager.
-/// It defines the available subcommands for controlling the Paneru daemon.
+/// `fih` is the main command-line interface structure for the window manager.
+/// It defines the available subcommands for controlling the fih daemon.
 #[derive(Clone, Debug, Default, Parser)]
 #[command(
     name = "fih",
@@ -73,7 +73,7 @@ pub const VERSION_STRING: &str = concat!(env!("CARGO_PKG_VERSION"));
     author = clap::crate_authors!(),
     about = clap::crate_description!(),
 )]
-pub struct Paneru {
+pub struct Fih {
     /// The subcommand to execute (e.g., `launch`, `install`, `send-cmd`).
     #[clap(subcommand)]
     subcmd: Option<SubCmd>,
@@ -135,7 +135,7 @@ pub enum SubCmd {
         json: bool,
     },
 
-    /// Reads and writes the script state store, the same one `paneru.state`
+    /// Reads and writes the script state store, the same one `fih.state`
     /// gives a Lua script.
     State {
         #[clap(subcommand)]
@@ -185,7 +185,7 @@ pub enum QueryCmd {
     },
 }
 
-/// The main entry point of the `paneru` application.
+/// The main entry point of the `fih` application.
 /// It sets up logging and dispatches commands accordingly.
 ///
 /// # Returns
@@ -208,7 +208,7 @@ fn main() -> Result<()> {
 
     let service = || service::Service::try_new(service::ID);
 
-    let subcmd = Paneru::parse().subcmd.unwrap_or_default();
+    let subcmd = Fih::parse().subcmd.unwrap_or_default();
     maybe_warn_deprecated_options_for_service(&subcmd);
 
     match subcmd {

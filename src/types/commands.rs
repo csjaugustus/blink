@@ -1,4 +1,4 @@
-//! The Paneru command vocabulary.
+//! The fih command vocabulary.
 //!
 //! Every way of telling the window manager to do something funnels through
 //! [`Command`]: the TOML `[bindings]` table, the `send-cmd` socket protocol, an

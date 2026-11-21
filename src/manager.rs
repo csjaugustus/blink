@@ -151,7 +151,7 @@ pub trait WindowManagerApi: Send + Sync {
     ///
     /// * `app` - A mutable reference to the `Application` whose windows are to be added.
     /// * `spaces` - A slice of space IDs to query for windows.
-    /// * `config` - The current Paneru configuration, used to evaluate window rules.
+    /// * `config` - The current fih configuration, used to evaluate window rules.
     ///
     /// # Returns
     ///
@@ -831,7 +831,7 @@ impl Drop for BruteforcePermit<'_> {
 /// * `pid` - The process ID of the application whose windows are to be brute-forced.
 /// * `bundle_id` - The bundle identifier of the application, if known.
 /// * `window_list` - A mutable vector of `WinID`s representing the expected global window list; found windows are removed from this list.
-/// * `config` - The current Paneru configuration, used to evaluate window rules.
+/// * `config` - The current fih configuration, used to evaluate window rules.
 pub fn bruteforce_windows(
     pid: Pid,
     bundle_id: Option<&str>,
@@ -945,7 +945,7 @@ pub fn request_ax_privilege() -> bool {
     }
 }
 
-/// Resets the TCC Accessibility entry for Paneru (`com.github.csjaugustus.fih`).
+/// Resets the TCC Accessibility entry for fih (`com.github.csjaugustus.fih`).
 ///
 /// Rebuilding the binary or switching between Homebrew and Cargo changes the
 /// ad-hoc code-signing hash (`cdhash`), leaving a stale TCC entry that
@@ -979,7 +979,7 @@ pub fn reset_ax_privilege() -> bool {
 }
 
 /// Checks if the macOS "Displays have separate Spaces" option is enabled.
-/// This is crucial for the window manager's functionality, as Paneru relies on independent spaces per display.
+/// This is crucial for the window manager's functionality, as fih relies on independent spaces per display.
 ///
 /// # Returns
 ///

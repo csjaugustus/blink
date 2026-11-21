@@ -1,15 +1,15 @@
 //! The script-owned key-value store, as the daemon holds it.
 //!
-//! [`ScriptState`] is the data; this is where it lives while Paneru runs and how
+//! [`ScriptState`] is the data; this is where it lives while fih runs and how
 //! it gets to disk. Both the embedded Lua runtime and a socket client write
 //! through this single-authority resource; the Lua worker caches a copy and
 //! checks [`ScriptStateStore::revision_handle`] to know when to re-read.
 //!
-//! Kept separate from [`PaneruState`] (which is rebuilt from the world on every
+//! Kept separate from [`FihState`] (which is rebuilt from the world on every
 //! save) since script state has neither that property nor a reason to be
 //! removed once session restore finishes.
 //!
-//! [`PaneruState`]: super::state::PaneruState
+//! [`FihState`]: super::state::FihState
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -173,7 +173,7 @@ impl ScriptStateStore {
 }
 
 /// Answers the script-state requests a socket client made — the client half
-/// of `paneru.state`, backed by the same store a script writes through.
+/// of `fih.state`, backed by the same store a script writes through.
 pub fn script_state_handler(
     mut messages: MessageReader<Event>,
     store: Option<ResMut<ScriptStateStore>>,
@@ -381,7 +381,7 @@ mod tests {
 
     fn unique_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "paneru-script-state-{name}-{}-{}.json",
+            "fih-script-state-{name}-{}-{}.json",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

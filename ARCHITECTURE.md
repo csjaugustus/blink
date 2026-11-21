@@ -34,7 +34,7 @@ The embedded scripting runtime is the one deliberate exception to "everything in
 
 - **Main → worker:** `dispatch_lua_events` and `command_lua_handler` extract plain data (`LuaEvent`, `StateSnapshot`) out of the world and send it over an unbounded channel. Neither ever blocks.
 - **Worker → main:** `drain_lua_outbox` non-blockingly drains queued `Command`s and flash messages onto the command bus, one frame behind.
-- **The query round-trip:** `paneru.query*` still reads the *live* world. The worker sends a request carrying a reply channel and blocks on it; `serve_lua_queries` answers it from `QueryStateParams` in `PreUpdate` (before the pump) and again in `PostUpdate`. Shutdown drops the request queue, which unblocks any waiting handler with an error rather than a hang.
+- **The query round-trip:** `fih.query*` still reads the *live* world. The worker sends a request carrying a reply channel and blocks on it; `serve_lua_queries` answers it from `QueryStateParams` in `PreUpdate` (before the pump) and again in `PostUpdate`. Shutdown drops the request queue, which unblocks any waiting handler with an error rather than a hang.
 
 This is what keeps `src/lua/runtime.rs` free of any `bevy` import: it reaches the world only through an `extract` callback, which on the main thread is a direct query and on the worker is that round-trip.
 
@@ -78,7 +78,7 @@ This is what keeps `src/lua/runtime.rs` free of any `bevy` import: it reaches th
 ### Resources
 - **`WindowManager`:** A wrapper for the global window management state and OS bridge.
 - **`Config`:** The current user configuration.
-- **`PaneruState`**: The durable snapshot of managed layout, display, native workspace, and virtual workspace state used for recovery after restarts.
+- **`FihState`**: The durable snapshot of managed layout, display, native workspace, and virtual workspace state used for recovery after restarts.
 - **`SessionRestore`**: A short-lived startup resource that keeps loaded state and restore timing active until the startup grace period expires.
 - **`MissionControlActive`:** A flag indicating if macOS Mission Control is visible (disabling tiling).
 - **`FocusFollowsMouse`:** Tracks which window should gain focus based on mouse position.
@@ -98,7 +98,7 @@ written atomically to `fih/state.json` in the XDG state directory
 (`~/.local/state/fih/state.json` on a default macOS setup) and is loaded
 during Bevy app setup.
 
-`src/ecs/restore.rs` owns startup restore. It keeps the loaded `PaneruState`
+`src/ecs/restore.rs` owns startup restore. It keeps the loaded `FihState`
 alive in `SessionRestore` for the configured grace period so applications have
 time to reopen their windows. As windows arrive, `restore_window_state` builds a
 restore plan from the saved state and the currently managed ECS windows.
@@ -131,7 +131,7 @@ graph TD
     E -->|PostUpdate| G(commit_window_position)
     G -->|FFI Call| A
     H[CommandReader] -->|Unix Socket| C
-    S[PaneruState file] -->|Startup load| R(session restore)
+    S[FihState file] -->|Startup load| R(session restore)
     R -->|Rebuild saved strips| E
     E -->|Periodic / exit save| S
 ```

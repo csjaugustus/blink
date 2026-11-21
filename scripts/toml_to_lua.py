@@ -107,11 +107,11 @@ def format_lua_dict(d, indent=0, is_bindings=False):
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
-        print("Usage: python3 scripts/toml_to_lua.py [path/to/paneru.toml]")
-        print("Converts a Paneru TOML configuration file to Lua syntax and prints to stdout.")
+        print("Usage: python3 scripts/toml_to_lua.py [path/to/fih.toml]")
+        print("Converts a fih TOML configuration file to Lua syntax and prints to stdout.")
         sys.exit(0)
 
-    filepath = sys.argv[1] if len(sys.argv) > 1 else "paneru.toml"
+    filepath = sys.argv[1] if len(sys.argv) > 1 else "fih.toml"
 
     try:
         if tomllib is not None:
@@ -126,7 +126,7 @@ def main():
     lua_body = format_lua_dict(data, indent=0)
 
     print("---@diagnostic disable: undefined-global\n")
-    print("paneru.setup({")
+    print("fih.setup({")
     print(lua_body)
     print("})")
 

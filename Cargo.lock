@@ -1599,6 +1599,50 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
 
 [[package]]
+name = "fih"
+version = "0.1.11"
+dependencies = [
+ "accessibility-sys",
+ "arc-swap",
+ "async-channel",
+ "async-executor",
+ "async-lock",
+ "async-mach-ports",
+ "bevy",
+ "bitflags",
+ "cfg-if",
+ "chrono",
+ "clap",
+ "crossbeam-channel",
+ "ctrlc",
+ "derive_more",
+ "embed_plist",
+ "futures-lite",
+ "launchctl",
+ "libc",
+ "mlua",
+ "mockall",
+ "notify",
+ "num_enum",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "regex",
+ "rmp-serde",
+ "scopeguard",
+ "serde",
+ "serde_json",
+ "stdext",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "xdg",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2671,50 +2715,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7d950ca161dc355eaf28f82b11345ed76c6e1f6eb1f4f4479e0323b9e2fbd0e"
 dependencies = [
  "num-traits",
-]
-
-[[package]]
-name = "paneru"
-version = "0.1.11"
-dependencies = [
- "accessibility-sys",
- "arc-swap",
- "async-channel",
- "async-executor",
- "async-lock",
- "async-mach-ports",
- "bevy",
- "bitflags",
- "cfg-if",
- "chrono",
- "clap",
- "crossbeam-channel",
- "ctrlc",
- "derive_more",
- "embed_plist",
- "futures-lite",
- "launchctl",
- "libc",
- "mlua",
- "mockall",
- "notify",
- "num_enum",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-quartz-core",
- "regex",
- "rmp-serde",
- "scopeguard",
- "serde",
- "serde_json",
- "stdext",
- "toml",
- "tracing",
- "tracing-subscriber",
- "xdg",
 ]
 
 [[package]]

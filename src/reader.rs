@@ -1,6 +1,6 @@
 //! Where requests from other processes come in.
 //!
-//! Paneru publishes a Mach service under a well-known name; the CLI, the
+//! fih publishes a Mach service under a well-known name; the CLI, the
 //! loadable Lua module and anything else that wants to drive the window manager
 //! connect to that name and send it a [`Request`]. Each one is turned into an
 //! [`Event`] for the world, and the ones that expect an answer carry a reply
@@ -37,7 +37,7 @@ impl CommandReader {
     ///
     /// # Errors
     ///
-    /// Returns an error if another Paneru daemon already owns the name.
+    /// Returns an error if another fih daemon already owns the name.
     pub fn start(self) -> Result<()> {
         let receiver = wire::bind::<Request>(&service_name()).inspect_err(|_| {
             error!("can not register a Mach port - maybe another fih instance is already running?");
@@ -164,7 +164,7 @@ fn answer(
                 Ok(response) => {
                     if let Err(err) = reply.send(&response) {
                         // A client that stopped waiting is normal — an
-                        // interrupted `paneru query` does exactly this.
+                        // interrupted `fih query` does exactly this.
                         warn!("answering {what}: {err}");
                     }
                 }

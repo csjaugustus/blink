@@ -1,4 +1,4 @@
-//! Tests for the paneru-driven "tabbed display" toggle on `Column::Stack`
+//! Tests for the fih-driven "tabbed display" toggle on `Column::Stack`
 //! (one window visible at a time, sharing the full column rect, cycled with
 //! the existing `Focus` North/South directions). Deliberately kept separate
 //! from `src/tests/tabs.rs`, which covers the unrelated macOS-native

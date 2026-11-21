@@ -1,6 +1,6 @@
 # Lua Scripting Guide
 
-fih embeds a Lua runtime, letting a script declare the entire configuration via `paneru.setup{...}`, hook into window-manager events (`paneru.on`), bind keys to Lua callbacks or command strings (`paneru.bind`), query state, persist data across reloads, and programmatically manipulate window sets.
+fih embeds a Lua runtime, letting a script declare the entire configuration via `fih.setup{...}`, hook into window-manager events (`fih.on`), bind keys to Lua callbacks or command strings (`fih.bind`), query state, persist data across reloads, and programmatically manipulate window sets.
 
 ---
 
@@ -20,28 +20,28 @@ By default, fih looks for a Lua script in the following locations (in order):
 
 Like the TOML config, the script is automatically reloaded when the file is saved.
 
-fih provides the `paneru` table as a global in `init.lua`. You can also write
-`local paneru = require("paneru")` there; it returns the same embedded API and
-does not need a separate `paneru.so` file. The loadable `paneru.so` client module
-is only for Lua scripts run outside Paneru. Installing the fih executable
+fih provides the `fih` table as a global in `init.lua`. You can also write
+`local fih = require("fih")` there; it returns the same embedded API and
+does not need a separate `fih.so` file. The loadable `fih.so` client module
+is only for Lua scripts run outside fih. Installing the fih executable
 with `cargo install` does not install that separate module.
 
 ```lua
-paneru.on("window_focused", function(event, ws)
-  paneru.run("window balance")
+fih.on("window_focused", function(event, ws)
+  fih.run("window balance")
 end)
 
-paneru.bind("alt - j", "window focus east")
+fih.bind("alt - j", "window focus east")
 ```
 
 ---
 
-## 2. Configuration from Lua (`paneru.setup`)
+## 2. Configuration from Lua (`fih.setup`)
 
-`paneru.setup{...}` declares the whole configuration from Lua, so `init.lua` can replace `fih.toml` entirely. The table mirrors the TOML sections one-for-one — `options`, `padding`, `swipe`, `decorations`, `restore`, `windows`, and top-level `default_workspaces`.
+`fih.setup{...}` declares the whole configuration from Lua, so `init.lua` can replace `fih.toml` entirely. The table mirrors the TOML sections one-for-one — `options`, `padding`, `swipe`, `decorations`, `restore`, `windows`, and top-level `default_workspaces`.
 
 ```lua
-paneru.setup {
+fih.setup {
   default_workspaces = 3,
   options = {
     focus_follows_mouse = true,
@@ -66,11 +66,11 @@ paneru.setup {
 
 Two equivalent ways to bind keys, both accepting the exact chord syntax of the TOML `[bindings]` table:
 
-- `paneru.bind(chord, handler)` — the handler is a command string **or a Lua function** (function handlers receive a state snapshot; only `paneru.bind` supports them).
-- a `bindings` sub-table inside `setup`, keyed by command with the chord as the value — a shorthand that desugars onto the same path as `paneru.bind`:
+- `fih.bind(chord, handler)` — the handler is a command string **or a Lua function** (function handlers receive a state snapshot; only `fih.bind` supports them).
+- a `bindings` sub-table inside `setup`, keyed by command with the chord as the value — a shorthand that desugars onto the same path as `fih.bind`:
 
 ```lua
-paneru.setup {
+fih.setup {
   bindings = {
     ["window focus east"] = "alt - l",
     ["quit"] = "ctrl + alt - q",
@@ -78,45 +78,45 @@ paneru.setup {
 }
 ```
 
-### Reading the Active Configuration (`paneru.config`)
+### Reading the Active Configuration (`fih.config`)
 
-The active configuration is exposed on `paneru.config`, mirroring the `paneru.setup` schema (`paneru.config.options`, `paneru.config.padding`, `paneru.config.swipe`, `paneru.config.decorations`, `paneru.config.restore`, `paneru.config.windows`, and `paneru.config.default_workspaces`).
+The active configuration is exposed on `fih.config`, mirroring the `fih.setup` schema (`fih.config.options`, `fih.config.padding`, `fih.config.swipe`, `fih.config.decorations`, `fih.config.restore`, `fih.config.windows`, and `fih.config.default_workspaces`).
 
-- **Pre-populated with defaults:** Even before (or without) calling `paneru.setup`, `paneru.config` is populated with fih's built-in defaults (e.g., `paneru.config.options.sliver_width == 5`, `paneru.config.options.preset_column_widths`, etc.).
-- **Merged on `paneru.setup`:** Calling `paneru.setup{...}` merges your configuration table over the resolved defaults (and preserves any extra custom keys you include in the table).
-- **Read-only snapshot semantics:** `paneru.config` is a plain Lua table for inspection by snippets and callbacks. Mutating fields on `paneru.config` directly does **not** change the running window manager's settings unless you pass the modified table back to `paneru.setup(paneru.config)`.
+- **Pre-populated with defaults:** Even before (or without) calling `fih.setup`, `fih.config` is populated with fih's built-in defaults (e.g., `fih.config.options.sliver_width == 5`, `fih.config.options.preset_column_widths`, etc.).
+- **Merged on `fih.setup`:** Calling `fih.setup{...}` merges your configuration table over the resolved defaults (and preserves any extra custom keys you include in the table).
+- **Read-only snapshot semantics:** `fih.config` is a plain Lua table for inspection by snippets and callbacks. Mutating fields on `fih.config` directly does **not** change the running window manager's settings unless you pass the modified table back to `fih.setup(fih.config)`.
 
 ```lua
-paneru.bind("alt - i", function()
-  local widths = paneru.config.options.preset_column_widths
-  paneru.flash("Configured sliver width: " .. tostring(paneru.config.options.sliver_width))
+fih.bind("alt - i", function()
+  local widths = fih.config.options.preset_column_widths
+  fih.flash("Configured sliver width: " .. tostring(fih.config.options.sliver_width))
 end)
 ```
 
 ### Precedence & Reloading
 
-An `init.lua` disables the TOML entirely, whether or not it calls `paneru.setup`. With `setup`, that table is the configuration; without it, the built-in defaults are used — never a `fih.toml` sitting next to the script. To keep using TOML, do not create a script.
+An `init.lua` disables the TOML entirely, whether or not it calls `fih.setup`. With `setup`, that table is the configuration; without it, the built-in defaults are used — never a `fih.toml` sitting next to the script. To keep using TOML, do not create a script.
 
 Editing and saving `init.lua` hot-reloads the whole configuration (including menubar and passthrough updates), just like editing the TOML file.
 
 **Notes:**
 - Float-valued options (`animation_speed`, border `width`/`opacity`, window `width`, …) should be written with a decimal point (`12.0`, not `12`).
-- A reload that *removes* a previous `paneru.setup` call keeps the last config it produced rather than reverting to TOML.
-- With Nix modules, set `services.paneru.config` to this `init.lua` (Lua source or a path). See [`nix/README.md`](nix/README.md).
+- A reload that *removes* a previous `fih.setup` call keeps the last config it produced rather than reverting to TOML.
+- With Nix modules, set `services.fih.config` to this `init.lua` (Lua source or a path). See [`nix/README.md`](nix/README.md).
 
 
 ---
 
-## 3. Event Handling (`paneru.on`)
+## 3. Event Handling (`fih.on`)
 
-`paneru.on` registers callback functions that execute when window-manager events occur.
+`fih.on` registers callback functions that execute when window-manager events occur.
 
 ### Registration Syntax
 
-`paneru.on` accepts 2 or 3 arguments:
+`fih.on` accepts 2 or 3 arguments:
 
 ```lua
-paneru.on(event_name, [filter,] handler)
+fih.on(event_name, [filter,] handler)
 ```
 
 - `event_name` (string): The event to listen for.
@@ -125,20 +125,20 @@ paneru.on(event_name, [filter,] handler)
 
 ```lua
 -- Unfiltered handler:
-paneru.on("window_focused", function(event, ws)
-  paneru.log("Focused window: " .. tostring(event.window_id))
+fih.on("window_focused", function(event, ws)
+  fih.log("Focused window: " .. tostring(event.window_id))
 end)
 
 -- Filtered handler with table spec:
-paneru.on("window_spawned", { bundle = "libreoffice" }, function(event, ws)
+fih.on("window_spawned", { bundle = "libreoffice" }, function(event, ws)
   if event.frame.width < 400 or event.frame.height < 400 then
     return ws:float(event.window_id)
   end
 end)
 
--- Filtered handler with paneru.match:
-paneru.on("window_spawned", paneru.match{ app = "Ghostty" }, function(event, ws)
-  paneru.log("Spawned Ghostty window")
+-- Filtered handler with fih.match:
+fih.on("window_spawned", fih.match{ app = "Ghostty" }, function(event, ws)
+  fih.log("Spawned Ghostty window")
 end)
 ```
 
@@ -166,62 +166,62 @@ end)
 
 ## 4. Querying State
 
-Inside a `paneru.on` handler or a `paneru.bind` callback, the script can read the same state documents `fih query …` returns — no round trip, no `io.popen`:
+Inside a `fih.on` handler or a `fih.bind` callback, the script can read the same state documents `fih query …` returns — no round trip, no `io.popen`:
 
 ```lua
-paneru.on("window_focused", function(event, ws)
-  for _, window in ipairs(paneru.query_on_screen()) do  -- actually visible
-    paneru.log(window.app_name .. ": " .. window.title)
+fih.on("window_focused", function(event, ws)
+  for _, window in ipairs(fih.query_on_screen()) do  -- actually visible
+    fih.log(window.app_name .. ": " .. window.title)
   end
 
-  local active = paneru.query_active()
-  paneru.flash("workspace " .. tostring(active.virtual_workspace_number))
+  local active = fih.query_active()
+  fih.flash("workspace " .. tostring(active.virtual_workspace_number))
 end)
 ```
 
 | Function | Returns |
 | --- | --- |
-| `paneru.query(kind)` | the raw JSON string, `kind` defaulting to `"state"` |
-| `paneru.query_json(kind)` | the same document, decoded into a table |
-| `paneru.query_state()` | the complete state document |
-| `paneru.query_active()` | the active display, workspace and focused window |
-| `paneru.query_workspaces()` | the virtual workspace rows |
-| `paneru.query_on_screen()` | the windows currently visible |
+| `fih.query(kind)` | the raw JSON string, `kind` defaulting to `"state"` |
+| `fih.query_json(kind)` | the same document, decoded into a table |
+| `fih.query_state()` | the complete state document |
+| `fih.query_active()` | the active display, workspace and focused window |
+| `fih.query_workspaces()` | the virtual workspace rows |
+| `fih.query_on_screen()` | the windows currently visible |
 
-These are spelled exactly as in the loadable client module (`require("paneru")`, implemented in [`src/lua/client.rs`](src/lua/client.rs)), so a helper that reads state works unchanged in either host. The payloads are documented in [`QUERY_AND_SUBSCRIBE_FORMAT.md`](QUERY_AND_SUBSCRIBE_FORMAT.md).
+These are spelled exactly as in the loadable client module (`require("fih")`, implemented in [`src/lua/client.rs`](src/lua/client.rs)), so a helper that reads state works unchanged in either host. The payloads are documented in [`QUERY_AND_SUBSCRIBE_FORMAT.md`](QUERY_AND_SUBSCRIBE_FORMAT.md).
 
-To build the standalone loadable `paneru.so` shared library for an external Lua interpreter (e.g. Lua 5.4 or LuaJIT):
+To build the standalone loadable `fih.so` shared library for an external Lua interpreter (e.g. Lua 5.4 or LuaJIT):
 
 ```sh
 cargo build --release --lib --no-default-features --features module,lua54
-ln -sf target/release/libpaneru.dylib paneru.so
+ln -sf target/release/libfih.dylib fih.so
 ```
 
 State is gathered on demand and at most once per callback, so handlers that never query cost nothing extra. Outside a callback there is no window-manager state to read, so calling one of these at script top level raises an error; call them inside a handler or keybinding callback.
 
 ---
 
-## 5. Persistent State (`paneru.state`)
+## 5. Persistent State (`fih.state`)
 
-A handler that wants to remember something — which window is the scratchpad, what was focused a moment ago, how many times something has happened — cannot keep it in a Lua global. Saving `init.lua` rebuilds the interpreter, and every global goes with it. `paneru.state` is the store that survives reloads and daemon restarts.
+A handler that wants to remember something — which window is the scratchpad, what was focused a moment ago, how many times something has happened — cannot keep it in a Lua global. Saving `init.lua` rebuilds the interpreter, and every global goes with it. `fih.state` is the store that survives reloads and daemon restarts.
 
 ```lua
-paneru.state.set("pads.term", 4213)     -- any JSON-shaped value
-paneru.state.get("pads.term")           -- 4213, or nil
-paneru.state.set("pads.term", nil)      -- nil removes the key
+fih.state.set("pads.term", 4213)     -- any JSON-shaped value
+fih.state.get("pads.term")           -- 4213, or nil
+fih.state.set("pads.term", nil)      -- nil removes the key
 
-paneru.state.mutate("count", function(n) return (n or 0) + 1 end)
+fih.state.mutate("count", function(n) return (n or 0) + 1 end)
 ```
 
 | Function | Description |
 | --- | --- |
-| `paneru.state.get(key)` | Returns the stored value, or `nil` |
-| `paneru.state.set(key, value)` | Stores a value; passing `nil` removes the key |
-| `paneru.state.mutate(key, fn)` | Passes the current value to `fn` and atomically stores what it returns |
+| `fih.state.get(key)` | Returns the stored value, or `nil` |
+| `fih.state.set(key, value)` | Stores a value; passing `nil` removes the key |
+| `fih.state.mutate(key, fn)` | Passes the current value to `fn` and atomically stores what it returns |
 
 Reach for `mutate` whenever the new value depends on the old one. It reads, runs your function, and stores the result only if the value is still what it read; if something else modified it first, `mutate` re-runs your function against the new value.
 
-Keys are plain strings; values can be strings, numbers, booleans, or JSON-shaped tables. The store is saved in `$XDG_STATE_HOME/paneru/script-state.json`.
+Keys are plain strings; values can be strings, numbers, booleans, or JSON-shaped tables. The store is saved in `$XDG_STATE_HOME/fih/script-state.json`.
 
 ---
 
@@ -230,16 +230,16 @@ Keys are plain strings; values can be strings, numbers, booleans, or JSON-shaped
 Handlers are given a **window set** (`ws`): the whole layout — displays, workspaces, columns, and the windows in them — as a value you can transform. It is modeled on xmonad's `StackSet`, and it is *pure*: every operation returns a **new** window set rather than changing the one you were given, and nothing touches a real window until you **return** it.
 
 ```lua
-paneru.bind("alt - h",       function(ws) return ws:focus(ws:west(ws:focused())) end)
-paneru.bind("alt - shift-h", function(ws) return ws:swap(ws:focused(), ws:west(ws:focused())) end)
-paneru.bind("alt - 3",       function(ws) return ws:view(3) end)
-paneru.bind("alt - shift-3", function(ws) return ws:shift(ws:focused(), 3) end)
+fih.bind("alt - h",       function(ws) return ws:focus(ws:west(ws:focused())) end)
+fih.bind("alt - shift-h", function(ws) return ws:swap(ws:focused(), ws:west(ws:focused())) end)
+fih.bind("alt - 3",       function(ws) return ws:view(3) end)
+fih.bind("alt - shift-3", function(ws) return ws:shift(ws:focused(), 3) end)
 ```
 
 Because the window set is pure:
 
 ```lua
-paneru.bind("alt - b", function(ws)
+fih.bind("alt - b", function(ws)
   local tidied = ws:width(ws:focused(), 0.6)   -- computed, not applied
   if #ws:columns() < 3 then
     return                                     -- returning nothing changes nothing
@@ -250,7 +250,7 @@ end)
 
 A handler that raises partway through changes nothing either, because it never returned anything. You can branch, compute candidate layouts, and return the chosen one.
 
-`paneru.windows(fn)` is the same contract for use partway through a handler: it hands `fn` the window set and commits what it gives back.
+`fih.windows(fn)` is the same contract for use partway through a handler: it hands `fn` the window set and commits what it gives back.
 
 ### Reading Layout State
 
@@ -271,7 +271,7 @@ A handler that raises partway through changes nothing either, because it never r
 
 A window record contains `id`, `app_name`, `bundle_id`, `title`, `role`, `subrole`, `frame`, `floating`, `managed`, `visible` and `focused`.
 
-`paneru.match{ app = …, bundle = …, title = …, role = …, subrole = …, floating = …, managed = … }` builds a compiled predicate; `app`, `bundle` and `title` are regular expressions, while `role` and `subrole` match exact strings.
+`fih.match{ app = …, bundle = …, title = …, role = …, subrole = …, floating = …, managed = … }` builds a compiled predicate; `app`, `bundle` and `title` are regular expressions, while `role` and `subrole` match exact strings.
 
 ### Transforming Layout State
 
@@ -346,7 +346,7 @@ function scratchpad.toggle(name)
 end
 
 -- Place a pad window the first time we see it
-paneru.on("window_spawned", { bundle = "org.libreoffice.script" }, function(event, ws)
+fih.on("window_spawned", { bundle = "org.libreoffice.script" }, function(event, ws)
   if event.frame.width < 400 or event.frame.height < 400 then
     return ws:float(event.window_id)
   end

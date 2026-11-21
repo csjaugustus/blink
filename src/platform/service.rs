@@ -10,16 +10,16 @@ use tracing::{info, warn};
 
 use crate::util::exe_path;
 
-/// The bundle identifier for the `paneru` service.
+/// The bundle identifier for the `fih` service.
 pub const ID: &str = "com.github.csjaugustus.fih";
 
-/// `Service` manages the installation, uninstallation, starting, and stopping of the `paneru` application as a launchd service.
+/// `Service` manages the installation, uninstallation, starting, and stopping of the `fih` application as a launchd service.
 /// It encapsulates the `launchctl::Service` and the path to the executable.
 #[derive(Debug)]
 pub struct Service {
     /// The underlying `launchctl::Service` instance.
     pub raw: launchctl::Service,
-    /// The absolute path to the `paneru` executable.
+    /// The absolute path to the `fih` executable.
     pub bin_path: PathBuf,
     /// The user's home directory.
     home_dir: PathBuf,
@@ -210,7 +210,7 @@ impl Service {
         self.start()
     }
 
-    /// Spawns a detached `paneru restart` subprocess.
+    /// Spawns a detached `fih restart` subprocess.
     /// Used by the in-daemon restart command so launchctl stop/start runs outside
     /// the process being stopped.
     pub fn request_restart() -> Result<()> {
@@ -272,7 +272,7 @@ mod tests {
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
-    const FIXTURE_DIR: &str = "PANERU_TEST_SERVICE_HELPER_DIR";
+    const FIXTURE_DIR: &str = "FIH_TEST_SERVICE_HELPER_DIR";
 
     #[test]
     fn helper_has_its_own_process_group() {
@@ -293,7 +293,7 @@ mod tests {
         }
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let dir = env::temp_dir().join(format!(
-            "paneru-service-{}-{}",
+            "fih-service-{}-{}",
             std::process::id(),
             unique.as_nanos()
         ));

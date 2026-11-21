@@ -1,5 +1,5 @@
 [package]
-name = "paneru"
+name = "fih"
 version = "0.1.11"
 edition = "2024"
 rust-version = "1.95.0"
@@ -12,7 +12,7 @@ categories = ["os::macos-apis"]
 keywords = ["macos", "windowmanager", "window", "manager"]
 
 [lib]
-name = "paneru"
+name = "fih"
 path = "src/lib.rs"
 crate-type = ["rlib", "cdylib"]
 
@@ -23,16 +23,16 @@ path = "src/main.rs"
 [lints.clippy]
 pedantic = "warn"
 
-# `lua` builds in the `init.lua` scripting runtime (`paneru.on`/
-# `paneru.bind`). On by default alongside `vendored`. Exactly one ABI feature
+# `lua` builds in the `init.lua` scripting runtime (`fih.on`/
+# `fih.bind`). On by default alongside `vendored`. Exactly one ABI feature
 # must be picked alongside `lua` (or `module`) — `luajit` is the one to pick
 # unless you have a reason not to: handlers run on the event path, and its
 # tracing JIT is worth roughly an order of magnitude there over the reference
 # interpreter. The `lua5x` features remain for scripts needing 5.2+ semantics
 # LuaJIT lacks.
 #
-# To build the loadable Lua module (`libpaneru.dylib` / `paneru.so` for
-# `require("paneru")` in external Lua interpreters):
+# To build the loadable Lua module (`libfih.dylib` / `fih.so` for
+# `require("fih")` in external Lua interpreters):
 #   cargo build --release --lib --no-default-features --features module,lua54
 [features]
 default = ["lua", "vendored"]

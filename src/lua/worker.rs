@@ -8,7 +8,7 @@
 //! ([`StoreRequest`]) go through their own reply channels, so a handler
 //! awaiting an answer never blocks the others. Nothing crossing either
 //! channel is a Lua value — only plain data ([`LuaEvent`], [`WindowSet`],
-//! [`Command`], [`PaneruQueryState`]); see [`super::convert`] for the
+//! [`Command`], [`FihQueryState`]); see [`super::convert`] for the
 //! marshalling.
 
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ use super::runtime::LuaRuntime;
 use super::world::{DispatchWorld, WorldAccess};
 use crate::commands::Command;
 use crate::config::Config;
-use crate::ecs::state::PaneruQueryState;
+use crate::ecs::state::FihQueryState;
 use crate::platform::input::set_lua_keybinds;
 use crate::types::script_state::{ScriptState, ScriptStateWrite, WriteOutcome};
 use crate::types::windowset::WindowSet;
@@ -71,7 +71,7 @@ pub(super) enum FromLua {
         message: String,
         duration: f32,
     },
-    /// A reload installed a script that calls `paneru.setup{...}`; tells the
+    /// A reload installed a script that calls `fih.setup{...}`; tells the
     /// main thread to re-apply the config in [`LuaWorker::built_config`].
     ConfigChanged,
 }
@@ -89,9 +89,9 @@ pub(super) type Shared<T> = Result<Arc<T>, String>;
 /// parameters mention, so one system serving both would hold read access to
 /// the whole world and exclusive access to the state store on every pass.
 pub(super) enum WorldRequest {
-    /// The `paneru.query*` documents.
+    /// The `fih.query*` documents.
     State {
-        reply: Sender<Shared<PaneruQueryState>>,
+        reply: Sender<Shared<FihQueryState>>,
     },
     /// The layout tree a handler transforms.
     WindowSet { reply: Sender<Shared<WindowSet>> },
@@ -107,7 +107,7 @@ pub(super) enum StoreRequest {
     /// One write against the store.
     ///
     /// Unlike a command, a write waits for its answer: the store has a
-    /// second writer (a socket client), and `paneru.state.mutate` needs to
+    /// second writer (a socket client), and `fih.state.mutate` needs to
     /// know whether it was overtaken while the handler can still retry.
     Write {
         write: ScriptStateWrite,
@@ -119,7 +119,7 @@ pub(super) enum StoreRequest {
 impl WorldRequest {
     /// Answers a state query. Panics on a window-set request, which the tests
     /// using this never make.
-    fn answer(self, state: Shared<PaneruQueryState>) {
+    fn answer(self, state: Shared<FihQueryState>) {
         match self {
             WorldRequest::State { reply } => {
                 let _ = reply.try_send(state);
@@ -145,7 +145,7 @@ pub struct LuaWorker {
     /// load, reload, and callback completion, so the main thread's fast path
     /// filters unsubscribed events without waking the worker.
     subscribed_events: Arc<AtomicU64>,
-    /// The `Config` the loaded script declared through `paneru.setup{...}`,
+    /// The `Config` the loaded script declared through `fih.setup{...}`,
     /// or `None` if it left configuration to the TOML file.
     built_config: Arc<Mutex<Option<Config>>>,
     thread: Option<JoinHandle<()>>,
@@ -177,7 +177,7 @@ impl LuaWorker {
             let subscribed_events = Arc::clone(&subscribed_events);
             let built_config = Arc::clone(&built_config);
             std::thread::Builder::new()
-                .name("paneru-lua".to_string())
+                .name("fih-lua".to_string())
                 .spawn(move || {
                     run(
                         &source,
@@ -208,7 +208,7 @@ impl LuaWorker {
         }
     }
 
-    /// The `Config` the loaded script declared via `paneru.setup{...}`, or
+    /// The `Config` the loaded script declared via `fih.setup{...}`, or
     /// `None` if it never called it. Safe to read as soon as [`spawn`]
     /// returns, which waits for the load to finish.
     ///
@@ -221,12 +221,12 @@ impl LuaWorker {
     }
 
     /// Bitmask of [`LuaEvent`] kinds the loaded script has registered
-    /// `paneru.on` handlers for.
+    /// `fih.on` handlers for.
     pub(super) fn subscribed_event_mask(&self) -> u64 {
         self.subscribed_events.load(Ordering::Relaxed)
     }
 
-    /// Whether the loaded script registered any `paneru.on` handler.
+    /// Whether the loaded script registered any `fih.on` handler.
     #[cfg(test)]
     pub(super) fn has_event_handlers(&self) -> bool {
         self.subscribed_event_mask() != 0
@@ -253,12 +253,12 @@ impl LuaWorker {
         std::iter::from_fn(|| self.outbox.try_recv().ok())
     }
 
-    /// The `paneru.query*` and window-set calls currently waiting on the world.
+    /// The `fih.query*` and window-set calls currently waiting on the world.
     pub(super) fn pending_world_queries(&self) -> impl Iterator<Item = WorldRequest> + '_ {
         std::iter::from_fn(|| self.world_queries.try_recv().ok())
     }
 
-    /// The `paneru.state` calls currently waiting on the store.
+    /// The `fih.state` calls currently waiting on the store.
     pub(super) fn pending_store_queries(&self) -> impl Iterator<Item = StoreRequest> + '_ {
         std::iter::from_fn(|| self.store_queries.try_recv().ok())
     }
@@ -327,7 +327,7 @@ fn reload(
     match LuaRuntime::from_file(path, world) {
         Ok(runtime) => {
             set_lua_keybinds(runtime.published_keybinds());
-            // A reloaded `paneru.setup{...}` stays authoritative: if the
+            // A reloaded `fih.setup{...}` stays authoritative: if the
             // edited script dropped `setup`, keep the config already in
             // force rather than reverting to TOML.
             if let Some(config) = runtime.built_config() {
@@ -346,7 +346,7 @@ fn reload(
     }
 }
 
-/// Publishes the config a `paneru.setup{...}` built, for the main thread to read.
+/// Publishes the config a `fih.setup{...}` built, for the main thread to read.
 fn publish_config(slot: &Mutex<Option<Config>>, config: &Config) {
     *slot
         .lock()
@@ -496,7 +496,7 @@ impl Task<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::state::{PaneruActiveState, PaneruVirtualWorkspaceState, PaneruWindowState};
+    use crate::ecs::state::{FihActiveState, FihVirtualWorkspaceState, FihWindowState};
     use crate::lua::convert::WindowSpawnPayload;
     use crate::types::windowset::{LayoutOp, WinID};
 
@@ -616,20 +616,20 @@ mod tests {
     }
 
     /// A canned state document to answer round-trips with.
-    fn test_state() -> PaneruQueryState {
-        PaneruQueryState {
+    fn test_state() -> FihQueryState {
+        FihQueryState {
             version: 1,
             timestamp: 0,
-            active: PaneruActiveState {
+            active: FihActiveState {
                 focused_window_id: Some(7),
                 focused_app_name: Some("Test App".to_string()),
-                ..PaneruActiveState::default()
+                ..FihActiveState::default()
             },
-            virtual_workspaces: vec![PaneruVirtualWorkspaceState {
+            virtual_workspaces: vec![FihVirtualWorkspaceState {
                 number: 1,
                 native_workspace_id: 10,
                 active: true,
-                windows: vec![PaneruWindowState {
+                windows: vec![FihWindowState {
                     window_id: 7,
                     bundle_id: "com.example.app".to_string(),
                     app_name: "Test App".to_string(),
@@ -665,7 +665,7 @@ mod tests {
 
     #[test]
     fn bind_dispatch_reaches_the_outbox() {
-        let worker = worker(r#"paneru.bind("alt - b", "window balance")"#);
+        let worker = worker(r#"fih.bind("alt - b", "window balance")"#);
         worker.send_binds(vec![1]);
         let FromLua::Command(command) = next_effect(&worker, "the bound command") else {
             panic!("expected a command");
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn event_dispatch_reaches_the_outbox() {
-        let worker = worker(r#"paneru.on("space_changed", function(e) paneru.flash(e.type) end)"#);
+        let worker = worker(r#"fih.on("space_changed", function(e) fih.flash(e.type) end)"#);
         assert!(worker.has_event_handlers());
         worker.send_events(vec![LuaEvent::SpaceChanged]);
         assert_eq!(next_flash(&worker, "the event flash"), "space_changed");
@@ -691,8 +691,8 @@ mod tests {
     fn query_round_trip_is_served_by_the_host() {
         let worker = worker(
             r#"
-            paneru.bind("alt - q", function()
-              paneru.flash(paneru.query_active().focused_app_name)
+            fih.bind("alt - q", function()
+              fih.flash(fih.query_active().focused_app_name)
             end)
             "#,
         );
@@ -711,10 +711,10 @@ mod tests {
     fn two_queries_in_one_dispatch_cost_one_round_trip() {
         let worker = worker(
             r#"
-            paneru.bind("alt - q", function()
-              paneru.query_active()
-              paneru.query_on_screen()
-              paneru.flash("done")
+            fih.bind("alt - q", function()
+              fih.query_active()
+              fih.query_on_screen()
+              fih.flash("done")
             end)
             "#,
         );
@@ -733,8 +733,8 @@ mod tests {
     fn a_dropped_reply_channel_errors_the_handler_not_the_worker() {
         let worker = worker(
             r#"
-            paneru.bind("alt - q", function() paneru.query_active() end)
-            paneru.bind("alt - b", "window balance")
+            fih.bind("alt - q", function() fih.query_active() end)
+            fih.bind("alt - b", "window balance")
             "#,
         );
         worker.send_binds(vec![1]);
@@ -754,10 +754,10 @@ mod tests {
 
     #[test]
     fn reload_failure_keeps_the_old_runtime() {
-        let directory = std::env::temp_dir().join("paneru-lua-worker-reload-failure");
+        let directory = std::env::temp_dir().join("fih-lua-worker-reload-failure");
         std::fs::create_dir_all(&directory).unwrap();
         let script = directory.join("init.lua");
-        std::fs::write(&script, r#"paneru.bind("alt - b", "window balance")"#).unwrap();
+        std::fs::write(&script, r#"fih.bind("alt - b", "window balance")"#).unwrap();
 
         let worker = LuaWorker::spawn(LuaSource::Path(script.clone()), revision());
         std::fs::write(&script, "this is not lua ===").unwrap();
@@ -779,17 +779,17 @@ mod tests {
 
     #[test]
     fn reload_republishes_handlers() {
-        let directory = std::env::temp_dir().join("paneru-lua-worker-reload-success");
+        let directory = std::env::temp_dir().join("fih-lua-worker-reload-success");
         std::fs::create_dir_all(&directory).unwrap();
         let script = directory.join("init.lua");
-        std::fs::write(&script, r#"paneru.bind("alt - b", "window balance")"#).unwrap();
+        std::fs::write(&script, r#"fih.bind("alt - b", "window balance")"#).unwrap();
 
         let worker = LuaWorker::spawn(LuaSource::Path(script.clone()), revision());
-        assert!(!worker.has_event_handlers(), "no paneru.on handlers yet");
+        assert!(!worker.has_event_handlers(), "no fih.on handlers yet");
 
         std::fs::write(
             &script,
-            r#"paneru.on("space_changed", function(e) paneru.flash("reloaded") end)"#,
+            r#"fih.on("space_changed", function(e) fih.flash("reloaded") end)"#,
         )
         .unwrap();
         worker.send_reload(script.clone());
@@ -967,14 +967,14 @@ mod tests {
 
     #[test]
     fn script_state_survives_a_reload() {
-        let directory = std::env::temp_dir().join("paneru-lua-worker-state-reload");
+        let directory = std::env::temp_dir().join("fih-lua-worker-state-reload");
         std::fs::create_dir_all(&directory).unwrap();
         let script = directory.join("init.lua");
         // Two scripts that share nothing but the store: the first writes, the
         // second reads. A Lua global could not carry a value across this.
         std::fs::write(
             &script,
-            r#"paneru.bind("alt - a", function() paneru.state.set("counter", 41) end)"#,
+            r#"fih.bind("alt - a", function() fih.state.set("counter", 41) end)"#,
         )
         .unwrap();
 
@@ -985,8 +985,8 @@ mod tests {
         // handler got that far.
         std::fs::write(
             &script,
-            r#"paneru.bind("alt - b", function()
-                 paneru.flash("counter=" .. tostring(paneru.state.get("counter")))
+            r#"fih.bind("alt - b", function()
+                 fih.flash("counter=" .. tostring(fih.state.get("counter")))
                end)"#,
         )
         .unwrap();
@@ -1016,7 +1016,7 @@ mod tests {
     #[test]
     fn a_returned_window_set_commits_its_operations() {
         let worker =
-            worker(r#"paneru.bind("alt - f", function(ws) return ws:focus(ws:focused()) end)"#);
+            worker(r#"fih.bind("alt - f", function(ws) return ws:focus(ws:focused()) end)"#);
         worker.send_binds(vec![1]);
         serve_window_set(&worker);
 
@@ -1033,9 +1033,9 @@ mod tests {
     fn a_window_set_computed_but_not_returned_commits_nothing() {
         let worker = worker(
             r#"
-            paneru.bind("alt - f", function(ws)
+            fih.bind("alt - f", function(ws)
               local unused = ws:focus(ws:focused()):view(2)
-              paneru.flash("discarded")
+              fih.flash("discarded")
             end)
             "#,
         );
@@ -1053,11 +1053,11 @@ mod tests {
     fn a_handler_that_raises_after_transforming_commits_nothing() {
         let worker = worker(
             r#"
-            paneru.bind("alt - f", function(ws)
+            fih.bind("alt - f", function(ws)
               local pending = ws:focus(ws:focused())
               error("nope")
             end)
-            paneru.bind("alt - b", "window balance")
+            fih.bind("alt - b", "window balance")
             "#,
         );
         worker.send_binds(vec![1]);
@@ -1075,7 +1075,7 @@ mod tests {
     fn chained_transforms_commit_in_order() {
         let worker = worker(
             r#"
-            paneru.bind("alt - x", function(ws)
+            fih.bind("alt - x", function(ws)
               return ws:focus(7):width(7, 0.75):shift(7, 2)
             end)
             "#,
@@ -1108,7 +1108,7 @@ mod tests {
     fn a_handler_that_ignores_the_window_set_never_fetches_one() {
         // Laziness is what keeps the window set affordable on hot events: it
         // costs a round-trip and reads every window title over the AX API.
-        let worker = worker(r#"paneru.bind("alt - b", "window balance")"#);
+        let worker = worker(r#"fih.bind("alt - b", "window balance")"#);
         worker.send_binds(vec![1]);
 
         assert!(matches!(
@@ -1125,8 +1125,8 @@ mod tests {
     fn two_handlers_in_one_batch_share_one_window_set() {
         let worker = worker(
             r#"
-            paneru.bind("alt - a", function(ws) paneru.flash(tostring(ws:focused())) end)
-            paneru.bind("alt - b", function(ws) paneru.flash(tostring(ws:focused())) end)
+            fih.bind("alt - a", function(ws) fih.flash(tostring(ws:focused())) end)
+            fih.bind("alt - b", function(ws) fih.flash(tostring(ws:focused())) end)
             "#,
         );
         worker.send_binds(vec![1, 2]);
@@ -1146,10 +1146,10 @@ mod tests {
     fn a_handler_waiting_on_the_world_does_not_hold_up_the_next_one() {
         let worker = worker(
             r#"
-            paneru.bind("alt - a", function()
-              paneru.flash(paneru.query_active().focused_app_name)
+            fih.bind("alt - a", function()
+              fih.flash(fih.query_active().focused_app_name)
             end)
-            paneru.bind("alt - b", function() paneru.flash("second") end)
+            fih.bind("alt - b", function() fih.flash("second") end)
             "#,
         );
         worker.send_binds(vec![1, 2]);
@@ -1172,8 +1172,8 @@ mod tests {
     fn event_handlers_receive_the_event_then_the_window_set() {
         let worker = worker(
             r#"
-            paneru.on("space_changed", function(event, ws)
-              paneru.flash(event.type .. ":" .. tostring(ws:focused()))
+            fih.on("space_changed", function(event, ws)
+              fih.flash(event.type .. ":" .. tostring(ws:focused()))
             end)
             "#,
         );
@@ -1189,11 +1189,11 @@ mod tests {
         let worker = worker(
             r#"
             escaped = nil
-            paneru.bind("alt - a", function(ws)
+            fih.bind("alt - a", function(ws)
               escaped = ws
-              paneru.flash(tostring(ws:focused()))
+              fih.flash(tostring(ws:focused()))
             end)
-            paneru.bind("alt - b", function() paneru.flash(tostring(escaped:focused())) end)
+            fih.bind("alt - b", function() fih.flash(tostring(escaped:focused())) end)
             "#,
         );
         worker.send_binds(vec![1]);
@@ -1274,9 +1274,9 @@ mod tests {
         -- The manage hook: place a pad window the first time we see it. What
         -- has been seen goes in the store, not a global, so a reload does not
         -- re-run the hook on every open window.
-        paneru.on("window_focused", function(event, ws)
+        fih.on("window_focused", function(event, ws)
           local first_time = false
-          paneru.state.mutate("scratchpad.seen", function(seen)
+          fih.state.mutate("scratchpad.seen", function(seen)
             seen = seen or {}
             first_time = not seen[tostring(event.window_id)]
             seen[tostring(event.window_id)] = true
@@ -1292,9 +1292,9 @@ mod tests {
         end)
 
         -- Hide a pad when the focus leaves it.
-        paneru.on("window_focused", function(event, ws)
-          local previous = paneru.state.get("scratchpad.focused")
-          paneru.state.set("scratchpad.focused", event.window_id)
+        fih.on("window_focused", function(event, ws)
+          local previous = fih.state.get("scratchpad.focused")
+          fih.state.set("scratchpad.focused", event.window_id)
           if not previous or previous == event.window_id then return end
           local window = ws:window(previous)
           if window and scratchpad.pad_of(window) then
@@ -1303,22 +1303,22 @@ mod tests {
         end)
 
         scratchpad.define("terminal", {
-          match = paneru.match{ app = "Alacritty" },
+          match = fih.match{ app = "Alacritty" },
           spawn = "true", group = "console",
           float = { x = 0.1, y = 0.05, width = 0.8, height = 0.5 },
         })
         scratchpad.define("notes", {
-          match = paneru.match{ app = "Obsidian" },
+          match = fih.match{ app = "Obsidian" },
           spawn = "true", group = "console",
         })
 
-        paneru.bind("alt - s", scratchpad.toggle("terminal"))
-        paneru.bind("alt - n", scratchpad.toggle("notes"))
-        paneru.bind("alt - 0", scratchpad.hide_all)
+        fih.bind("alt - s", scratchpad.toggle("terminal"))
+        fih.bind("alt - n", scratchpad.toggle("notes"))
+        fih.bind("alt - 0", scratchpad.hide_all)
 
         -- A sentinel for the tests: touches nothing, so anything queued ahead
         -- of its flash is something a handler actually asked for.
-        paneru.bind("alt - z", function() paneru.flash("sentinel") end)
+        fih.bind("alt - z", function() fih.flash("sentinel") end)
     "#;
 
     /// Asserts nothing was queued: dispatches a handler that only flashes, and
@@ -1600,8 +1600,8 @@ mod tests {
     fn window_spawned_event_is_dispatched_to_lua() {
         let worker = worker(
             r#"
-            paneru.on("window_spawned", function(event, ws)
-                paneru.flash(event.type .. ":" .. tostring(event.window_id) .. ":" .. event.title .. ":" .. event.app_name)
+            fih.on("window_spawned", function(event, ws)
+                fih.flash(event.type .. ":" .. tostring(event.window_id) .. ":" .. event.title .. ":" .. event.app_name)
             end)
         "#,
         );
@@ -1633,8 +1633,8 @@ mod tests {
     fn filtered_window_spawned_event_only_fires_on_match() {
         let worker = worker(
             r#"
-            paneru.on("window_spawned", { bundle = "libreoffice" }, function(event, ws)
-                paneru.flash("matched:" .. event.app_name)
+            fih.on("window_spawned", { bundle = "libreoffice" }, function(event, ws)
+                fih.flash("matched:" .. event.app_name)
             end)
         "#,
         );
@@ -1689,12 +1689,12 @@ mod tests {
     fn window_set_records_expose_role_and_subrole_and_match_on_them() {
         let worker = worker(
             r#"
-            local is_standard = paneru.match{ role = "AXWindow", subrole = "AXStandardWindow" }
-            local is_dialog = paneru.match{ subrole = "AXDialog" }
-            paneru.bind("alt - r", function(ws)
+            local is_standard = fih.match{ role = "AXWindow", subrole = "AXStandardWindow" }
+            local is_dialog = fih.match{ subrole = "AXDialog" }
+            fih.bind("alt - r", function(ws)
                 local win = ws:find(is_standard)
                 if win and not ws:find(is_dialog) then
-                    paneru.flash(win.role .. "/" .. win.subrole)
+                    fih.flash(win.role .. "/" .. win.subrole)
                 end
             end)
             "#,

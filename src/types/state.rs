@@ -1,10 +1,10 @@
-//! The state documents Paneru answers queries with, and the events it pushes to
+//! The state documents fih answers queries with, and the events it pushes to
 //! subscribers.
 //!
 //! Shared by the daemon and every client: the window manager fills these in from
 //! its ECS world, the Lua module and any status bar deserialize the same types.
 //!
-//! They are the wire format of `paneru query …` and `paneru subscribe`, so
+//! They are the wire format of `fih query …` and `fih subscribe`, so
 //! nobody has to poke at untyped JSON to read them.
 
 use serde::{Deserialize, Serialize};
@@ -32,7 +32,7 @@ impl StateQueryKind {
         StateQueryKind::OnScreen,
     ];
 
-    /// The `paneru.query_*` shorthand each kind is exposed under in the Lua API,
+    /// The `fih.query_*` shorthand each kind is exposed under in the Lua API,
     /// paired with the kind it queries. Both Lua hosts (the embedded runtime and
     /// the loadable client module) iterate this so the shorthand name and the
     /// kind it maps to are defined exactly once.
@@ -43,7 +43,7 @@ impl StateQueryKind {
         ("query_on_screen", StateQueryKind::OnScreen),
     ];
 
-    /// The argv token naming this query (`paneru query <token> --json`).
+    /// The argv token naming this query (`fih query <token> --json`).
     #[must_use]
     pub fn token(self) -> &'static str {
         match self {
@@ -71,7 +71,7 @@ impl StateQueryKind {
     }
 }
 
-/// The complete state document (`paneru query state --json`).
+/// The complete state document (`fih query state --json`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct QueryState {
     pub version: u32,
@@ -129,7 +129,7 @@ pub struct WindowState {
     /// Frame in global display coordinates, when known.
     pub frame: Option<Frame>,
     /// Whether the window is meaningfully on screen right now: not minimized or
-    /// hidden, and showing more than the sliver Paneru leaves poking out for
+    /// hidden, and showing more than the sliver fih leaves poking out for
     /// off-screen windows.
     pub visible: bool,
 }
@@ -209,7 +209,7 @@ impl QueryState {
     }
 }
 
-/// An event pushed to `paneru subscribe` clients, one JSON object per line.
+/// An event pushed to `fih subscribe` clients, one JSON object per line.
 ///
 /// The serde tag is the `event` field consumers switch on, so the name and the
 /// payload have a single definition shared by the daemon that emits them and
@@ -217,7 +217,7 @@ impl QueryState {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum StateEvent {
-    /// The visible workspace changed (native Space or Paneru virtual row).
+    /// The visible workspace changed (native Space or fih virtual row).
     VirtualWorkspaceChanged { active: ActiveState },
     /// The managed window list of the current workspace changed.
     WindowsChanged {
@@ -240,12 +240,12 @@ pub enum StateEvent {
     /// A window's title changed.
     WindowTitleChanged { window_id: i32, title: String },
     /// Display configuration changed. `display_id` is `null` for a global
-    /// change Paneru cannot pin to one display.
+    /// change fih cannot pin to one display.
     DisplayChanged { display_id: Option<u32> },
 }
 
 impl StateEvent {
-    /// The documented `{"event": …}` JSON that `paneru subscribe --json` prints.
+    /// The documented `{"event": …}` JSON that `fih subscribe --json` prints.
     ///
     /// # Errors
     ///

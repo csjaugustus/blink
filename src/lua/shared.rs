@@ -1,45 +1,45 @@
-//! The `paneru` Lua API, in both the shapes it is used in.
+//! The `fih` Lua API, in both the shapes it is used in.
 //!
-//! [`install`] puts the typed, host-agnostic API onto a table — `paneru.run`,
-//! `paneru.window.*`, `paneru.workspace.*`, `paneru.mouse.*` — built on a
+//! [`install`] puts the typed, host-agnostic API onto a table — `fih.run`,
+//! `fih.window.*`, `fih.workspace.*`, `fih.mouse.*` — built on a
 //! caller-supplied dispatcher. The daemon's embedded runtime (`src/lua`) hands
 //! it one that queues the [`Command`] onto the command bus; [`client`] hands it
 //! one that writes the command to a running daemon's Unix socket, and adds the
 //! client-only `query_*` / `subscribe` helpers on top.
 //!
 //! With the `module` feature the crate additionally builds as a loadable Lua C
-//! extension (`paneru.so`) exposing that client table:
+//! extension (`fih.so`) exposing that client table:
 //!
 //! ```lua
-//! local paneru = require("paneru")
+//! local fih = require("fih")
 //!
-//! paneru.window.focus({ direction = "east" })   -- directional
-//! paneru.window.focus({ number = 3 })           -- by column number
-//! paneru.window.balance()
-//! paneru.workspace.select({ number = 2 })       -- switch virtual workspace
-//! paneru.workspace.move_window({ number = 2, follow = false })
-//! paneru.workspace.add()                        -- create + switch to a new virtual workspace
-//! paneru.quit()
+//! fih.window.focus({ direction = "east" })   -- directional
+//! fih.window.focus({ number = 3 })           -- by column number
+//! fih.window.balance()
+//! fih.workspace.select({ number = 2 })       -- switch virtual workspace
+//! fih.workspace.move_window({ number = 2, follow = false })
+//! fih.workspace.add()                        -- create + switch to a new virtual workspace
+//! fih.quit()
 //!
-//! for _, window in ipairs(paneru.query_on_screen()) do  -- actually visible
+//! for _, window in ipairs(fih.query_on_screen()) do  -- actually visible
 //!   print(window.app_name, window.title)
 //! end
 //!
-//! paneru.state.set("pads.term", 4213)          -- outlives reloads and restarts
-//! paneru.state.mutate("count", function(n) return (n or 0) + 1 end)
+//! fih.state.set("pads.term", 4213)          -- outlives reloads and restarts
+//! fih.state.mutate("count", function(n) return (n or 0) + 1 end)
 //!
-//! paneru.subscribe("window_focused", function(evt)  -- blocking; run in a helper process
+//! fih.subscribe("window_focused", function(evt)  -- blocking; run in a helper process
 //!   print(evt.title)
 //! end)
 //!
-//! paneru.subscribe(nil, function(evt) ... end)  -- nil event = every event
-//! paneru.subscribe({ "window_focused", "window_title_changed" }, function(evt) ... end)
+//! fih.subscribe(nil, function(evt) ... end)  -- nil event = every event
+//! fih.subscribe({ "window_focused", "window_title_changed" }, function(evt) ... end)
 //! ```
 //!
 //! Every verb builds a real [`Command`]: option tables are deserialized into
 //! the actual enums with mlua's serde support, so `"east"` becomes
 //! [`Direction::East`] and an unknown value fails at the call site. Only the
-//! host-specific extras differ (`paneru.on` / `paneru.bind` are embedded-only;
+//! host-specific extras differ (`fih.on` / `fih.bind` are embedded-only;
 //! `subscribe` and the socket-path helpers are client-only).
 
 #![allow(
@@ -60,50 +60,50 @@ use crate::types::commands::{
 /// Issues a [`Command`]. The only thing the two hosts differ by.
 pub type Dispatch = Rc<dyn Fn(&Lua, Command) -> Result<bool>>;
 
-/// Installs the shared API onto the `paneru` table, building every verb on
+/// Installs the shared API onto the `fih` table, building every verb on
 /// `dispatch`.
 ///
 /// # Errors
 ///
 /// Returns an error if any Lua table/function creation or assignment fails.
-pub fn install(lua: &Lua, paneru: &Table, dispatch: &Dispatch) -> Result<()> {
-    // paneru.run(cmd) / paneru.command(cmd) — the escape hatch: a command
+pub fn install(lua: &Lua, fih: &Table, dispatch: &Dispatch) -> Result<()> {
+    // fih.run(cmd) / fih.command(cmd) — the escape hatch: a command
     // string, an argv table, or a structured command table.
     let run = {
         let dispatch = Rc::clone(dispatch);
         lua.create_function(move |lua, command: Value| dispatch(lua, to_command(lua, &command)?))?
     };
-    paneru.set("run", run.clone())?;
-    paneru.set("command", run)?;
+    fih.set("run", run.clone())?;
+    fih.set("command", run)?;
 
-    paneru.set("window", window_table(lua, dispatch)?)?;
-    paneru.set("workspace", workspace_table(lua, dispatch)?)?;
+    fih.set("window", window_table(lua, dispatch)?)?;
+    fih.set("workspace", workspace_table(lua, dispatch)?)?;
 
     let mouse = lua.create_table()?;
     mouse.set(
         "next_display",
         verb(lua, dispatch, Command::Mouse(MouseMove::ToNextDisplay))?,
     )?;
-    paneru.set("mouse", mouse)?;
+    fih.set("mouse", mouse)?;
 
-    paneru.set("showmenu", verb(lua, dispatch, Command::MenuBar(true))?)?;
-    paneru.set("hidemenu", verb(lua, dispatch, Command::MenuBar(false))?)?;
-    paneru.set("strip_show", verb(lua, dispatch, Command::StripShow)?)?;
+    fih.set("showmenu", verb(lua, dispatch, Command::MenuBar(true))?)?;
+    fih.set("hidemenu", verb(lua, dispatch, Command::MenuBar(false))?)?;
+    fih.set("strip_show", verb(lua, dispatch, Command::StripShow)?)?;
 
-    paneru.set("quit", verb(lua, dispatch, Command::Quit)?)?;
-    paneru.set("restart", verb(lua, dispatch, Command::Restart)?)?;
-    paneru.set("print_state", verb(lua, dispatch, Command::PrintState)?)?;
+    fih.set("quit", verb(lua, dispatch, Command::Quit)?)?;
+    fih.set("restart", verb(lua, dispatch, Command::Restart)?)?;
+    fih.set("print_state", verb(lua, dispatch, Command::PrintState)?)?;
 
-    // paneru.match{ app = …, bundle = …, title = …, role = …, subrole = …, floating = …, managed = … }
+    // fih.match{ app = …, bundle = …, title = …, role = …, subrole = …, floating = …, managed = … }
     // builds a predicate over window records, for `ws:find`/`ws:filter`.
     // `app`, `bundle` and `title` are regexes, compiled here so a bad pattern
     // errors at the call site rather than silently matching nothing.
-    paneru.set("match", lua.create_function(matcher)?)?;
+    fih.set("match", lua.create_function(matcher)?)?;
 
     Ok(())
 }
 
-/// One `paneru.match{…}` call: compiles the spec into a Lua predicate.
+/// One `fih.match{…}` call: compiles the spec into a Lua predicate.
 ///
 /// # Errors
 ///
@@ -115,7 +115,7 @@ pub fn matcher(lua: &Lua, spec: Table) -> Result<Function> {
         };
         Regex::new(&pattern)
             .map(Some)
-            .map_err(|err| mlua::Error::RuntimeError(format!("paneru.match: {field}: {err}")))
+            .map_err(|err| mlua::Error::RuntimeError(format!("fih.match: {field}: {err}")))
     };
     let (app, bundle, title) = (pattern("app")?, pattern("bundle")?, pattern("title")?);
     let role: Option<String> = spec.get("role")?;
@@ -130,7 +130,7 @@ pub fn matcher(lua: &Lua, spec: Table) -> Result<Function> {
             "app" | "bundle" | "title" | "role" | "subrole" | "floating" | "managed"
         ) {
             return Err(mlua::Error::RuntimeError(format!(
-                "paneru.match: unknown field '{key}'"
+                "fih.match: unknown field '{key}'"
             )));
         }
     }
@@ -169,7 +169,7 @@ pub fn matcher(lua: &Lua, spec: Table) -> Result<Function> {
     })
 }
 
-/// Builds the `paneru.window` sub-table.
+/// Builds the `fih.window` sub-table.
 fn window_table(lua: &Lua, dispatch: &Dispatch) -> Result<Table> {
     let window = lua.create_table()?;
 
@@ -219,7 +219,7 @@ fn window_table(lua: &Lua, dispatch: &Dispatch) -> Result<Table> {
     Ok(window)
 }
 
-/// Builds the `paneru.workspace` sub-table.
+/// Builds the `fih.workspace` sub-table.
 fn workspace_table(lua: &Lua, dispatch: &Dispatch) -> Result<Table> {
     let workspace = lua.create_table()?;
 
@@ -281,7 +281,7 @@ fn verb(lua: &Lua, dispatch: &Dispatch, command: Command) -> Result<Function> {
 }
 
 /// A verb taking `{ direction = "east" }` or `{ number = 3 }` (or the bare
-/// value), e.g. `paneru.window.focus{ number = 3 }`.
+/// value), e.g. `fih.window.focus{ number = 3 }`.
 fn directional(
     lua: &Lua,
     dispatch: &Dispatch,
@@ -308,7 +308,7 @@ fn follower(
     })
 }
 
-/// `paneru.window.resize{ direction = "grow" }`, defaulting to growing.
+/// `fih.window.resize{ direction = "grow" }`, defaulting to growing.
 fn resize(lua: &Lua, dispatch: &Dispatch) -> Result<Function> {
     let dispatch = Rc::clone(dispatch);
     lua.create_function(move |lua, opts: Value| {
@@ -317,7 +317,7 @@ fn resize(lua: &Lua, dispatch: &Dispatch) -> Result<Function> {
     })
 }
 
-/// `paneru.window.vertical_resize{ direction = "grow" }`, the height sibling of
+/// `fih.window.vertical_resize{ direction = "grow" }`, the height sibling of
 /// [`resize`], also defaulting to growing.
 fn vertical_resize(lua: &Lua, dispatch: &Dispatch) -> Result<Function> {
     let dispatch = Rc::clone(dispatch);
@@ -365,7 +365,7 @@ impl Opts {
     }
 }
 
-/// `paneru.window.resize` options: `{ direction = "grow" }` or a bare
+/// `fih.window.resize` options: `{ direction = "grow" }` or a bare
 /// `"shrink"`, defaulting to growing.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -384,7 +384,7 @@ impl ResizeOpts {
     }
 }
 
-/// Converts a `paneru.run` argument into a [`Command`]: a command string, an
+/// Converts a `fih.run` argument into a [`Command`]: a command string, an
 /// argv table, or a structured table deserialized straight into the enums.
 fn to_command(lua: &Lua, value: &Value) -> Result<Command> {
     let parse = |argv: &[String]| {
@@ -433,12 +433,12 @@ fn scalar_token(value: &Value) -> Result<String> {
     }
 }
 
-/// The loadable-module entry point: `require("paneru")` calls `luaopen_paneru`,
+/// The loadable-module entry point: `require("fih")` calls `luaopen_fih`,
 /// which returns the client table. Only compiled for the `module` feature —
 /// the daemon depends on this crate as a plain library.
 #[cfg(feature = "module")]
 #[mlua::lua_module]
-fn paneru(lua: &Lua) -> Result<Table> {
+fn fih(lua: &Lua) -> Result<Table> {
     super::client::module(lua, env!("CARGO_PKG_VERSION"))
 }
 
@@ -452,8 +452,8 @@ mod tests {
     fn run(source: &str) -> mlua::Result<Vec<Command>> {
         let lua = Lua::new();
         let issued = Rc::new(RefCell::new(Vec::new()));
-        let paneru = lua.create_table()?;
-        lua.globals().set("paneru", paneru.clone())?;
+        let fih = lua.create_table()?;
+        lua.globals().set("fih", fih.clone())?;
 
         let recorder = {
             let issued = Rc::clone(&issued);
@@ -462,7 +462,7 @@ mod tests {
                 Ok(true)
             }
         };
-        install(&lua, &paneru, &(Rc::new(recorder) as Dispatch))?;
+        install(&lua, &fih, &(Rc::new(recorder) as Dispatch))?;
         lua.load(source).exec()?;
 
         let commands = issued.borrow().clone();
@@ -476,12 +476,12 @@ mod tests {
     #[test]
     fn typed_verbs_build_typed_commands() {
         let commands = run(r#"
-            paneru.window.focus({ direction = "east" })
-            paneru.window.focus({ number = 3 })
-            paneru.window.balance()
-            paneru.showmenu()
-            paneru.hidemenu()
-            paneru.workspace.move_window({ number = 2, follow = false })
+            fih.window.focus({ direction = "east" })
+            fih.window.focus({ number = 3 })
+            fih.window.balance()
+            fih.showmenu()
+            fih.hidemenu()
+            fih.workspace.move_window({ number = 2, follow = false })
         "#)
         .unwrap();
 
@@ -501,9 +501,9 @@ mod tests {
     #[test]
     fn run_accepts_strings_argv_and_command_tables() {
         let commands = run(r#"
-            paneru.run("window focus east")
-            paneru.run({ "window", "focus", 3 })
-            paneru.run({ window = { focus = "east" } })
+            fih.run("window focus east")
+            fih.run({ "window", "focus", 3 })
+            fih.run({ window = { focus = "east" } })
         "#)
         .unwrap();
 
@@ -519,21 +519,21 @@ mod tests {
 
     #[test]
     fn bad_arguments_fail_at_the_call_site() {
-        assert!(run(r#"paneru.window.focus({ direction = "sideways" })"#).is_err());
-        assert!(run("paneru.window.focus({})").is_err());
-        assert!(run(r#"paneru.window.resize({ direction = "wider" })"#).is_err());
-        assert!(run(r#"paneru.window.vertical_resize({ direction = "taller" })"#).is_err());
-        assert!(run(r#"paneru.run("not a command")"#).is_err());
+        assert!(run(r#"fih.window.focus({ direction = "sideways" })"#).is_err());
+        assert!(run("fih.window.focus({})").is_err());
+        assert!(run(r#"fih.window.resize({ direction = "wider" })"#).is_err());
+        assert!(run(r#"fih.window.vertical_resize({ direction = "taller" })"#).is_err());
+        assert!(run(r#"fih.run("not a command")"#).is_err());
     }
 
     #[test]
     fn defaults_match_the_documented_behaviour() {
         let commands = run(r#"
-            paneru.window.resize()
-            paneru.window.vertical_resize()
-            paneru.window.vertical_resize("shrink")
-            paneru.window.next_display()
-            paneru.window.next_display({ follow = false })
+            fih.window.resize()
+            fih.window.vertical_resize()
+            fih.window.vertical_resize("shrink")
+            fih.window.next_display()
+            fih.window.next_display({ follow = false })
         "#)
         .unwrap();
 

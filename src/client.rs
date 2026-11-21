@@ -1,4 +1,4 @@
-//! The `paneru …` CLI side of the protocol: sends requests to the running
+//! The `fih …` CLI side of the protocol: sends requests to the running
 //! daemon and prints the answer as JSON. This is the only place JSON is
 //! produced; the daemon and its clients otherwise speak typed `MessagePack`
 //! values.

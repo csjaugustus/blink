@@ -421,7 +421,7 @@ impl InputHandler {
     fn input_handler(&mut self, event_type: CGEventType, event: &CGEvent) -> bool {
         // Re-arm before any early return can swallow it. This is the only
         // notice macOS gives that it switched the tap off, and dropping it
-        // leaves paneru deaf for the rest of the process lifetime.
+        // leaves fih deaf for the rest of the process lifetime.
         if matches!(
             event_type,
             CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
@@ -683,8 +683,8 @@ impl InputHandler {
         let mask = get_modifiers(eventflags);
 
         // On a native fullscreen space, keybindings are still intercepted so
-        // that paneru can actively switch back to the previous workspace.
-        // Non-paneru keys pass through naturally (find_keybind returns None).
+        // that fih can actively switch back to the previous workspace.
+        // Non-fih keys pass through naturally (find_keybind returns None).
 
         let keycode = keycode.try_into().ok();
         keycode

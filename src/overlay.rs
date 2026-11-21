@@ -57,7 +57,7 @@ struct DimViewIvars {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "PaneruDimView"]
+    #[name = "FihDimView"]
     #[ivars = DimViewIvars]
     #[derive(Debug)]
     struct DimView;
@@ -371,7 +371,7 @@ struct FlashMessageViewIvars {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "PaneruFlashMessageView"]
+    #[name = "FihFlashMessageView"]
     #[ivars = FlashMessageViewIvars]
     #[derive(Debug)]
     struct FlashMessageView;

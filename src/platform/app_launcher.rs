@@ -15,7 +15,7 @@ const APP_EXECUTABLE_NAME: &str = "FihLauncher";
 const APP_BUNDLE_ID: &str = "com.github.csjaugustus.fih.launcher";
 
 pub struct AppLauncher {
-    paneru_path: PathBuf,
+    fih_path: PathBuf,
     app_path: PathBuf,
 }
 
@@ -25,21 +25,18 @@ impl AppLauncher {
             ErrorKind::NotFound,
             "Cannot find home directory.",
         ))?;
-        let paneru_path = exe_path().ok_or(Error::new(
+        let fih_path = exe_path().ok_or(Error::new(
             ErrorKind::NotFound,
             "Cannot find current executable path.",
         ))?;
         Ok(Self::new(
-            paneru_path,
+            fih_path,
             home_dir.join("Applications").join(APP_BUNDLE_NAME),
         ))
     }
 
-    fn new(paneru_path: PathBuf, app_path: PathBuf) -> Self {
-        Self {
-            paneru_path,
-            app_path,
-        }
+    fn new(fih_path: PathBuf, app_path: PathBuf) -> Self {
+        Self { fih_path, app_path }
     }
 
     pub fn install(&self) -> Result<()> {
@@ -83,10 +80,7 @@ impl AppLauncher {
         fs::write(contents_path.join("Info.plist"), info_plist())?;
 
         let executable_path = executable_dir.join(APP_EXECUTABLE_NAME);
-        fs::write(
-            &executable_path,
-            launcher_script(self.paneru_path.as_path()),
-        )?;
+        fs::write(&executable_path, launcher_script(self.fih_path.as_path()))?;
         let mut permissions = fs::metadata(&executable_path)?.permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(executable_path, permissions)
@@ -144,10 +138,10 @@ fn info_plist() -> String {
     )
 }
 
-fn launcher_script(paneru_path: &Path) -> String {
+fn launcher_script(fih_path: &Path) -> String {
     format!(
         "#!/bin/sh\nexec {} start\n",
-        shell_quote(&paneru_path.to_string_lossy())
+        shell_quote(&fih_path.to_string_lossy())
     )
 }
 
@@ -189,16 +183,16 @@ mod tests {
     fn test_directory() -> PathBuf {
         let test_id = NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir().join(format!(
-            "paneru-launcher-test-{}-{test_id}",
+            "fih-launcher-test-{}-{test_id}",
             std::process::id()
         ))
     }
 
     #[test]
-    fn launcher_script_quotes_the_paneru_path() {
-        let script = launcher_script(PathBuf::from("/tmp/Paneru's bin").as_path());
-        assert_eq!(script, "#!/bin/sh\nexec '/tmp/Paneru'\"'\"'s bin' start\n");
-        assert_eq!(shell_quote("paneru"), "'paneru'");
+    fn launcher_script_quotes_the_fih_path() {
+        let script = launcher_script(PathBuf::from("/tmp/Fih's bin").as_path());
+        assert_eq!(script, "#!/bin/sh\nexec '/tmp/Fih'\"'\"'s bin' start\n");
+        assert_eq!(shell_quote("fih"), "'fih'");
     }
 
     #[test]

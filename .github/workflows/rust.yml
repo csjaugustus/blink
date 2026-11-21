@@ -32,5 +32,5 @@ jobs:
     - run: cargo build --release --verbose
     - uses: actions/upload-artifact@v4
       with:
-        name: paneru-macos
-        path: target/release/paneru
+        name: fih-macos
+        path: target/release/fih

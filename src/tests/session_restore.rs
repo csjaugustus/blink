@@ -7,7 +7,7 @@ use crate::commands::{Command, Operation};
 use crate::config::{Config, MainOptions, WindowParams};
 use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::state::{
-    PaneruState, SavedColumn, SavedDisplay, SavedRect, SavedStrip, SavedWindow, SavedWorkspace,
+    FihState, SavedColumn, SavedDisplay, SavedRect, SavedStrip, SavedWindow, SavedWorkspace,
 };
 use crate::ecs::workspace::PreviousStripPosition;
 use crate::ecs::{SpawnWindowTrigger, Unmanaged};
@@ -22,7 +22,7 @@ use crate::tests::{
 
 #[test]
 fn test_startup_restore_rebuilds_virtual_workspace_layout() {
-    let state = PaneruState {
+    let state = FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),
@@ -84,7 +84,7 @@ fn test_startup_restore_rebuilds_virtual_workspace_layout() {
 fn test_startup_restore_keeps_unmatched_windows_on_the_restored_row() {
     let mut harness = TestHarness::new().with_windows(2);
 
-    harness.world().insert_resource(PaneruState {
+    harness.world().insert_resource(FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),
@@ -134,7 +134,7 @@ fn test_startup_restore_keeps_unmatched_windows_on_the_restored_row() {
 fn test_startup_restore_keeps_fullscreen_separate_from_unmatched_windows() {
     let mut harness = TestHarness::new().with_windows(2);
 
-    harness.world().insert_resource(PaneruState {
+    harness.world().insert_resource(FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),
@@ -188,7 +188,7 @@ fn test_startup_restore_prefers_existing_workspace_parent_before_saved_or_active
         200,
         IRect::from_corners(origin, origin + size),
     );
-    harness.world().insert_resource(PaneruState {
+    harness.world().insert_resource(FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(EXT_DISPLAY_ID),
@@ -260,7 +260,7 @@ fn test_startup_restore_preserves_saved_display_when_present() {
         IRect::from_corners(origin, origin + size),
     );
 
-    harness.world().insert_resource(PaneruState {
+    harness.world().insert_resource(FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(EXT_DISPLAY_ID),
@@ -329,7 +329,7 @@ fn test_startup_restore_keeps_current_native_workspace_active_across_multiple_wo
         IRect::from_corners(ext_origin, ext_origin + size),
     );
 
-    harness.world().insert_resource(PaneruState {
+    harness.world().insert_resource(FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),
@@ -435,7 +435,7 @@ fn test_restore_resource_is_removed_after_grace_period() {
             .world()
             .contains_resource::<crate::ecs::restore::SessionRestore>()
     );
-    assert!(!harness.app.world().contains_resource::<PaneruState>());
+    assert!(!harness.app.world().contains_resource::<FihState>());
 }
 
 #[test]
@@ -470,7 +470,7 @@ enabled = false
             .world()
             .contains_resource::<crate::ecs::restore::SessionRestore>()
     );
-    assert!(!harness.app.world().contains_resource::<PaneruState>());
+    assert!(!harness.app.world().contains_resource::<FihState>());
 
     let world = harness.world();
     let mut query = world.query::<&LayoutStrip>();
@@ -631,7 +631,7 @@ fn test_late_startup_window_restores_during_grace_period() {
 #[test]
 fn test_startup_restore_keeps_one_selected_row_and_hides_inactive_rows() {
     let mut harness = TestHarness::new().with_windows(2);
-    harness.world().insert_resource(PaneruState {
+    harness.world().insert_resource(FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),
@@ -694,7 +694,7 @@ fn test_startup_restore_keeps_one_selected_row_and_hides_inactive_rows() {
 #[test]
 fn test_startup_restore_keeps_emptied_baseline_row() {
     let mut harness = TestHarness::new().with_windows(2);
-    harness.world().insert_resource(PaneruState {
+    harness.world().insert_resource(FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),
@@ -777,7 +777,7 @@ fn test_emptied_baseline_row_is_parked_and_repositions_moved_windows() {
         .with_workspace_window(0, TEST_WORKSPACE_ID, |_| {})
         .with_workspace_window(1, TEST_WORKSPACE_ID, |_| {})
         .with_workspace_window(2, 200, |_| {});
-    harness.world().insert_resource(PaneruState {
+    harness.world().insert_resource(FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),
@@ -887,8 +887,8 @@ fn saved_display(display_id: u32, active: bool) -> SavedDisplay {
     }
 }
 
-fn state_with_strips(strips: Vec<SavedStrip>) -> PaneruState {
-    PaneruState {
+fn state_with_strips(strips: Vec<SavedStrip>) -> FihState {
+    FihState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),

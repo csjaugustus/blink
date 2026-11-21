@@ -24,7 +24,7 @@ use crate::ecs::autofill::WidthIntent;
 use crate::ecs::focus::FocusHistory;
 use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::params::{ActiveDisplay, GlobalState, WindowCtx, Windows};
-use crate::ecs::state::PaneruState;
+use crate::ecs::state::FihState;
 use crate::ecs::workspace::RestoreFocusMarker;
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DockPosition, Initializing, LayoutPosition,
@@ -1067,7 +1067,7 @@ fn give_away_focus(
     if active_strip.is_tabbed_display(entity)
         && let Some(sibling) = active_strip.tab_display_sibling(entity)
     {
-        // Closing/losing focus on the active tab of a paneru-tabbed-display
+        // Closing/losing focus on the active tab of a fih-tabbed-display
         // stack must focus the next tab, not fall through to the
         // nearest-column search below — that search returns one
         // representative entity per column, and this column's own entry
@@ -1475,7 +1475,7 @@ pub(super) fn apply_window_positions(
     apps: Query<&Application>,
     initializing: Option<Res<Initializing>>,
     restore: Option<Res<crate::ecs::restore::SessionRestore>>,
-    restoration: Option<Res<PaneruState>>,
+    restoration: Option<Res<FihState>>,
     mut ctx: WindowCtx,
 ) {
     for entity in added {

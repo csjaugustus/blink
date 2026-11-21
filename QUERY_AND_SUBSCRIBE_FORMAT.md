@@ -11,7 +11,7 @@ a terminal — and `jq`, and a status bar's shell script — needs text. Anythin
 consuming these commands' output sees exactly the shapes documented here.
 
 A client written in Rust can skip the JSON entirely by using the
-`paneru::types` module (`src/types`): its `wire::Request` and `wire::Response`
+`fih::types` module (`src/types`): its `wire::Request` and `wire::Response`
 are the protocol, and `async-mach-ports` is the transport.
 
 All query responses are a single JSON document. `subscribe` emits
@@ -43,7 +43,7 @@ Returns the complete state document.
     "focused_window_id": 321,
     "focused_bundle_id": "com.apple.Terminal",
     "focused_app_name": "Terminal",
-    "focused_window_title": "paneru"
+    "focused_window_title": "fih"
   },
   "virtual_workspaces": [
     {
@@ -67,7 +67,7 @@ Returns the complete state document.
           "window_id": 321,
           "bundle_id": "com.apple.Terminal",
           "app_name": "Terminal",
-          "title": "paneru",
+          "title": "fih",
           "role": "AXWindow",
           "subrole": "AXStandardWindow",
           "focused": true,
@@ -106,7 +106,7 @@ Returns only the `virtual_workspaces` array from the complete state document.
         "window_id": 321,
         "bundle_id": "com.apple.Terminal",
         "app_name": "Terminal",
-        "title": "paneru",
+        "title": "fih",
         "role": "AXWindow",
         "subrole": "AXStandardWindow",
         "focused": true,
@@ -129,7 +129,7 @@ Returns only the active display, workspace, and focused-window state.
   "focused_window_id": 321,
   "focused_bundle_id": "com.apple.Terminal",
   "focused_app_name": "Terminal",
-  "focused_window_title": "paneru"
+  "focused_window_title": "fih"
 }
 ```
 
@@ -147,7 +147,7 @@ Returns only the active display, workspace, and focused-window state.
 | `focused_bundle_id` | string or null | Bundle id of the focused window's app, when known. |
 | `focused_app_name` | string or null | Display name of the focused window's app, when known. |
 | `focused_window_title` | string or null | Title of the focused window, when known. |
-| `virtual_workspaces` | array | Virtual workspace rows known to Paneru. |
+| `virtual_workspaces` | array | Virtual workspace rows known to fih. |
 | `number` | number | One-based virtual workspace number. |
 | `active` | boolean | Whether this virtual workspace is currently selected. |
 | `windows` | array | Managed windows in this virtual workspace row. |
@@ -181,7 +181,7 @@ Consumers should parse each line independently and then call
 ### Event Types
 
 ```json
-{"event":"virtual_workspace_changed","active":{"display_id":1,"native_workspace_id":4,"virtual_workspace_number":3,"focused_window_id":321,"focused_bundle_id":"com.apple.Terminal","focused_app_name":"Terminal","focused_window_title":"paneru"}}
+{"event":"virtual_workspace_changed","active":{"display_id":1,"native_workspace_id":4,"virtual_workspace_number":3,"focused_window_id":321,"focused_bundle_id":"com.apple.Terminal","focused_app_name":"Terminal","focused_window_title":"fih"}}
 ```
 
 Emitted after native Space changes and fih virtual workspace switches. fih
@@ -190,7 +190,7 @@ changes, so integrations receive the event when the visible workspace state
 changes.
 
 ```json
-{"event":"windows_changed","virtual_workspace_number":3,"active":{"display_id":1,"native_workspace_id":4,"virtual_workspace_number":3,"focused_window_id":321,"focused_bundle_id":"com.apple.Terminal","focused_app_name":"Terminal","focused_window_title":"paneru"}}
+{"event":"windows_changed","virtual_workspace_number":3,"active":{"display_id":1,"native_workspace_id":4,"virtual_workspace_number":3,"focused_window_id":321,"focused_bundle_id":"com.apple.Terminal","focused_app_name":"Terminal","focused_window_title":"fih"}}
 ```
 
 Emitted after managed window creation/destruction/minimize/deminimize events and
@@ -199,7 +199,7 @@ emitted only when fih's virtual workspace/window state differs from the last
 emitted `windows_changed` event.
 
 ```json
-{"event":"window_focused","window_id":321,"bundle_id":"com.apple.Terminal","title":"paneru","virtual_workspace_number":3}
+{"event":"window_focused","window_id":321,"bundle_id":"com.apple.Terminal","title":"fih","virtual_workspace_number":3}
 ```
 
 Emitted when focus changes. fih derives this from both incoming focus events
@@ -210,7 +210,7 @@ tick, so stale lower-level focus notifications are not forwarded with mismatched
 window metadata.
 
 ```json
-{"event":"window_title_changed","window_id":321,"title":"paneru"}
+{"event":"window_title_changed","window_id":321,"title":"fih"}
 ```
 
 Emitted when a window title changes.

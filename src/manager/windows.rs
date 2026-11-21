@@ -109,7 +109,7 @@ impl<F: FnOnce() -> Result<()>> Drop for EnhancedUiGuard<F> {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let result = state.release(restore);
             trace!(
-                target: "paneru::ax_diagnostics",
+                target: "fih::ax_diagnostics",
                 pid = self.pid,
                 active_operations = state.active_operations,
                 restore_pending = state.restore_pending,
@@ -159,7 +159,7 @@ fn acquire_enhanced_ui<F: FnOnce() -> Result<()>>(
         }
     })?;
     trace!(
-        target: "paneru::ax_diagnostics",
+        target: "fih::ax_diagnostics",
         pid,
         acquired,
         active_operations = locked.active_operations,
@@ -233,7 +233,7 @@ fn set_enhanced_ui(
         )
     };
     trace!(
-        target: "paneru::ax_diagnostics",
+        target: "fih::ax_diagnostics",
         pid,
         window_id,
         requested = enabled,
@@ -442,7 +442,7 @@ impl WindowOS {
     /// # Arguments
     ///
     /// * `element` - A `CFRetained<AXUIWrapper>` reference to the Accessibility UI element.
-    /// * `config` - The current Paneru configuration, used to evaluate window rules.
+    /// * `config` - The current fih configuration, used to evaluate window rules.
     /// * `bundle_id` - The bundle identifier of the owning application, if known.
     ///
     /// # Returns
@@ -577,7 +577,7 @@ impl WindowOS {
             || {
                 read_enhanced_ui(&app_element).inspect(|enabled| {
                     debug!(
-                        target: "paneru::ax_diagnostics",
+                        target: "fih::ax_diagnostics",
                         pid,
                         window_id,
                         enabled,

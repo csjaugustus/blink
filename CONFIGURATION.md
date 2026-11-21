@@ -191,7 +191,7 @@ enabled = false
 Or in `init.lua`:
 
 ```lua
-paneru.setup {
+fih.setup {
   decorations = { menu = { enabled = false } },
 }
 ```
@@ -202,7 +202,7 @@ You can also hide it with `fih hidemenu`. This choice is saved across restarts a
 fih showmenu
 ```
 
-This command shows the item in the running daemon and remembers the new choice. Lua scripts can use `paneru.showmenu()` and `paneru.hidemenu()`, or bind `showmenu` and `hidemenu` to keys. Choices are stored in `$XDG_STATE_HOME/paneru/menu-bar.json` (normally `~/.local/state/fih/menu-bar.json`); removing this file while fih is stopped restores the configuration's behavior.
+This command shows the item in the running daemon and remembers the new choice. Lua scripts can use `fih.showmenu()` and `fih.hidemenu()`, or bind `showmenu` and `hidemenu` to keys. Choices are stored in `$XDG_STATE_HOME/fih/menu-bar.json` (normally `~/.local/state/fih/menu-bar.json`); removing this file while fih is stopped restores the configuration's behavior.
 
 The menu lists every workspace that has windows, with the apps in it; pick one to switch there. Below **Open Config File…** (which opens the configuration fih is using in your default text editor), under **Columns on** *the screen's name*, it picks the current workspace's layout on that screen, **2 Columns** or **3 Columns**: windows there are then a whole number of columns wide (a half or full with 2, a third, two thirds or full with 3), which `window_resize` steps through and auto-fill keeps to. Switching between them resizes the windows to fill the screen down to a column and leaves full-width ones. **Reset Widths** does the same for windows wider than that, full-width ones included. **Quit fih** is last.
 
@@ -310,7 +310,7 @@ https://github.com/karinushka/paneru/blob/3790b01f8d65df5d9000142db7cf25f9270dcc
 | `showmenu` | Show the fih menu bar item and remember the choice across restarts. |
 | `hidemenu` | Hide the entire fih menu bar item and remember the choice across restarts. |
 | `strip_show` | Show the [strip minimap](#decorationsminimap) until pressed again. Works whether or not `[decorations.minimap] enabled` is set. |
-| `quit` | Exit Paneru. |
+| `quit` | Exit fih. |
 | `restart` | Restart the fih service (`fih restart`). |
 
 **Example:**
@@ -459,13 +459,13 @@ floating = true
 
 Neither the bundle ID nor the exact window title is visible anywhere in the UI,
 so fih can write the rule for you. Trigger it via a keybinding (e.g.,
-`window_copyrule = "ctrl + alt - c"`) or run it from the command line (`paneru window copyrule`). It puts a rule for the currently focused
+`window_copyrule = "ctrl + alt - c"`) or run it from the command line (`fih window copyrule`). It puts a rule for the currently focused
 window on the clipboard, ready to paste:
 
 ```toml
 [windows.ghostty]
 bundle_id = "com.mitchellh.ghostty"
-title = "^paneru — zsh$"
+title = "^fih — zsh$"
 # title = ".*"   # all windows of this app
 # role = "AXWindow"
 # subrole = "AXStandardWindow"
@@ -629,13 +629,13 @@ The border changes color immediately when the macOS appearance changes.
 
 fih embeds a Lua runtime that allows full configuration via `init.lua`, replacing `fih.toml` entirely. When a Lua configuration or script exists (`$FIH_LUA`, `$HOME/.fih.lua`, or `$XDG_CONFIG_HOME/fih/init.lua`), it takes over completely and no TOML config is read.
 
-All options, padding, gesture settings, window rules, and keybindings documented in sections 1–7 above are available under identical names via `paneru.setup{...}`.
+All options, padding, gesture settings, window rules, and keybindings documented in sections 1–7 above are available under identical names via `fih.setup{...}`.
 
 In addition to static configuration, Lua scripting allows:
-- **Event Hooks (`paneru.on`)**: React to window creation (`window_spawned`), focus changes, or space switches with optional filter specs or regex matchers.
-- **Keybinding Callbacks (`paneru.bind`)**: Map hotkeys to custom Lua callbacks or commands.
-- **State Queries (`paneru.query_*`)**: Read real-time window, workspace, and display layout state without round-trip shell executions.
-- **Persistent State (`paneru.state`)**: Store and mutate data across reloads and daemon restarts.
+- **Event Hooks (`fih.on`)**: React to window creation (`window_spawned`), focus changes, or space switches with optional filter specs or regex matchers.
+- **Keybinding Callbacks (`fih.bind`)**: Map hotkeys to custom Lua callbacks or commands.
+- **State Queries (`fih.query_*`)**: Read real-time window, workspace, and display layout state without round-trip shell executions.
+- **Persistent State (`fih.state`)**: Store and mutate data across reloads and daemon restarts.
 - **Programmatic Layout Transformations (`ws`)**: Pure layout operations (`ws:focus`, `ws:swap`, `ws:float`, `ws:shift`, `ws:view`, etc.) for custom workflows like named scratchpads.
 
 For complete documentation, event specifications, API reference, and examples, see the **[Lua Scripting Guide](./SCRIPTING.md)**.

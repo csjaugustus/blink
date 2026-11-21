@@ -148,7 +148,7 @@ struct MenuActionTargetIvars {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "PaneruMenuActionTarget"]
+    #[name = "FihMenuActionTarget"]
     #[ivars = MenuActionTargetIvars]
     #[derive(Debug)]
     struct MenuActionTarget;
@@ -211,8 +211,8 @@ define_class!(
             handle_accessibility_setup_action(AccessibilitySetupAction::ResetAndRetry);
         }
 
-        #[unsafe(method(quitPaneru:))]
-        fn quit_paneru(&self, _: &NSMenuItem) {
+        #[unsafe(method(quitFih:))]
+        fn quit_fih(&self, _: &NSMenuItem) {
             self.send_command(Command::Quit);
         }
 
@@ -608,7 +608,7 @@ impl MenuBarManager {
         );
 
         self.menu.addItem(&NSMenuItem::separatorItem(self.mtm));
-        self.add_item("Quit fih", Some(sel!(quitPaneru:)));
+        self.add_item("Quit fih", Some(sel!(quitFih:)));
     }
 
     pub fn update(
@@ -699,7 +699,7 @@ impl MenuBarManager {
         self.add_item("Reset Widths", Some(sel!(resetWidths:)));
 
         self.menu.addItem(&NSMenuItem::separatorItem(self.mtm));
-        self.add_item("Quit fih", Some(sel!(quitPaneru:)));
+        self.add_item("Quit fih", Some(sel!(quitFih:)));
         self.menu_workspaces = Some((
             virtual_index,
             workspaces.to_vec(),
@@ -1299,7 +1299,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "paneru-menu-preference-{}-{stamp}.json",
+            "fih-menu-preference-{}-{stamp}.json",
             std::process::id()
         ));
         let hidden_path = path.clone();
@@ -1348,7 +1348,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("paneru-menu-fallback-{stamp}.json"));
+        let path = std::env::temp_dir().join(format!("fih-menu-fallback-{stamp}.json"));
         assert!(!MenuBarVisibility::load(&path).enabled(&config));
         MenuBarVisibility {
             enabled: Some(true),
@@ -1370,7 +1370,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("paneru-menu-loaded-{stamp}.json"));
+        let path = std::env::temp_dir().join(format!("fih-menu-loaded-{stamp}.json"));
         let original = "{ \"enabled\": false }\n";
         std::fs::write(&path, original).unwrap();
         let mut harness = TestHarness::new();
