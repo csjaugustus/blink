@@ -102,7 +102,7 @@ Before concluding a task, creating a commit, or presenting work as complete, age
 
 ## 7. Contribution Workflow
 
-*   **Testing branch:** Use the `testing` branch as a base for the PR, unless the change is very small or is an urgent fix for an issue in the `main` branch. This way the changes get additional baking before unleashin them into the `main` population.
+*   **Work on `main`:** Commit and push changes directly to `main`. Do not create feature branches, base work on `testing`, or open PRs unless explicitly asked.
 *   **Research:** Before implementing, check `src/ecs/...` to see if a similar system already exists.
 *   **Implementation:** Follow the **Plan -> Act -> Validate** cycle.
 *   **Verification:** Execute the cleanup and verification steps in Section 6. If changes affect window tiling or animation, verify that existing layout interactions continue to work as expected.
