@@ -812,3 +812,51 @@ fn changing_columns_leaves_no_gap_beside_a_pin() {
         "the nearest window starts at {nearest}, the pin ends at {pin_edge}"
     );
 }
+
+fn close(harness: &mut TestHarness, id: i32) {
+    harness.mock_state.os_vanish_window(id);
+    harness
+        .app
+        .world_mut()
+        .write_message(Event::WindowDestroyed {
+            window_id: id,
+            source: DestroySource::Accessibility,
+        });
+    harness.advance(std::time::Duration::from_millis(500));
+}
+
+#[test]
+fn closing_a_window_beside_a_pin_focuses_the_one_before_it() {
+    let (mut harness, pinned) = pinned_first(5, 3, false);
+    assert_eq!(pinned, 0);
+
+    // Second last: back one, not to the first column beside the pin.
+    step(&mut harness, Operation::Focus(Direction::Last));
+    step(&mut harness, Operation::Focus(Direction::West));
+    assert_focused!(harness.world(), 3);
+    close(&mut harness, 3);
+    assert_focused!(harness.world(), 2);
+
+    // The last one: back one too.
+    step(&mut harness, Operation::Focus(Direction::Last));
+    assert_focused!(harness.world(), 4);
+    close(&mut harness, 4);
+    assert_focused!(harness.world(), 2);
+
+    // The first column has nothing before it, so focus goes forward.
+    step(&mut harness, Operation::Focus(Direction::East));
+    step(&mut harness, Operation::Focus(Direction::West));
+    assert_focused!(harness.world(), 1);
+    close(&mut harness, 1);
+    assert_focused!(harness.world(), 2);
+}
+
+#[test]
+fn closing_a_background_window_leaves_focus_alone() {
+    let (mut harness, _) = pinned_first(5, 3, false);
+    step(&mut harness, Operation::Focus(Direction::East));
+    step(&mut harness, Operation::Focus(Direction::East));
+    assert_focused!(harness.world(), 2);
+    close(&mut harness, 4);
+    assert_focused!(harness.world(), 2);
+}

@@ -22,7 +22,7 @@ use super::{
 use crate::config::Config;
 use crate::ecs::autofill::WidthIntent;
 use crate::ecs::focus::FocusHistory;
-use crate::ecs::layout::LayoutStrip;
+use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::params::{ActiveDisplay, GlobalState, WindowCtx, Windows};
 use crate::ecs::state::PaneruState;
 use crate::ecs::workspace::RestoreFocusMarker;
@@ -1083,6 +1083,26 @@ fn give_away_focus(
         // Remaining tab gets the focus.
         return;
     }
+    // Closing a window in the background leaves focus where it is.
+    if windows
+        .focused()
+        .is_some_and(|(_, focused)| focused != entity)
+    {
+        return;
+    }
+
+    // Step one window back: the window above it in its stack, else the column
+    // to its left, else (at the start of the strip) the column to its right.
+    // Only a window outside the columns (the pin, or one from another strip)
+    // falls through to the nearest-to-centre search below.
+    if let Some(previous) = previous_window(active_strip, entity)
+        && windows.get(previous).is_some()
+    {
+        config.set_ffm_flag(None);
+        commands.focus_entity(previous, true);
+        return;
+    }
+
     let display_center = viewport.center().x;
     let closest = active_strip
         .all_columns()
@@ -1117,6 +1137,31 @@ fn give_away_focus(
         // AX API to raise the neighbour and inserts FocusedMarker directly.
         commands.focus_entity(neighbour, true);
     }
+}
+
+/// The window focus should step back to when `entity` goes away: the one
+/// above it in its stack (or below, if it was on top), else the column to its
+/// left, else the column to its right. `None` if `entity` owns no column in
+/// `strip` or is alone there.
+fn previous_window(strip: &LayoutStrip, entity: Entity) -> Option<Entity> {
+    let index = strip.index_of(entity).ok()?;
+    let column = strip.columns().nth(index)?;
+    if let Column::Stack(stack) = column
+        && let Some(pos) = column.position_of(entity)
+    {
+        let sibling = pos
+            .checked_sub(1)
+            .and_then(|above| stack.get(above))
+            .or_else(|| stack.get(pos + 1))
+            .and_then(StackItem::top);
+        if sibling.is_some() {
+            return sibling;
+        }
+    }
+    strip
+        .left_neighbour(entity)
+        .or_else(|| strip.right_neighbour(entity))
+        .filter(|&neighbour| neighbour != entity)
 }
 
 /// Handles the event when a new window is created. It adds the window to the manager and sets focus.
