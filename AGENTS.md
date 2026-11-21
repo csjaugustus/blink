@@ -1,6 +1,6 @@
 # Agent Instructions: Paneru macOS Window Manager (Bevy-based)
 
-This document provides project-specific guidance for AI agents contributing to Paneru. It builds upon the core philosophy and technical architecture of the codebase.
+This is a private, personal project. This document provides project-specific guidance for AI agents working on it. It builds upon the core philosophy and technical architecture of the codebase.
 
 ## 1. Bevy ECS Architecture & Patterns (Bevy First)
 
@@ -100,9 +100,9 @@ Before concluding a task, creating a commit, or presenting work as complete, age
    RUST_LOG=debug cargo test <test_name> -- --nocapture
    ```
 
-## 7. Contribution Workflow
+## 7. Workflow
 
-*   **Work on `main`:** Commit and push changes directly to `main`. Do not create feature branches, base work on `testing`, or open PRs unless explicitly asked.
+*   **Straight to `main`:** Commit and push directly to `main`. No branches, no PRs.
 *   **Research:** Before implementing, check `src/ecs/...` to see if a similar system already exists.
 *   **Implementation:** Follow the **Plan -> Act -> Validate** cycle.
 *   **Verification:** Execute the cleanup and verification steps in Section 6. If changes affect window tiling or animation, verify that existing layout interactions continue to work as expected.
