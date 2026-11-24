@@ -402,6 +402,14 @@ impl Config {
             .max(0.0)
     }
 
+    /// The angular frequency (rad/s) of the critically damped spring windows
+    /// move on: twice `animation_speed`, so the suggested 8..20 range spans
+    /// roughly 0.4 s down to 0.17 s per move (14 matches spaceman's default
+    /// camera spring). Unset is effectively instant.
+    pub fn animation_frequency(&self) -> f64 {
+        2.0 * self.animation_speed()
+    }
+
     /// Finds a keybinding matching the given `keycode` and `modifier` mask.
     ///
     /// # Arguments

@@ -22,6 +22,7 @@ mod lua;
 mod manager;
 mod menubar;
 mod minimap;
+mod motion;
 mod overlay;
 mod pasteboard;
 mod platform;

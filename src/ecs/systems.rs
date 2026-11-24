@@ -84,7 +84,6 @@ type ResizableWindows<'w, 's> = Query<
     Without<LayoutStrip>,
 >;
 
-const ANIAMTE_SNAP_THRESHOLD: f32 = 5.0;
 const LOOP_MAX_TIMEOUT_FRAME_ACTIVE_MS: u32 = 16;
 const LOOP_MAX_TIMEOUT_LOWPOWER_MS: u32 = 2000;
 // Real events (input, IPC, workspace changes, ...) wake the pump immediately
@@ -564,122 +563,148 @@ pub(super) fn retry_front_switch(
     }
 }
 
-/// Upper bound on the timestep fed into [`ease_out_factor`].
+/// Upper bound on the timestep fed into the window springs.
 ///
 /// When the event loop wakes from an idle sleep (up to 500ms, or 2s in low
 /// power mode), `Time::delta_secs_f64()` reports the entire sleep duration on
-/// the wakeup frame. Feeding that straight into the exponential decay would
-/// consume almost the entire distance on Frame 0 and turn the animation into a
-/// single-frame jump. Cap each frame's step to a 30fps tick (matching the
-/// scroll integrator's `MAX_STEP_SECS`) so the wakeup frame steps smoothly.
+/// the wakeup frame. Feeding that straight into the spring would consume almost
+/// the entire distance on Frame 0 and turn the animation into a single-frame
+/// jump. Cap each frame's step to a 30fps tick (matching the scroll
+/// integrator's `MAX_STEP_SECS`) so the wakeup frame steps smoothly.
 const MAX_ANIMATION_STEP_SECS: f64 = 1.0 / 30.0;
 
-/// Animates window movement.
-/// Fraction of the remaining distance an exponential ease-out consumes in a
-/// frame, given a decay `rate` (per second) and the frame's `delta` in seconds.
-/// Shared by the reposition and resize animators so the two never drift out of step.
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "clamped to [0, 1], well within f32's range; only sub-pixel precision is lost"
-)]
-fn ease_out_factor(rate: f64, delta: f64) -> f32 {
-    let delta = delta.min(MAX_ANIMATION_STEP_SECS);
-    (1.0 - (-rate * delta).exp()).clamp(0.0, 1.0) as f32
+/// How close, in points, a window spring has to be to its target (and how
+/// little it may still travel) to count as arrived.
+const SPRING_SETTLE_POINTS: f32 = 0.5;
+
+/// Steps a window spring towards `target`, seeding it from `current` when it
+/// is new or something else moved the window since the last frame. Returns
+/// the spring and the whole-point value to write, or `None` once it arrived.
+fn step_window_spring(
+    motion: Option<crate::motion::Spring2>,
+    current: bevy::math::IVec2,
+    target: bevy::math::IVec2,
+    omega: f64,
+    delta: f64,
+) -> Option<(crate::motion::Spring2, bevy::math::IVec2)> {
+    use crate::motion::Spring2;
+    let spring = motion
+        .filter(|spring| spring.position.round().as_ivec2() == current)
+        .unwrap_or_else(|| Spring2::at_rest(current.as_vec2()));
+    let target_f = target.as_vec2();
+    let spring = spring.step(target_f, omega, delta.min(MAX_ANIMATION_STEP_SECS));
+    if spring.settled(target_f, omega, SPRING_SETTLE_POINTS) {
+        return None;
+    }
+    Some((spring, spring.position.round().as_ivec2()))
 }
 
-/// This is a Bevy system that runs on `Update`. It smoothly moves windows to their target
-/// positions, as indicated by the `RepositionMarker` component.
-/// Animation speed is controlled by the `animation_speed` in the `Config`.
-/// When a window reaches its target position, the `RepositionMarker` is removed.
-///
-/// # Arguments
-///
-/// * `windows` - A `Populated` query for `(&mut Window, Entity, &RepositionMarker)` components.
-/// * `displays` - A query for all `Display` entities, used to get display bounds and menubar height.
-/// * `time` - The Bevy `Time` resource for calculating delta time.
-/// * `config` - The `Config` resource, used for animation speed.
-/// * `commands` - Bevy commands to remove the `RepositionMarker` when animation is complete.
+/// This is a Bevy system that runs on `Update`. It moves windows to their
+/// target positions, as indicated by the `RepositionMarker` component, on a
+/// critically damped spring whose speed comes from `animation_speed`. The
+/// spring keeps its velocity when the target changes mid-flight, so repeated
+/// presses bend one motion rather than restarting it. When a window reaches
+/// its target the `RepositionMarker` is removed.
 #[instrument(level = Level::TRACE, skip_all)]
 pub(super) fn animate_entities(
-    animate: Populated<(&mut Position, Entity, &RepositionMarker)>,
+    mut animate: Populated<(
+        &mut Position,
+        Entity,
+        &RepositionMarker,
+        Option<&mut super::MoveMotion>,
+    )>,
     time: Res<Time>,
     config: Res<Config>,
     mut commands: Commands,
 ) {
-    // Frame-rate-independent exponential smoothing (ease-out).
-    // `animation_speed` is the decay rate (per second); higher = snappier.
-    let t = ease_out_factor(config.animation_speed(), time.delta_secs_f64());
+    let omega = config.animation_frequency();
+    let delta = time.delta_secs_f64();
 
-    animate
-        .into_iter()
-        .for_each(|(mut position, entity, RepositionMarker(origin))| {
-            let target = origin.as_vec2();
-            let current = position.0.as_vec2();
-            let lerped = current.lerp(target, t);
-
-            // Snap once we're within a pixel of the target (or after one effectively-
-            // complete tick), so the marker is dropped promptly.
-            let finished = (target - lerped).length() <= ANIAMTE_SNAP_THRESHOLD;
-            let new_pos = if finished {
-                *origin
-            } else {
-                lerped.round().as_ivec2()
-            };
-
-            trace!(
-                "entity {entity} source {} dest {origin} t {t:.3} moving to {new_pos}",
-                position.0,
-            );
-            position.0 = new_pos;
-            if finished && let Ok(mut entity_commands) = commands.get_entity(entity) {
-                entity_commands.try_remove::<RepositionMarker>();
+    for (mut position, entity, RepositionMarker(origin), motion) in &mut animate {
+        let stepped = step_window_spring(
+            motion.as_deref().map(|m| m.0),
+            position.0,
+            *origin,
+            omega,
+            delta,
+        );
+        trace!(
+            "entity {entity} source {} dest {origin} moving to {:?}",
+            position.0,
+            stepped.map(|(_, at)| at),
+        );
+        let Some((spring, at)) = stepped else {
+            position.0 = *origin;
+            if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                entity_commands.try_remove::<(RepositionMarker, super::MoveMotion)>();
             }
-        });
+            continue;
+        };
+        if position.0 != at {
+            position.0 = at;
+        }
+        match motion {
+            Some(mut motion) => motion.0 = spring,
+            None => {
+                if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                    entity_commands.try_insert(super::MoveMotion(spring));
+                }
+            }
+        }
+    }
 }
 
-/// Animates window resizing.
+/// Animates window resizing on the same spring as [`animate_entities`].
 /// This is a Bevy system that runs on `Update`. It resizes windows to their target
 /// dimensions, as indicated by the `ResizeMarker` component.
 /// When a window reaches its target size, the `ResizeMarker` is removed.
-///
-/// # Arguments
-///
-/// * `windows` - A `Populated` query for `(&mut Window, Entity, &ResizeMarker)` components.
-/// * `active_display` - An `ActiveDisplay` system parameter providing immutable access to the active display.
-/// * `commands` - Bevy commands to remove the `ResizeMarker` when resizing is complete.
 #[instrument(level = Level::TRACE, skip_all)]
 pub(super) fn animate_resize_entities(
-    animate: Populated<(&mut Bounds, Entity, &ResizeMarker)>,
+    mut animate: Populated<(
+        &mut Bounds,
+        Entity,
+        &ResizeMarker,
+        Option<&mut super::ResizeMotion>,
+    )>,
     time: Res<Time>,
     config: Res<Config>,
     mut commands: Commands,
 ) {
-    // Matches animate_entities: exponential ease-out, frame-rate independent.
-    let t = ease_out_factor(config.animation_speed(), time.delta_secs_f64());
+    let omega = config.animation_frequency();
+    let delta = time.delta_secs_f64();
 
-    animate
-        .into_iter()
-        .for_each(|(mut bounds, entity, ResizeMarker(size))| {
-            let target = size.as_vec2();
-            let current = bounds.0.as_vec2();
-            let lerped = current.lerp(target, t);
-
-            let finished = (target - lerped).length() <= ANIAMTE_SNAP_THRESHOLD;
-            let new_size = if finished {
-                *size
-            } else {
-                lerped.round().as_ivec2()
-            };
-
-            trace!(
-                "entity {entity} source {} dest {size} t {t:.3} resizing to {new_size}",
-                bounds.0,
-            );
-            bounds.0 = new_size;
-            if finished && let Ok(mut entity_commands) = commands.get_entity(entity) {
-                entity_commands.try_remove::<ResizeMarker>();
+    for (mut bounds, entity, ResizeMarker(size), motion) in &mut animate {
+        let stepped = step_window_spring(
+            motion.as_deref().map(|m| m.0),
+            bounds.0,
+            *size,
+            omega,
+            delta,
+        );
+        trace!(
+            "entity {entity} source {} dest {size} resizing to {:?}",
+            bounds.0,
+            stepped.map(|(_, at)| at),
+        );
+        let Some((spring, at)) = stepped else {
+            bounds.0 = *size;
+            if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                entity_commands.try_remove::<(ResizeMarker, super::ResizeMotion)>();
             }
-        });
+            continue;
+        };
+        if bounds.0 != at {
+            bounds.0 = at;
+        }
+        match motion {
+            Some(mut motion) => motion.0 = spring,
+            None => {
+                if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                    entity_commands.try_insert(super::ResizeMotion(spring));
+                }
+            }
+        }
+    }
 }
 
 /// Republishes the pointer and gesture events onto [`InputEvent`], so the input
@@ -1721,5 +1746,54 @@ mod tests {
         app.update();
 
         assert_eq!(tap_config.swipe_gesture_fingers(), Some(3));
+    }
+}
+
+#[cfg(test)]
+mod spring_tests {
+    use super::step_window_spring;
+    use crate::motion::Spring2;
+    use bevy::math::{IVec2, Vec2};
+
+    #[test]
+    fn an_unset_speed_lands_in_one_frame() {
+        let target = IVec2::new(800, 40);
+        assert!(step_window_spring(None, IVec2::ZERO, target, 2e6, 1.0 / 60.0).is_none());
+    }
+
+    #[test]
+    fn a_window_moved_elsewhere_restarts_from_rest_where_it_is() {
+        let stale = Spring2 {
+            position: Vec2::new(10.0, 0.0),
+            velocity: Vec2::new(5000.0, 0.0),
+        };
+        // The window is at 400, not where the spring left it.
+        let (spring, at) = step_window_spring(
+            Some(stale),
+            IVec2::new(400, 0),
+            IVec2::new(800, 0),
+            28.0,
+            0.0,
+        )
+        .expect("still moving");
+        assert_eq!(at, IVec2::new(400, 0));
+        assert!(spring.velocity.x.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn walks_to_the_target_and_stops() {
+        let target = IVec2::new(-600, 0);
+        let (mut motion, mut at) = (None, IVec2::ZERO);
+        for _ in 0..240 {
+            match step_window_spring(motion, at, target, 28.0, 1.0 / 120.0) {
+                Some((spring, next)) => {
+                    assert!(next.x >= target.x, "overshot to {next}");
+                    motion = Some(spring);
+                    at = next;
+                }
+                None => return,
+            }
+        }
+        panic!("never arrived; at {at}");
     }
 }

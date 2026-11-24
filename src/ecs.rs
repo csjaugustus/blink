@@ -405,6 +405,15 @@ pub struct RepositionMarker(pub Origin);
 #[derive(Component, Debug, Deref, DerefMut)]
 pub struct ResizeMarker(pub Size);
 
+/// The spring carrying a window towards its [`RepositionMarker`], at sub-pixel
+/// precision, so its velocity survives the target moving mid-flight.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct MoveMotion(pub crate::motion::Spring2);
+
+/// The spring carrying a window towards its [`ResizeMarker`].
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ResizeMotion(pub crate::motion::Spring2);
+
 /// Marker component indicating that windows around the marked entity need to be reshuffled.
 #[derive(Component)]
 pub struct ReshuffleAroundMarker;
