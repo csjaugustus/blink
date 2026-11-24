@@ -80,6 +80,7 @@ pub fn register_commands(app: &mut bevy::app::App) {
         .init_resource::<crate::minimap::MinimapState>()
         .init_resource::<crate::ecs::columns::ColumnChoices>()
         .init_resource::<crate::ecs::memory::WindowMemory>()
+        .init_resource::<crate::ecs::journal::AnomalyTracker>()
         .add_systems(
             PreUpdate,
             (

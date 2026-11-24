@@ -515,6 +515,20 @@ lived on another workspace goes back there out of sight, leaving focus where it
 is. An app you open later opens where you are, as usual. A `[windows]` rule's
 `index` still wins. Nothing is written to disk.
 
+### Arrangement journal
+
+Every few seconds fih checks where windows really are against where it put
+them, and writes down each disagreement that lasts: a window of a hidden
+workspace in view (`parked-visible`), a window on screen that is not where fih
+put it (`misplaced`), or a managed window in no workspace (`stranded`). It
+writes when one starts and when it ends, to
+`$XDG_STATE_HOME/fih/journal.jsonl` (normally
+`~/.local/state/fih/journal.jsonl`), as JSON lines carrying the app's bundle
+identifier, never a window title. The file is rotated at 4 MB.
+
+`fih doctor [hours]` sums up the last 24 hours (or `hours`): how often each
+kind happened, for how long, and to which apps.
+
 ### Session Restore
 
 fih saves its managed window layout and can restore it the next time it

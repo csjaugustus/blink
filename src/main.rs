@@ -142,6 +142,14 @@ pub enum SubCmd {
         #[clap(subcommand)]
         state: StateCmd,
     },
+
+    /// Summarises the times windows were not where fih thought they were,
+    /// from the arrangement journal the daemon keeps.
+    Doctor {
+        /// How many hours back to look.
+        #[arg(default_value_t = 24)]
+        hours: u64,
+    },
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -250,6 +258,7 @@ fn main() -> Result<()> {
         SubCmd::Query { query } => client::run(ClientCommand::Query(query.kind()))?,
         SubCmd::Subscribe { json: _ } => client::run(ClientCommand::Subscribe)?,
         SubCmd::State { state } => client::run(ClientCommand::ScriptState(state.request()?))?,
+        SubCmd::Doctor { hours } => ecs::journal::doctor(hours),
     }
     Ok(())
 }

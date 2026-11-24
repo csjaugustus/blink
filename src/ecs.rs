@@ -43,6 +43,7 @@ pub mod autofill;
 pub mod columns;
 pub mod display;
 pub mod focus;
+pub mod journal;
 pub mod layout;
 #[cfg(feature = "lua")]
 pub mod layout_ops;
@@ -282,6 +283,9 @@ pub fn register_systems(app: &mut bevy::app::App) {
             memory::remember_window_placements
                 .run_if(not(resource_exists::<Initializing>))
                 .run_if(on_timer(Duration::from_secs(1))),
+            journal::journal_arrangement
+                .run_if(not(resource_exists::<Initializing>))
+                .run_if(on_timer(journal::CHECK_EVERY)),
             state::periodic_state_save.run_if(on_timer(Duration::from_mins(5))),
             state::cleanup_on_exit,
             script_state::periodic_script_state_save.run_if(on_timer(Duration::from_mins(5))),
