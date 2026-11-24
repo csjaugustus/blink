@@ -6,6 +6,7 @@
 //! while toggled on with `strip_show`. Clicking an icon focuses that column,
 //! or switches to its workspace.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -22,13 +23,13 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBezierPath, NSColor, NSCompositingOperation, NSEvent,
-    NSFloatingWindowLevel, NSFont, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration,
-    NSPanel, NSRunningApplication, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSAffineTransformNSAppKitAdditions, NSBackingStoreType, NSBezierPath, NSColor,
+    NSCompositingOperation, NSEvent, NSFloatingWindowLevel, NSFont, NSFontWeightSemibold,
+    NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSPanel, NSRunningApplication,
+    NSShadow, NSView, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_core_foundation::CGFloat;
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString,
+    NSAffineTransform, NSArray, NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString,
 };
 
 use crate::commands::{Command, Direction, Operation};
@@ -40,44 +41,60 @@ use crate::ecs::{
 };
 use crate::events::{Event, EventSender};
 use crate::manager::{Display, Window};
+use crate::motion::Animated;
 use crate::platform::Pid;
 
-/// Height of the minimap panel with a single row, in points.
-pub(crate) const MINIMAP_HEIGHT: f64 = 70.0;
+/// Height of one workspace's row: the capsule's height with a single row.
+const ROW_HEIGHT: f64 = 44.0;
 /// Gap between the minimap and the bottom of the usable screen area.
 pub(crate) const MINIMAP_BOTTOM_MARGIN: f64 = 24.0;
 /// The minimap never grows past this share of the display width.
 const MAX_WIDTH_RATIO: f64 = 0.8;
-/// Space around the tiles, inside the panel. Half a gap more sits at the
-/// left and right ends, where the outer tiles keep their share of it.
-const PANEL_PADDING: f64 = 5.0;
-const PANEL_RADIUS: f64 = 16.0;
-const TILE_GAP: f64 = 9.0;
-const TILE_WIDTH: f64 = 68.0;
-const TILE_RADIUS: f64 = 10.0;
-const ICON_SIZE: f64 = 30.0;
-/// Room for a column's tile and the gap to the next one.
-const SLOT_WIDTH: f64 = TILE_WIDTH + TILE_GAP;
-/// Height of one workspace's row, its tiles and the gap around them.
-const ROW_HEIGHT: f64 = MINIMAP_HEIGHT - 2.0 * PANEL_PADDING;
-/// Room at the left of each row for its workspace number.
-const LABEL_WIDTH: f64 = 18.0;
-const LABEL_FONT_SIZE: f64 = 11.0;
+/// Room at the left of each row for its workspace number, from the capsule's edge.
+const LABEL_WIDTH: f64 = 34.0;
+const LABEL_FONT_SIZE: f64 = 13.0;
+/// Each column's room in a row: its icon, centred, and the marker around it.
+const SLOT_WIDTH: f64 = 40.0;
+/// Space after the last slot, so the marker sits as far from the capsule's
+/// end as from its top and bottom.
+const TRAILING_PADDING: f64 = MARKER_INSET - SLOT_INSET;
+const ICON_SIZE: f64 = 24.0;
+/// The marker, a pill inside the capsule's pill: inset the same on every side
+/// so the two curves share a centre.
+const MARKER_INSET: f64 = 6.0;
+/// The marker's inset from either side of its slot.
+const SLOT_INSET: f64 = 2.0;
+const CAPSULE_RADIUS: f64 = ROW_HEIGHT / 2.0;
+const MARKER_RADIUS: f64 = CAPSULE_RADIUS - MARKER_INSET;
+/// Room around the capsule for its shadow and the rise it enters with.
+const SHADOW_MARGIN: f64 = 24.0;
 /// Icon strength for a column that is off screen, or on another workspace.
-const OFF_SCREEN_ICON_ALPHA: f64 = 0.4;
+const OFF_SCREEN_ICON_ALPHA: f64 = 0.42;
 /// The pinned-window colour: an orange that reads apart from the focus teal.
 const PIN_RED: f64 = 1.0;
 const PIN_GREEN: f64 = 0.62;
 const PIN_BLUE: f64 = 0.04;
-/// Height of the lock drawn on the pinned window's tile.
-const PIN_LOCK_HEIGHT: f64 = 11.0;
+/// Height of the lock drawn on the pinned window's slot.
+const PIN_LOCK_HEIGHT: f64 = 9.0;
 /// The focus colour: the teal of the default focus border.
 const FOCUS_RED: f64 = 0x5A as f64 / 255.0;
 const FOCUS_GREEN: f64 = 0xC5 as f64 / 255.0;
 const FOCUS_BLUE: f64 = 0xC9 as f64 / 255.0;
 pub(crate) const FOCUS_RGB: (f64, f64, f64) = (FOCUS_RED, FOCUS_GREEN, FOCUS_BLUE);
-/// The last part of the timeout the minimap spends fading out.
-const FADE_SECONDS: f32 = 0.3;
+
+/// How the capsule moves, as rough durations in seconds: it comes in a little
+/// slower than it goes, the marker's leading edge outruns its trailing one so
+/// it stretches towards where it is going, and the row's width follows.
+const ENTER_SECONDS: f64 = 0.14;
+const EXIT_SECONDS: f64 = 0.11;
+const MARKER_LEAD_SECONDS: f64 = 0.16;
+const MARKER_TRAIL_SECONDS: f64 = 0.21;
+const WIDTH_SECONDS: f64 = 0.15;
+/// The capsule grows from this scale as it comes in, rising this far.
+const REST_SCALE: f64 = 0.96;
+const RISE: f64 = 6.0;
+/// Hovering keeps the minimap up; leaving it gives this long before it goes.
+const HOVER_GRACE_SECONDS: f32 = 0.6;
 
 /// One column of a strip, in absolute screen x.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,9 +137,9 @@ pub(crate) struct MinimapGeometry {
 }
 
 /// Gives every column a [`SLOT_WIDTH`] slot, whatever its width, shrinking
-/// the slots when the longest row would make the panel wider than
+/// the slots when the longest row would make the minimap wider than
 /// `max_width`. Rows stack downwards from the top, each with room for its
-/// workspace number at the left.
+/// workspace number at the left. Points are from the capsule's bottom left.
 pub(crate) fn minimap_geometry(snapshot: &MinimapSnapshot, max_width: f64) -> MinimapGeometry {
     let longest = snapshot
         .rows
@@ -133,10 +150,10 @@ pub(crate) fn minimap_geometry(snapshot: &MinimapSnapshot, max_width: f64) -> Mi
         .max(1);
     #[allow(clippy::cast_precision_loss)]
     let longest = longest as f64;
-    let available = (max_width - 2.0 * PANEL_PADDING - LABEL_WIDTH).max(1.0);
+    let available = (max_width - LABEL_WIDTH - TRAILING_PADDING).max(1.0);
     let slot = SLOT_WIDTH.min(available / longest);
     #[allow(clippy::cast_precision_loss)]
-    let height = 2.0 * PANEL_PADDING + snapshot.rows.len() as f64 * ROW_HEIGHT;
+    let height = snapshot.rows.len() as f64 * ROW_HEIGHT;
     MinimapGeometry {
         rows: snapshot
             .rows
@@ -144,17 +161,44 @@ pub(crate) fn minimap_geometry(snapshot: &MinimapSnapshot, max_width: f64) -> Mi
             .enumerate()
             .map(|(row_index, row)| {
                 #[allow(clippy::cast_precision_loss)]
-                let bottom = height - PANEL_PADDING - (row_index + 1) as f64 * ROW_HEIGHT;
+                let bottom = height - (row_index + 1) as f64 * ROW_HEIGHT;
                 #[allow(clippy::cast_precision_loss)]
                 let tiles = (0..row.columns.len())
-                    .map(|index| (PANEL_PADDING + LABEL_WIDTH + index as f64 * slot, slot))
+                    .map(|index| (LABEL_WIDTH + index as f64 * slot, slot))
                     .collect();
                 (bottom, tiles)
             })
             .collect(),
-        width: 2.0 * PANEL_PADDING + LABEL_WIDTH + longest * slot,
+        width: LABEL_WIDTH + longest * slot + TRAILING_PADDING,
         height,
     }
+}
+
+/// Where the marker sits, in the same points as [`MinimapGeometry`]: around
+/// the focused column while moving along the strip, around the current
+/// workspace's whole row while stepping through workspaces, or nowhere.
+pub(crate) fn marker_rect(
+    snapshot: &MinimapSnapshot,
+    geometry: &MinimapGeometry,
+) -> Option<NSRect> {
+    snapshot
+        .rows
+        .iter()
+        .zip(&geometry.rows)
+        .find(|(row, _)| row.active)
+        .and_then(|(row, (bottom, slots))| {
+            let (left, right) = if snapshot.workspaces {
+                (MARKER_INSET, geometry.width - MARKER_INSET)
+            } else {
+                let index = row.columns.iter().position(|column| column.focused)?;
+                let &(x, width) = slots.get(index)?;
+                (x + SLOT_INSET, x + width - SLOT_INSET)
+            };
+            Some(NSRect::new(
+                NSPoint::new(left, bottom + MARKER_INSET),
+                NSSize::new((right - left).max(0.0), ROW_HEIGHT - 2.0 * MARKER_INSET),
+            ))
+        })
 }
 
 /// Whether most of `column` is inside the visible range `viewport`. A pinned
@@ -189,6 +233,8 @@ pub struct MinimapState {
     /// The panel's height while it is on screen. It can be due (`visible`)
     /// yet hidden, e.g. on an empty strip.
     on_screen: Option<f64>,
+    /// The capsule is still moving: coming in, going, or its marker travelling.
+    animating: bool,
 }
 
 impl MinimapState {
@@ -220,13 +266,9 @@ impl MinimapState {
                 .is_some_and(|timer| !timer.is_finished())
     }
 
-    fn opacity(&self) -> f32 {
-        if self.pinned {
-            return 1.0;
-        }
-        self.timer.as_ref().map_or(0.0, |timer| {
-            (timer.remaining_secs() / FADE_SECONDS).clamp(0.0, 1.0)
-        })
+    /// Whether the capsule is still moving, so frames keep coming.
+    pub fn animating(&self) -> bool {
+        self.animating
     }
 
     fn poke(&mut self, config: &Config, mode: MinimapMode) {
@@ -369,7 +411,7 @@ pub(crate) fn strip_show_handler(
 
 /// Whether the minimap has anything to draw or take down this frame.
 pub(crate) fn minimap_active(state: Res<MinimapState>) -> bool {
-    state.pinned || state.timer.is_some() || state.is_changed()
+    state.pinned || state.timer.is_some() || state.animating || state.is_changed()
 }
 
 /// The strips of the display in front, with whether each is on screen.
@@ -387,7 +429,7 @@ type MinimapStrips<'w, 's> = Query<
 >;
 
 /// Draws the minimap for the active strip, or every workspace's strip while
-/// switching, or takes it down once it times out.
+/// switching, or takes it down once it times out, and steps its motion.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_minimap(
     strips: MinimapStrips,
@@ -407,25 +449,65 @@ pub(crate) fn update_minimap(
     // marks it changed, which would keep `minimap_active` true for good.
     if state.timer.is_some()
         && let Some(timer) = state.timer.as_mut()
-        && timer.tick(clock.delta()).is_finished()
     {
-        state.timer = None;
-    }
-    let Some((_, _, _, _, child_of, _)) = strips.iter().find(|strip| strip.5) else {
-        return;
-    };
-    let Ok((display, dock)) = displays.get(child_of.parent()) else {
-        return;
-    };
-    if !state.visible() {
-        manager.hide();
-        MinimapState::set_on_screen(&mut state, None);
-        return;
+        // Under the pointer it stays, and leaving it gives a moment more.
+        if manager.hovered() && timer.remaining_secs() < HOVER_GRACE_SECONDS {
+            *timer = Timer::from_seconds(HOVER_GRACE_SECONDS, TimerMode::Once);
+        }
+        if timer.tick(clock.delta()).is_finished() {
+            state.timer = None;
+        }
     }
 
-    let viewport = display.actual_display_bounds(dock, &config);
-    let focused = focused.iter().next();
-    let workspaces = state.shows_every_workspace();
+    let wanted = state
+        .visible()
+        .then(|| {
+            minimap_snapshot(
+                &strips,
+                &displays,
+                &windows,
+                focused.iter().next(),
+                &config,
+                &catalog,
+                state.shows_every_workspace(),
+            )
+        })
+        .flatten();
+    let on_screen = if let Some((snapshot, geometry, bottom_center)) = wanted {
+        manager.show(
+            &snapshot,
+            &geometry,
+            bottom_center,
+            config.minimap_interactive(),
+        );
+        Some(geometry.height)
+    } else {
+        manager.hide();
+        None
+    };
+    MinimapState::set_on_screen(&mut state, on_screen);
+
+    let animating = manager.tick(clock.delta_secs_f64());
+    if state.animating != animating {
+        state.animating = animating;
+    }
+}
+
+/// What the minimap shows for the display in front, laid out, and where its
+/// bottom centre goes; `None` when there is nothing to show, as on an empty
+/// strip even when toggled on.
+fn minimap_snapshot(
+    strips: &MinimapStrips,
+    displays: &Query<(&Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
+    windows: &Query<(&Window, &Bounds)>,
+    focused: Option<Entity>,
+    config: &Config,
+    catalog: &crate::ecs::numbering::WorkspaceCatalog,
+    workspaces: bool,
+) -> Option<(MinimapSnapshot, MinimapGeometry, NSPoint)> {
+    let (_, _, _, _, child_of, _) = strips.iter().find(|strip| strip.5)?;
+    let (display, dock) = displays.get(child_of.parent()).ok()?;
+    let viewport = display.actual_display_bounds(dock, config);
     // Row numbers match this display’s numbered shortcuts.
     let numbered = catalog.on_display(child_of.parent());
     let number_of = |entity| {
@@ -446,7 +528,7 @@ pub(crate) fn update_minimap(
                 Some(MinimapRow {
                     virtual_index: number,
                     active,
-                    columns: row_columns(strip, strip_x, viewport, &windows, focused),
+                    columns: row_columns(strip, strip_x, viewport, windows, focused),
                 })
             },
         )
@@ -455,11 +537,8 @@ pub(crate) fn update_minimap(
         .filter(|row| row.active || !row.columns.is_empty())
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| row.virtual_index);
-    // Nothing to show: an empty strip, even when toggled on.
     if rows.iter().all(|row| row.columns.is_empty()) {
-        manager.hide();
-        MinimapState::set_on_screen(&mut state, None);
-        return;
+        return None;
     }
     let snapshot = MinimapSnapshot {
         rows,
@@ -467,20 +546,13 @@ pub(crate) fn update_minimap(
         workspaces,
     };
 
-    let edge = display.edge_bounds(dock, &config);
+    let edge = display.edge_bounds(dock, config);
     let bottom_center = NSPoint::new(
         f64::from(edge.min.x + edge.max.x) / 2.0,
         f64::from(edge.max.y),
     );
     let geometry = minimap_geometry(&snapshot, f64::from(edge.width()) * MAX_WIDTH_RATIO);
-    manager.show(
-        &snapshot,
-        &geometry,
-        state.opacity(),
-        bottom_center,
-        config.minimap_interactive(),
-    );
-    MinimapState::set_on_screen(&mut state, Some(geometry.height));
+    Some((snapshot, geometry, bottom_center))
 }
 
 /// The columns of `strip`, offset to `strip_x`, with the pinned window at the
@@ -543,27 +615,43 @@ enum TileClick {
     Nothing,
 }
 
+/// A column's slot, in points from the bottom left of the laid-out content.
 struct Tile {
     rect: NSRect,
     icon: Option<Retained<NSImage>>,
-    focused: bool,
     dimmed: bool,
     pinned: bool,
     click: TileClick,
 }
 
-/// A workspace's row: its number, and whether it is the one highlighted.
+/// A workspace's row: its number, at the left.
 struct RowLabel {
     rect: NSRect,
     number: Retained<NSAttributedString>,
-    highlighted: bool,
 }
 
-struct MinimapViewIvars {
+/// One frame of the capsule, as the view draws it.
+#[derive(Default)]
+struct CapsuleFrame {
+    /// The capsule itself, in view points; its width is the animated one.
+    capsule: NSRect,
+    /// Where the laid-out content's bottom left sits in the view.
+    content_origin: NSPoint,
+    /// The marker, in content points, and how strongly it shows.
+    marker: Option<NSRect>,
+    marker_alpha: f64,
+    /// How far in the capsule is, from 0 (gone) to 1 (fully up).
+    presence: f64,
+    /// Under Reduce Motion the capsule only fades: no rising or growing.
+    reduce_motion: bool,
     rows: Vec<RowLabel>,
     tiles: Vec<Tile>,
     /// Where clicks go; `None` when the minimap is not interactive.
     events: Option<EventSender>,
+}
+
+struct MinimapViewIvars {
+    frame: RefCell<CapsuleFrame>,
 }
 
 define_class!(
@@ -576,127 +664,8 @@ define_class!(
     impl MinimapView {
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
-            let ivars = self.ivars();
-            // Drawn at full strength; the panel's own alpha does the fading.
-            let alpha = CGFloat::from;
-            let bounds = self.bounds();
-
-            NSColor::colorWithSRGBRed_green_blue_alpha(0.11, 0.11, 0.12, alpha(0.9)).setFill();
-            let panel = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                bounds,
-                PANEL_RADIUS,
-                PANEL_RADIUS,
-            );
-            panel.fill();
-            NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, alpha(0.12)).setStroke();
-            panel.setLineWidth(1.0);
-            panel.stroke();
-
-            // The current workspace's row, while switching: the same teal as a
-            // focused tile, around the whole row.
-            for row in ivars.rows.iter().filter(|row| row.highlighted) {
-                let rect = NSRect::new(
-                    NSPoint::new(row.rect.origin.x + 1.0, row.rect.origin.y + 1.0),
-                    NSSize::new(row.rect.size.width - 2.0, row.rect.size.height - 2.0),
-                );
-                let radius = TILE_RADIUS + TILE_GAP / 2.0;
-                let path =
-                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
-                NSColor::colorWithSRGBRed_green_blue_alpha(FOCUS_RED, FOCUS_GREEN, FOCUS_BLUE, 0.10)
-                    .setFill();
-                path.fill();
-                NSColor::colorWithSRGBRed_green_blue_alpha(FOCUS_RED, FOCUS_GREEN, FOCUS_BLUE, 1.0)
-                    .setStroke();
-                path.setLineWidth(2.0);
-                path.stroke();
-            }
-            // Each row's workspace number, in the margin at its left.
-            for row in &ivars.rows {
-                let text_size: NSSize = unsafe { msg_send![&row.number, size] };
-                let origin = NSPoint::new(
-                    row.rect.origin.x + (LABEL_WIDTH - text_size.width) / 2.0 + 2.0,
-                    row.rect.origin.y + (row.rect.size.height - text_size.height) / 2.0,
-                );
-                let _: () = unsafe { msg_send![&row.number, drawAtPoint: origin] };
-            }
-
-            for tile in &ivars.tiles {
-                let (fill, border, line_width) = if tile.pinned {
-                    (
-                        NSColor::colorWithSRGBRed_green_blue_alpha(
-                            PIN_RED,
-                            PIN_GREEN,
-                            PIN_BLUE,
-                            if tile.focused { 0.18 } else { 0.08 },
-                        ),
-                        NSColor::colorWithSRGBRed_green_blue_alpha(PIN_RED, PIN_GREEN, PIN_BLUE, 1.0),
-                        if tile.focused { 2.0 } else { 1.5 },
-                    )
-                } else if tile.focused {
-                    (
-                        NSColor::colorWithSRGBRed_green_blue_alpha(
-                            FOCUS_RED, FOCUS_GREEN, FOCUS_BLUE, 0.16,
-                        ),
-                        NSColor::colorWithSRGBRed_green_blue_alpha(
-                            FOCUS_RED, FOCUS_GREEN, FOCUS_BLUE, 1.0,
-                        ),
-                        2.0,
-                    )
-                } else {
-                    (
-                        NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.06),
-                        NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.10),
-                        1.0,
-                    )
-                };
-                // Inset by half the line so the border stays inside the tile.
-                let inset = line_width / 2.0;
-                let rect = NSRect::new(
-                    NSPoint::new(tile.rect.origin.x + inset, tile.rect.origin.y + inset),
-                    NSSize::new(
-                        tile.rect.size.width - line_width,
-                        tile.rect.size.height - line_width,
-                    ),
-                );
-                let path =
-                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, TILE_RADIUS, TILE_RADIUS);
-                fill.setFill();
-                path.fill();
-                border.setStroke();
-                path.setLineWidth(line_width);
-                path.stroke();
-
-                if tile.pinned {
-                    draw_pin_lock(tile.rect);
-                }
-
-                let Some(icon) = &tile.icon else {
-                    continue;
-                };
-                let size = ICON_SIZE
-                    .min(tile.rect.size.width - 12.0)
-                    .min(tile.rect.size.height - 12.0);
-                if size < 12.0 {
-                    continue;
-                }
-                let icon_rect = NSRect::new(
-                    NSPoint::new(
-                        tile.rect.origin.x + (tile.rect.size.width - size) / 2.0,
-                        tile.rect.origin.y + (tile.rect.size.height - size) / 2.0,
-                    ),
-                    NSSize::new(size, size),
-                );
-                icon.drawInRect_fromRect_operation_fraction(
-                    icon_rect,
-                    NSRect::ZERO,
-                    NSCompositingOperation::SourceOver,
-                    if tile.dimmed {
-                        OFF_SCREEN_ICON_ALPHA
-                    } else {
-                        1.0
-                    },
-                );
-            }
+            let frame = self.ivars().frame.borrow();
+            draw_capsule(&frame, self.window().map_or(2.0, |window| window.backingScaleFactor()));
         }
 
         #[unsafe(method(acceptsFirstMouse:))]
@@ -706,17 +675,16 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            let ivars = self.ivars();
-            let Some(events) = &ivars.events else {
+            let frame = self.ivars().frame.borrow();
+            let Some(events) = &frame.events else {
                 return;
             };
             let point = self.convertPoint_fromView(event.locationInWindow(), None);
-            let Some(tile) = ivars.tiles.iter().find(|tile| {
-                point.x >= tile.rect.origin.x
-                    && point.x <= tile.rect.origin.x + tile.rect.size.width
-                    && point.y >= tile.rect.origin.y
-                    && point.y <= tile.rect.origin.y + tile.rect.size.height
-            }) else {
+            let point = NSPoint::new(
+                point.x - frame.content_origin.x,
+                point.y - frame.content_origin.y,
+            );
+            let Some(tile) = frame.tiles.iter().find(|tile| contains(tile.rect, point)) else {
                 return;
             };
             let operation = match tile.click {
@@ -732,13 +700,163 @@ define_class!(
     }
 );
 
+fn contains(rect: NSRect, point: NSPoint) -> bool {
+    point.x >= rect.origin.x
+        && point.x <= rect.origin.x + rect.size.width
+        && point.y >= rect.origin.y
+        && point.y <= rect.origin.y + rect.size.height
+}
+
+fn srgb(red: f64, green: f64, blue: f64, alpha: f64) -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, alpha)
+}
+
+/// An sRGB colour from its `0xRRGGBB` hex.
+fn hex(rgb: u32, alpha: f64) -> Retained<NSColor> {
+    let channel = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
+    srgb(channel(16), channel(8), channel(0), alpha)
+}
+
+/// Draws the capsule: a solid dark pill with a hairline edge and two soft
+/// shadows, the marker pill inside it, each row's number and the app icons.
+fn draw_capsule(frame: &CapsuleFrame, scale: f64) {
+    let capsule = frame.capsule;
+    if capsule.size.width <= 0.0 {
+        return;
+    }
+    NSGraphicsContext::saveGraphicsState_class();
+
+    // Coming in, it grows from a touch smaller and rises into place.
+    if !frame.reduce_motion {
+        let presence = frame.presence.clamp(0.0, 1.0);
+        let grow = REST_SCALE + (1.0 - REST_SCALE) * presence;
+        let center_x = capsule.origin.x + capsule.size.width / 2.0;
+        let center_y = capsule.origin.y + capsule.size.height / 2.0;
+        let transform = NSAffineTransform::transform();
+        transform.translateXBy_yBy(center_x, center_y - (1.0 - presence) * RISE);
+        transform.scaleBy(grow);
+        transform.translateXBy_yBy(-center_x, -center_y);
+        transform.concat();
+    }
+
+    let radius = CAPSULE_RADIUS.min(capsule.size.height / 2.0);
+    let pill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(capsule, radius, radius);
+    // Two shadows, a wide soft one and a close one, each under its own fill.
+    for (blur, offset, alpha) in [(22.0, -8.0, 0.32), (5.0, -1.5, 0.30)] {
+        NSGraphicsContext::saveGraphicsState_class();
+        let shadow = NSShadow::new();
+        shadow.setShadowBlurRadius(blur);
+        shadow.setShadowOffset(NSSize::new(0.0, offset));
+        shadow.setShadowColor(Some(&srgb(0.0, 0.0, 0.0, alpha)));
+        shadow.set();
+        hex(0x0016_1618, 1.0).setFill();
+        pill.fill();
+        NSGraphicsContext::restoreGraphicsState_class();
+    }
+    // A hairline, one device pixel wide, inside the edge.
+    let hairline = 1.0 / scale.max(1.0);
+    let inset = hairline / 2.0;
+    let edge = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+        NSRect::new(
+            NSPoint::new(capsule.origin.x + inset, capsule.origin.y + inset),
+            NSSize::new(
+                capsule.size.width - hairline,
+                capsule.size.height - hairline,
+            ),
+        ),
+        radius - inset,
+        radius - inset,
+    );
+    hex(0x0030_3036, 1.0).setStroke();
+    edge.setLineWidth(hairline);
+    edge.stroke();
+
+    // Everything inside stays within the capsule as it grows.
+    pill.addClip();
+    draw_contents(frame, hairline);
+
+    NSGraphicsContext::restoreGraphicsState_class();
+}
+
+/// Draws what sits inside the capsule: the marker, each row's number and the
+/// app icons.
+fn draw_contents(frame: &CapsuleFrame, hairline: f64) {
+    let origin = frame.content_origin;
+    let offset = |rect: NSRect| {
+        NSRect::new(
+            NSPoint::new(rect.origin.x + origin.x, rect.origin.y + origin.y),
+            rect.size,
+        )
+    };
+
+    if let Some(marker) = frame.marker
+        && frame.marker_alpha > 0.0
+    {
+        let marker = offset(marker);
+        let radius = MARKER_RADIUS
+            .min(marker.size.height / 2.0)
+            .min(marker.size.width / 2.0);
+        let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(marker, radius, radius);
+        srgb(1.0, 1.0, 1.0, 0.10 * frame.marker_alpha).setFill();
+        path.fill();
+        srgb(1.0, 1.0, 1.0, 0.16 * frame.marker_alpha).setStroke();
+        path.setLineWidth(hairline);
+        path.stroke();
+    }
+
+    for row in &frame.rows {
+        let rect = offset(row.rect);
+        let text_size: NSSize = unsafe { msg_send![&row.number, size] };
+        let point = NSPoint::new(
+            rect.origin.x + (LABEL_WIDTH - text_size.width) / 2.0 + 2.0,
+            rect.origin.y + (rect.size.height - text_size.height) / 2.0,
+        );
+        let _: () = unsafe { msg_send![&row.number, drawAtPoint: point] };
+    }
+
+    for tile in &frame.tiles {
+        let rect = offset(tile.rect);
+        if tile.pinned {
+            draw_pin_lock(rect);
+        }
+        let Some(icon) = &tile.icon else {
+            continue;
+        };
+        let size = ICON_SIZE
+            .min(rect.size.width - 4.0)
+            .min(rect.size.height - 8.0);
+        if size < 8.0 {
+            continue;
+        }
+        let icon_rect = NSRect::new(
+            NSPoint::new(
+                rect.origin.x + (rect.size.width - size) / 2.0,
+                rect.origin.y + (rect.size.height - size) / 2.0,
+            ),
+            NSSize::new(size, size),
+        );
+        icon.drawInRect_fromRect_operation_fraction(
+            icon_rect,
+            NSRect::ZERO,
+            NSCompositingOperation::SourceOver,
+            if tile.dimmed {
+                OFF_SCREEN_ICON_ALPHA
+            } else {
+                1.0
+            },
+        );
+    }
+}
+
 /// A row's workspace number, one-based, brighter for the current workspace.
 fn row_label(virtual_index: u32, active: bool) -> Retained<NSAttributedString> {
     let font = NSFont::monospacedDigitSystemFontOfSize_weight(LABEL_FONT_SIZE, unsafe {
         NSFontWeightSemibold
     });
-    let color =
-        NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, if active { 0.9 } else { 0.45 });
+    let color = hex(
+        0x00F4_F4F6,
+        if active { 1.0 } else { OFF_SCREEN_ICON_ALPHA },
+    );
     let keys = [
         &*NSString::from_str("NSFont"),
         &*NSString::from_str("NSColor"),
@@ -754,16 +872,16 @@ fn row_label(virtual_index: u32, active: bool) -> Retained<NSAttributedString> {
     }
 }
 
-/// Draws a small orange lock in the top-right corner of `tile`, marking the
+/// Draws a small orange lock in the top-right corner of `slot`, marking the
 /// pinned window.
-fn draw_pin_lock(tile: NSRect) {
+fn draw_pin_lock(slot: NSRect) {
     let Some(symbol) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str("lock.fill"),
         None,
     ) else {
         return;
     };
-    let orange = NSColor::colorWithSRGBRed_green_blue_alpha(PIN_RED, PIN_GREEN, PIN_BLUE, 1.0);
+    let orange = srgb(PIN_RED, PIN_GREEN, PIN_BLUE, 1.0);
     let colored = NSImageSymbolConfiguration::configurationWithPaletteColors(
         &NSArray::from_retained_slice(&[orange]),
     );
@@ -778,11 +896,11 @@ fn draw_pin_lock(tile: NSRect) {
         PIN_LOCK_HEIGHT * natural.width / natural.height,
         PIN_LOCK_HEIGHT,
     );
-    let inset = 5.0;
+    let inset = MARKER_INSET + 1.0;
     let rect = NSRect::new(
         NSPoint::new(
-            tile.origin.x + tile.size.width - size.width - inset,
-            tile.origin.y + tile.size.height - size.height - inset,
+            slot.origin.x + slot.size.width - size.width - SLOT_INSET,
+            slot.origin.y + slot.size.height - size.height - inset,
         ),
         size,
     );
@@ -795,21 +913,115 @@ fn draw_pin_lock(tile: NSRect) {
 }
 
 impl MinimapView {
-    fn new(mtm: MainThreadMarker, frame: NSRect, ivars: MinimapViewIvars) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(ivars);
+    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(MinimapViewIvars {
+            frame: RefCell::new(CapsuleFrame::default()),
+        });
         unsafe { msg_send![super(this), initWithFrame: frame] }
     }
 }
 
-/// Owns the minimap panel and the app icons it draws.
+/// What the capsule is laid out to show.
+struct Content {
+    /// A new layout, handed to the view on the next frame drawn.
+    layout: Option<(Vec<Tile>, Vec<RowLabel>)>,
+    width: f64,
+    height: f64,
+    bottom_center: NSPoint,
+    interactive: bool,
+}
+
+/// The marker's four edges, each on its own spring.
+#[derive(Clone, Copy)]
+struct MarkerMotion {
+    left: Animated,
+    bottom: Animated,
+    right: Animated,
+    top: Animated,
+}
+
+impl MarkerMotion {
+    fn at(rect: NSRect) -> Self {
+        let edge = |value| Animated::new(value, MARKER_LEAD_SECONDS);
+        Self {
+            left: edge(rect.origin.x),
+            bottom: edge(rect.origin.y),
+            right: edge(rect.origin.x + rect.size.width),
+            top: edge(rect.origin.y + rect.size.height),
+        }
+    }
+
+    fn rect(&self) -> NSRect {
+        NSRect::new(
+            NSPoint::new(self.left.value(), self.bottom.value()),
+            NSSize::new(
+                (self.right.value() - self.left.value()).max(0.0),
+                (self.top.value() - self.bottom.value()).max(0.0),
+            ),
+        )
+    }
+
+    /// Heads for `rect`, the edges facing the way it goes leading and the
+    /// others trailing, so it stretches out and catches up.
+    fn aim(&mut self, rect: NSRect) {
+        let (left, bottom) = (rect.origin.x, rect.origin.y);
+        let (right, top) = (left + rect.size.width, bottom + rect.size.height);
+        let pair = |low: &mut Animated, high: &mut Animated, to_low: f64, to_high: f64| {
+            let forward = to_low + to_high > low.target() + high.target();
+            let (lead_low, lead_high) = if forward {
+                (MARKER_TRAIL_SECONDS, MARKER_LEAD_SECONDS)
+            } else {
+                (MARKER_LEAD_SECONDS, MARKER_TRAIL_SECONDS)
+            };
+            if (to_low - low.target()).abs() > f64::EPSILON
+                || (to_high - high.target()).abs() > f64::EPSILON
+            {
+                low.aim_over(to_low, lead_low);
+                high.aim_over(to_high, lead_high);
+            }
+        };
+        pair(&mut self.left, &mut self.right, left, right);
+        pair(&mut self.bottom, &mut self.top, bottom, top);
+    }
+
+    fn snap(&mut self, rect: NSRect) {
+        *self = Self::at(rect);
+    }
+
+    fn tick(&mut self, dt: f64) -> bool {
+        // Every edge has to step, so no short-circuiting.
+        let moved = [
+            self.left.tick(dt),
+            self.bottom.tick(dt),
+            self.right.tick(dt),
+            self.top.tick(dt),
+        ];
+        moved.contains(&true)
+    }
+}
+
+/// Owns the minimap panel, the app icons it draws, and its motion.
 pub struct MinimapManager {
     mtm: MainThreadMarker,
     events: EventSender,
     panel: Option<Retained<NSPanel>>,
+    view: Option<Retained<MinimapView>>,
     icons: HashMap<Pid, Option<Retained<NSImage>>>,
-    /// What is drawn, so an unchanged frame is not redrawn. Opacity is left
-    /// out: fading only changes the panel's alpha, which costs no redraw.
+    /// What is laid out, so an unchanged frame is not laid out again.
     shown: Option<(MinimapSnapshot, bool)>,
+    content: Option<Content>,
+    /// How far in the capsule is: aimed at 1 to show, 0 to go.
+    presence: Animated,
+    width: Animated,
+    /// Kept across hides, so the next show starts the marker where it was:
+    /// on the column, or workspace, you left.
+    marker: Option<MarkerMotion>,
+    marker_alpha: Animated,
+    reduce_motion: bool,
+    /// Something changed that has to be drawn even if nothing moves.
+    dirty: bool,
+    /// The capsule on screen, in Cocoa screen points, for hovering.
+    capsule_on_screen: Option<NSRect>,
 }
 
 impl MinimapManager {
@@ -818,8 +1030,17 @@ impl MinimapManager {
             mtm,
             events,
             panel: None,
+            view: None,
             icons: HashMap::new(),
             shown: None,
+            content: None,
+            presence: Animated::new(0.0, ENTER_SECONDS),
+            width: Animated::new(0.0, WIDTH_SECONDS),
+            marker: None,
+            marker_alpha: Animated::new(0.0, ENTER_SECONDS),
+            reduce_motion: false,
+            dirty: false,
+            capsule_on_screen: None,
         }
     }
 
@@ -839,27 +1060,39 @@ impl MinimapManager {
             .clone()
     }
 
+    /// Whether the pointer is over the capsule while it is up.
+    fn hovered(&self) -> bool {
+        self.capsule_on_screen
+            .is_some_and(|capsule| contains(capsule, NSEvent::mouseLocation()))
+    }
+
+    /// Lays out `snapshot` and aims the capsule at it, bringing it in if it is
+    /// not up.
     fn show(
         &mut self,
         snapshot: &MinimapSnapshot,
         geometry: &MinimapGeometry,
-        opacity: f32,
         bottom_center_abs_cg: NSPoint,
         interactive: bool,
     ) {
+        let fresh = self.presence.target() < 1.0 && self.presence.value() <= f64::EPSILON;
+        if fresh {
+            self.reduce_motion =
+                NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        }
+        if self.presence.target() < 1.0 {
+            self.presence.aim_over(1.0, ENTER_SECONDS);
+            self.dirty = true;
+        }
+
         let key = (snapshot.clone(), interactive);
         if self.shown.as_ref() == Some(&key) {
-            if let Some(panel) = &self.panel {
-                panel.setAlphaValue(CGFloat::from(opacity));
-            }
             return;
         }
 
-        let tile_height = ROW_HEIGHT - TILE_GAP;
         let mut tiles = Vec::new();
         let mut rows = Vec::new();
         for (row, (bottom, slots)) in snapshot.rows.iter().zip(&geometry.rows) {
-            let highlighted = snapshot.workspaces && row.active;
             let mut next_column = 0;
             for (column, &(x, width)) in row.columns.iter().zip(slots) {
                 let click = if column.pinned {
@@ -871,68 +1104,150 @@ impl MinimapManager {
                     TileClick::Workspace(row.virtual_index)
                 };
                 tiles.push(Tile {
-                    rect: NSRect::new(
-                        NSPoint::new(x + TILE_GAP / 2.0, bottom + TILE_GAP / 2.0),
-                        NSSize::new((width - TILE_GAP).max(1.0), tile_height),
-                    ),
+                    rect: NSRect::new(NSPoint::new(x, *bottom), NSSize::new(width, ROW_HEIGHT)),
                     icon: column.pid.and_then(|pid| self.icon(pid)),
-                    // While switching, the row is what is highlighted.
-                    focused: column.focused && row.active && !snapshot.workspaces,
                     dimmed: !row.active || !column_on_screen(column, snapshot.viewport),
                     pinned: column.pinned,
                     click,
                 });
             }
-            let row_width = slots
-                .last()
-                .map_or(PANEL_PADDING + LABEL_WIDTH + SLOT_WIDTH, |(x, width)| {
-                    x + width
-                });
             rows.push(RowLabel {
                 rect: NSRect::new(
-                    NSPoint::new(PANEL_PADDING, *bottom),
-                    NSSize::new(row_width - PANEL_PADDING, ROW_HEIGHT),
+                    NSPoint::new(0.0, *bottom),
+                    NSSize::new(LABEL_WIDTH, ROW_HEIGHT),
                 ),
                 number: row_label(row.virtual_index, row.active),
-                highlighted,
             });
         }
 
-        let size = NSSize::new(geometry.width, geometry.height);
+        let marker = marker_rect(snapshot, geometry);
+        match (marker, self.marker.as_mut()) {
+            (Some(target), Some(motion)) if !self.reduce_motion => motion.aim(target),
+            (Some(target), Some(motion)) => motion.snap(target),
+            (Some(target), None) => self.marker = Some(MarkerMotion::at(target)),
+            (None, _) => (),
+        }
+        let marker_alpha = if marker.is_some() { 1.0 } else { 0.0 };
+        if fresh || self.reduce_motion {
+            self.marker_alpha.snap(marker_alpha);
+        } else {
+            self.marker_alpha.aim_over(marker_alpha, ENTER_SECONDS);
+        }
+        if fresh || self.reduce_motion {
+            self.width.snap(geometry.width);
+        } else {
+            self.width.aim_over(geometry.width, WIDTH_SECONDS);
+        }
+
+        self.content = Some(Content {
+            layout: Some((tiles, rows)),
+            width: geometry.width,
+            height: geometry.height,
+            bottom_center: bottom_center_abs_cg,
+            interactive,
+        });
+        self.shown = Some(key);
+        self.dirty = true;
+    }
+
+    /// Sends the capsule out; it goes once it has faded.
+    fn hide(&mut self) {
+        if self.presence.target() > 0.0 {
+            self.presence.aim_over(0.0, EXIT_SECONDS);
+            self.dirty = true;
+        }
+    }
+
+    /// Steps the capsule's motion by `dt` seconds and draws it. Returns
+    /// whether it is still moving.
+    fn tick(&mut self, dt: f64) -> bool {
+        let mut moving = self.presence.tick(dt);
+        moving |= self.width.tick(dt);
+        moving |= self.marker_alpha.tick(dt);
+        if let Some(marker) = self.marker.as_mut() {
+            moving |= marker.tick(dt);
+        }
+        if !moving && !self.dirty {
+            return false;
+        }
+        self.dirty = false;
+
+        // Gone: take the panel down until the next show.
+        if self.presence.target() <= 0.0 && self.presence.value() <= f64::EPSILON {
+            if let Some(panel) = &self.panel {
+                panel.orderOut(None::<&AnyObject>);
+            }
+            self.shown = None;
+            self.content = None;
+            self.capsule_on_screen = None;
+            return false;
+        }
+        let Some(content) = self.content.as_mut() else {
+            return moving;
+        };
+
+        let capsule_width = self.width.value().max(1.0);
+        let size = NSSize::new(
+            capsule_width.max(content.width) + 2.0 * SHADOW_MARGIN,
+            content.height + 2.0 * SHADOW_MARGIN,
+        );
         let screen_height = crate::overlay::primary_screen_height(self.mtm);
-        let frame = NSRect::new(
+        let panel_frame = NSRect::new(
             NSPoint::new(
-                bottom_center_abs_cg.x - size.width / 2.0,
-                screen_height - bottom_center_abs_cg.y + MINIMAP_BOTTOM_MARGIN,
+                content.bottom_center.x - size.width / 2.0,
+                screen_height - content.bottom_center.y + MINIMAP_BOTTOM_MARGIN - SHADOW_MARGIN,
             ),
             size,
         );
-        let view = MinimapView::new(
-            self.mtm,
-            NSRect::new(NSPoint::new(0.0, 0.0), size),
-            MinimapViewIvars {
-                rows,
-                tiles,
-                events: interactive.then(|| self.events.clone()),
-            },
+        let capsule = NSRect::new(
+            NSPoint::new((size.width - capsule_width) / 2.0, SHADOW_MARGIN),
+            NSSize::new(capsule_width, content.height),
         );
+        let content_origin = NSPoint::new((size.width - content.width) / 2.0, SHADOW_MARGIN);
+        self.capsule_on_screen = content.interactive.then(|| {
+            NSRect::new(
+                NSPoint::new(
+                    panel_frame.origin.x + capsule.origin.x,
+                    panel_frame.origin.y + capsule.origin.y,
+                ),
+                capsule.size,
+            )
+        });
+
+        let mtm = self.mtm;
+        let view = self
+            .view
+            .get_or_insert_with(|| MinimapView::new(mtm, NSRect::new(NSPoint::ZERO, size)))
+            .clone();
+        {
+            let mut frame = view.ivars().frame.borrow_mut();
+            frame.capsule = capsule;
+            frame.content_origin = content_origin;
+            frame.marker = self.marker.as_ref().map(MarkerMotion::rect);
+            frame.marker_alpha = self.marker_alpha.value();
+            frame.presence = self.presence.value();
+            frame.reduce_motion = self.reduce_motion;
+            frame.events = content.interactive.then(|| self.events.clone());
+            if let Some((tiles, rows)) = content.layout.take() {
+                frame.tiles = tiles;
+                frame.rows = rows;
+            }
+        }
+        let interactive = content.interactive;
 
         let panel = self
             .panel
-            .get_or_insert_with(|| make_panel(self.mtm, frame));
+            .get_or_insert_with(|| make_panel(mtm, panel_frame));
         panel.setIgnoresMouseEvents(!interactive);
-        panel.setAlphaValue(CGFloat::from(opacity));
-        panel.setContentView(Some(&view));
-        panel.setFrame_display(frame, true);
-        panel.orderFront(None::<&AnyObject>);
-        self.shown = Some(key);
-    }
-
-    fn hide(&mut self) {
-        if let Some(panel) = &self.panel {
-            panel.orderOut(None::<&AnyObject>);
+        panel.setAlphaValue(self.presence.value().clamp(0.0, 1.0));
+        if panel.contentView().as_deref() != Some(&**view) {
+            panel.setContentView(Some(&view));
         }
-        self.shown = None;
+        panel.setFrame_display(panel_frame, false);
+        view.setFrame(NSRect::new(NSPoint::ZERO, size));
+        view.display();
+        panel.orderFront(None::<&AnyObject>);
+        moving
     }
 }
 
@@ -965,8 +1280,8 @@ pub(crate) fn make_panel(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSPan
 #[cfg(test)]
 mod tests {
     use super::{
-        LABEL_WIDTH, MINIMAP_HEIGHT, MinimapColumn, MinimapRow, MinimapSnapshot, PANEL_PADDING,
-        ROW_HEIGHT, SLOT_WIDTH, column_on_screen, minimap_geometry,
+        LABEL_WIDTH, MARKER_INSET, MinimapColumn, MinimapRow, MinimapSnapshot, ROW_HEIGHT,
+        SLOT_INSET, SLOT_WIDTH, TRAILING_PADDING, column_on_screen, marker_rect, minimap_geometry,
     };
 
     fn column(x: i32, width: i32) -> MinimapColumn {
@@ -1000,7 +1315,7 @@ mod tests {
     }
 
     #[test]
-    fn every_column_gets_one_tile_slot_after_the_label() {
+    fn every_column_gets_one_slot_after_the_label() {
         let snapshot = snapshot(vec![row(
             0,
             true,
@@ -1008,21 +1323,21 @@ mod tests {
         )]);
         let geometry = minimap_geometry(&snapshot, 10_000.0);
         let (bottom, tiles) = &geometry.rows[0];
-        assert!(close(*bottom, PANEL_PADDING));
+        assert!(close(*bottom, 0.0));
         for (index, &(x, width)) in tiles.iter().enumerate() {
             assert!(close(width, SLOT_WIDTH));
             assert!(close(
                 x,
-                PANEL_PADDING + LABEL_WIDTH + f64::from(u8::try_from(index).unwrap()) * SLOT_WIDTH
+                LABEL_WIDTH + f64::from(u8::try_from(index).unwrap()) * SLOT_WIDTH
             ));
         }
         assert!(close(
             geometry.width,
-            3.0 * SLOT_WIDTH + LABEL_WIDTH + 2.0 * PANEL_PADDING
+            3.0 * SLOT_WIDTH + LABEL_WIDTH + TRAILING_PADDING
         ));
         assert!(
-            close(geometry.height, MINIMAP_HEIGHT),
-            "one row is the usual height"
+            close(geometry.height, ROW_HEIGHT),
+            "one row is the capsule's height"
         );
     }
 
@@ -1037,16 +1352,13 @@ mod tests {
             ),
         ]);
         let geometry = minimap_geometry(&snapshot, 10_000.0);
-        assert!(close(
-            geometry.height,
-            2.0 * ROW_HEIGHT + 2.0 * PANEL_PADDING
-        ));
+        assert!(close(geometry.height, 2.0 * ROW_HEIGHT));
         // The first row is the top one.
-        assert!(close(geometry.rows[0].0, PANEL_PADDING + ROW_HEIGHT));
-        assert!(close(geometry.rows[1].0, PANEL_PADDING));
+        assert!(close(geometry.rows[0].0, ROW_HEIGHT));
+        assert!(close(geometry.rows[1].0, 0.0));
         assert!(close(
             geometry.width,
-            3.0 * SLOT_WIDTH + LABEL_WIDTH + 2.0 * PANEL_PADDING
+            3.0 * SLOT_WIDTH + LABEL_WIDTH + TRAILING_PADDING
         ));
     }
 
@@ -1060,6 +1372,50 @@ mod tests {
         let geometry = minimap_geometry(&snapshot, 800.0);
         assert!(close(geometry.width, 800.0));
         assert!(geometry.rows[0].1[0].1 < SLOT_WIDTH);
+    }
+
+    #[test]
+    fn the_marker_sits_concentric_around_the_focused_column() {
+        let mut focused = column(500, 500);
+        focused.focused = true;
+        let snapshot = snapshot(vec![row(0, true, vec![column(0, 500), focused])]);
+        let geometry = minimap_geometry(&snapshot, 10_000.0);
+        let marker = marker_rect(&snapshot, &geometry).expect("a focused column");
+        assert!(close(
+            marker.origin.x,
+            LABEL_WIDTH + SLOT_WIDTH + SLOT_INSET
+        ));
+        assert!(close(marker.size.width, SLOT_WIDTH - 2.0 * SLOT_INSET));
+        assert!(close(marker.origin.y, MARKER_INSET));
+        assert!(close(marker.size.height, ROW_HEIGHT - 2.0 * MARKER_INSET));
+        // As far from the capsule's end as from its top and bottom.
+        let right = marker.origin.x + marker.size.width;
+        assert!(close(geometry.width - right, MARKER_INSET));
+    }
+
+    #[test]
+    fn stepping_through_workspaces_marks_the_current_row() {
+        let mut snapshot = snapshot(vec![
+            row(0, false, vec![column(0, 500)]),
+            row(1, true, vec![column(0, 500), column(500, 500)]),
+        ]);
+        snapshot.workspaces = true;
+        let geometry = minimap_geometry(&snapshot, 10_000.0);
+        let marker = marker_rect(&snapshot, &geometry).expect("a current row");
+        assert!(close(marker.origin.x, MARKER_INSET));
+        assert!(close(
+            marker.size.width,
+            geometry.width - 2.0 * MARKER_INSET
+        ));
+        // The current row is the bottom one.
+        assert!(close(marker.origin.y, MARKER_INSET));
+    }
+
+    #[test]
+    fn no_focused_column_means_no_marker() {
+        let snapshot = snapshot(vec![row(0, true, vec![column(0, 500)])]);
+        let geometry = minimap_geometry(&snapshot, 10_000.0);
+        assert!(marker_rect(&snapshot, &geometry).is_none());
     }
 
     #[test]

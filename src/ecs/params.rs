@@ -205,16 +205,22 @@ pub struct FrameActivity<'w, 's> {
     resizing: Query<'w, 's, (), With<ResizeMarker>>,
     scrolling: Query<'w, 's, (), With<Scrolling>>,
     flash_messages: Query<'w, 's, (), With<FlashMessage>>,
+    minimap: Option<Res<'w, crate::minimap::MinimapState>>,
 }
 
 impl FrameActivity<'_, '_> {
     /// Returns `true` while any window is being moved, resized or scrolled, or
-    /// a flash message is on screen — i.e. while frames still need drawing.
+    /// a flash message is on screen or the minimap is moving — i.e. while
+    /// frames still need drawing.
     pub fn mid_frame(&self) -> bool {
         !self.repositioning.is_empty()
             || !self.resizing.is_empty()
             || !self.scrolling.is_empty()
             || !self.flash_messages.is_empty()
+            || self
+                .minimap
+                .as_ref()
+                .is_some_and(|minimap| minimap.animating())
     }
 }
 
