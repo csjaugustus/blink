@@ -159,6 +159,7 @@ A capsule of app icons along the bottom of the screen, one per column of the cur
 | `enabled` | Boolean | `false` | Show the minimap briefly while navigating. |
 | `interactive` | Boolean | `true` | Clicking an icon focuses that column's window. |
 | `duration` | Float (seconds) | `1.0` | How long the minimap stays up after the last navigation. |
+| `style` | String | `'icons'` | `'icons'`: one icon per column, the marker around the focused one. `'layouts'`: each column a tile as wide as the column really is (a screen's width of strip is three icons wide), the focused one brighter, and the marker framing the part of the strip that is on screen, sliding as you scroll. |
 
 **Example:**
 ```toml

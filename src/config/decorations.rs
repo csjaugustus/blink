@@ -25,6 +25,20 @@ pub struct MinimapOptions {
     /// Seconds the minimap stays up after the last navigation.
     /// Default: 1.0.
     pub duration: Option<f64>,
+    /// What each column looks like: `icons`, an icon per column, or
+    /// `layouts`, a tile as wide as the column with the visible part of the
+    /// strip framed.
+    /// Default: icons.
+    pub style: Option<MinimapStyle>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "lowercase")]
+pub enum MinimapStyle {
+    #[default]
+    Icons,
+    Layouts,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]

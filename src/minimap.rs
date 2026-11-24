@@ -124,6 +124,8 @@ pub struct MinimapSnapshot {
     pub viewport: (i32, i32),
     /// Switching workspaces: the current row is highlighted, not a tile.
     pub workspaces: bool,
+    /// Each column as wide as it is, rather than one icon each.
+    pub layouts: bool,
 }
 
 /// Where everything lands inside the panel, in points from its bottom left.
@@ -141,6 +143,9 @@ pub(crate) struct MinimapGeometry {
 /// `max_width`. Rows stack downwards from the top, each with room for its
 /// workspace number at the left. Points are from the capsule's bottom left.
 pub(crate) fn minimap_geometry(snapshot: &MinimapSnapshot, max_width: f64) -> MinimapGeometry {
+    if snapshot.layouts {
+        return layouts_geometry(snapshot, max_width);
+    }
     let longest = snapshot
         .rows
         .iter()
@@ -174,9 +179,90 @@ pub(crate) fn minimap_geometry(snapshot: &MinimapSnapshot, max_width: f64) -> Mi
     }
 }
 
+/// With the layouts style, how wide a whole screen's width of strip is drawn.
+const SCREEN_WIDTH: f64 = 3.0 * SLOT_WIDTH;
+/// ... and the narrowest a column's tile gets, so its icon still shows.
+const MIN_TILE_WIDTH: f64 = 22.0;
+
+/// The layouts style: each column's slot as wide as the column is, a
+/// [`SCREEN_WIDTH`] per screen's width, scaled down together when the longest
+/// row would make the minimap wider than `max_width`.
+fn layouts_geometry(snapshot: &MinimapSnapshot, max_width: f64) -> MinimapGeometry {
+    let screen = f64::from((snapshot.viewport.1 - snapshot.viewport.0).max(1));
+    let widths = snapshot
+        .rows
+        .iter()
+        .map(|row| {
+            row.columns
+                .iter()
+                .map(|column| (f64::from(column.width) / screen * SCREEN_WIDTH).max(MIN_TILE_WIDTH))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let longest = widths
+        .iter()
+        .map(|row| row.iter().sum::<f64>())
+        .fold(SLOT_WIDTH, f64::max);
+    let available = (max_width - LABEL_WIDTH - TRAILING_PADDING).max(1.0);
+    let scale = (available / longest).min(1.0);
+    #[allow(clippy::cast_precision_loss)]
+    let height = snapshot.rows.len() as f64 * ROW_HEIGHT;
+    MinimapGeometry {
+        rows: widths
+            .iter()
+            .enumerate()
+            .map(|(row_index, row)| {
+                #[allow(clippy::cast_precision_loss)]
+                let bottom = height - (row_index + 1) as f64 * ROW_HEIGHT;
+                let mut x = LABEL_WIDTH;
+                let tiles = row
+                    .iter()
+                    .map(|width| {
+                        let slot = (x, width * scale);
+                        x += width * scale;
+                        slot
+                    })
+                    .collect();
+                (bottom, tiles)
+            })
+            .collect(),
+        width: LABEL_WIDTH + longest * scale + TRAILING_PADDING,
+        height,
+    }
+}
+
+/// Where screen x `x` falls in a row laid out by [`layouts_geometry`]:
+/// proportionally inside the column it is in, at the start of the next
+/// column in a gap, and clamped to the row's ends. The pinned window is left
+/// out, being no part of the strip that scrolls.
+fn strip_x_to_slot(row: &MinimapRow, slots: &[(f64, f64)], x: i32) -> Option<f64> {
+    let columns = row
+        .columns
+        .iter()
+        .zip(slots)
+        .filter(|(column, _)| !column.pinned)
+        .collect::<Vec<_>>();
+    let &(first, &(first_x, _)) = columns.first()?;
+    let &(last, &(last_x, last_width)) = columns.last()?;
+    if x <= first.x {
+        return Some(first_x);
+    }
+    if x >= last.x + last.width {
+        return Some(last_x + last_width);
+    }
+    columns.iter().find_map(|&(column, &(slot_x, slot_width))| {
+        if x < column.x {
+            return Some(slot_x);
+        }
+        (x <= column.x + column.width)
+            .then(|| slot_x + f64::from(x - column.x) / f64::from(column.width.max(1)) * slot_width)
+    })
+}
+
 /// Where the marker sits, in the same points as [`MinimapGeometry`]: around
-/// the focused column while moving along the strip, around the current
-/// workspace's whole row while stepping through workspaces, or nowhere.
+/// the focused column (with the layouts style, around the part of the strip
+/// on screen) while moving along the strip, around the current workspace's
+/// whole row while stepping through workspaces, or nowhere.
 pub(crate) fn marker_rect(
     snapshot: &MinimapSnapshot,
     geometry: &MinimapGeometry,
@@ -189,6 +275,16 @@ pub(crate) fn marker_rect(
         .and_then(|(row, (bottom, slots))| {
             let (left, right) = if snapshot.workspaces {
                 (MARKER_INSET, geometry.width - MARKER_INSET)
+            } else if snapshot.layouts {
+                let pinned = row
+                    .columns
+                    .iter()
+                    .zip(slots)
+                    .find(|(column, _)| column.pinned)
+                    .map(|(_, &(x, _))| x);
+                let left = strip_x_to_slot(row, slots, snapshot.viewport.0)?;
+                let right = strip_x_to_slot(row, slots, snapshot.viewport.1)?;
+                (pinned.unwrap_or(left).min(left), right)
             } else {
                 let index = row.columns.iter().position(|column| column.focused)?;
                 let &(x, width) = slots.get(index)?;
@@ -544,6 +640,7 @@ fn minimap_snapshot(
         rows,
         viewport: (viewport.min.x, viewport.max.x),
         workspaces,
+        layouts: config.minimap_layouts(),
     };
 
     let edge = display.edge_bounds(dock, config);
@@ -619,6 +716,7 @@ enum TileClick {
 struct Tile {
     rect: NSRect,
     icon: Option<Retained<NSImage>>,
+    focused: bool,
     dimmed: bool,
     pinned: bool,
     click: TileClick,
@@ -644,6 +742,8 @@ struct CapsuleFrame {
     presence: f64,
     /// Under Reduce Motion the capsule only fades: no rising or growing.
     reduce_motion: bool,
+    /// Each column drawn as a tile as wide as it is, the layouts style.
+    layouts: bool,
     rows: Vec<RowLabel>,
     tiles: Vec<Tile>,
     /// Where clicks go; `None` when the minimap is not interactive.
@@ -816,13 +916,21 @@ fn draw_contents(frame: &CapsuleFrame, hairline: f64) {
 
     for tile in &frame.tiles {
         let rect = offset(tile.rect);
+        if frame.layouts {
+            draw_tile_box(rect, tile.focused);
+        }
         if tile.pinned {
             draw_pin_lock(rect);
         }
         let Some(icon) = &tile.icon else {
             continue;
         };
-        let size = ICON_SIZE
+        let largest = if frame.layouts {
+            BOXED_ICON_SIZE
+        } else {
+            ICON_SIZE
+        };
+        let size = largest
             .min(rect.size.width - 4.0)
             .min(rect.size.height - 8.0);
         if size < 8.0 {
@@ -846,6 +954,28 @@ fn draw_contents(frame: &CapsuleFrame, hairline: f64) {
             },
         );
     }
+}
+
+/// The largest an icon is drawn on a column's tile, the layouts style.
+const BOXED_ICON_SIZE: f64 = 18.0;
+/// Room left on each side of a tile inside its slot.
+const TILE_INSET: f64 = 1.5;
+
+/// The tile standing for a column in the layouts style: a soft rounded
+/// rectangle filling its slot, brighter for the focused column.
+fn draw_tile_box(slot: NSRect, focused: bool) {
+    let inset_y = MARKER_INSET + 3.0;
+    let rect = NSRect::new(
+        NSPoint::new(slot.origin.x + TILE_INSET, slot.origin.y + inset_y),
+        NSSize::new(
+            (slot.size.width - 2.0 * TILE_INSET).max(1.0),
+            (slot.size.height - 2.0 * inset_y).max(1.0),
+        ),
+    );
+    let radius = 5.0_f64.min(rect.size.width / 2.0);
+    let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
+    srgb(1.0, 1.0, 1.0, if focused { 0.24 } else { 0.11 }).setFill();
+    path.fill();
 }
 
 /// A row's workspace number, one-based, brighter for the current workspace.
@@ -929,6 +1059,7 @@ struct Content {
     height: f64,
     bottom_center: NSPoint,
     interactive: bool,
+    layouts: bool,
 }
 
 /// The marker's four edges, each on its own spring.
@@ -1106,6 +1237,7 @@ impl MinimapManager {
                 tiles.push(Tile {
                     rect: NSRect::new(NSPoint::new(x, *bottom), NSSize::new(width, ROW_HEIGHT)),
                     icon: column.pid.and_then(|pid| self.icon(pid)),
+                    focused: column.focused && row.active,
                     dimmed: !row.active || !column_on_screen(column, snapshot.viewport),
                     pinned: column.pinned,
                     click,
@@ -1145,6 +1277,7 @@ impl MinimapManager {
             height: geometry.height,
             bottom_center: bottom_center_abs_cg,
             interactive,
+            layouts: snapshot.layouts,
         });
         self.shown = Some(key);
         self.dirty = true;
@@ -1227,6 +1360,7 @@ impl MinimapManager {
             frame.marker_alpha = self.marker_alpha.value();
             frame.presence = self.presence.value();
             frame.reduce_motion = self.reduce_motion;
+            frame.layouts = content.layouts;
             frame.events = content.interactive.then(|| self.events.clone());
             if let Some((tiles, rows)) = content.layout.take() {
                 frame.tiles = tiles;
@@ -1281,7 +1415,8 @@ pub(crate) fn make_panel(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSPan
 mod tests {
     use super::{
         LABEL_WIDTH, MARKER_INSET, MinimapColumn, MinimapRow, MinimapSnapshot, ROW_HEIGHT,
-        SLOT_INSET, SLOT_WIDTH, TRAILING_PADDING, column_on_screen, marker_rect, minimap_geometry,
+        SCREEN_WIDTH, SLOT_INSET, SLOT_WIDTH, TRAILING_PADDING, column_on_screen, marker_rect,
+        minimap_geometry,
     };
 
     fn column(x: i32, width: i32) -> MinimapColumn {
@@ -1307,6 +1442,7 @@ mod tests {
             rows,
             viewport: (0, 1000),
             workspaces: false,
+            layouts: false,
         }
     }
 
@@ -1429,6 +1565,50 @@ mod tests {
         );
         assert!(!column_on_screen(&column(-1000, 1000), viewport));
         assert!(!column_on_screen(&column(1000, 500), viewport));
+    }
+
+    fn layouts(rows: Vec<MinimapRow>) -> MinimapSnapshot {
+        MinimapSnapshot {
+            layouts: true,
+            ..snapshot(rows)
+        }
+    }
+
+    #[test]
+    fn layouts_draw_each_column_as_wide_as_it_is() {
+        let snapshot = layouts(vec![row(0, true, vec![column(0, 500), column(500, 1000)])]);
+        let geometry = minimap_geometry(&snapshot, 10_000.0);
+        let tiles = &geometry.rows[0].1;
+        assert!(close(tiles[0].0, LABEL_WIDTH));
+        assert!(close(tiles[0].1, SCREEN_WIDTH / 2.0));
+        assert!(close(tiles[1].0, LABEL_WIDTH + SCREEN_WIDTH / 2.0));
+        assert!(close(tiles[1].1, SCREEN_WIDTH));
+    }
+
+    #[test]
+    fn layouts_frame_the_part_of_the_strip_on_screen() {
+        // Three half-screen columns, scrolled a quarter screen in.
+        let mut snapshot = layouts(vec![row(
+            0,
+            true,
+            vec![column(0, 500), column(500, 500), column(1000, 500)],
+        )]);
+        snapshot.viewport = (250, 1250);
+        let geometry = minimap_geometry(&snapshot, 10_000.0);
+        let marker = marker_rect(&snapshot, &geometry).expect("a viewport");
+        let half = SCREEN_WIDTH / 2.0;
+        assert!(close(marker.origin.x, LABEL_WIDTH + half / 2.0));
+        assert!(close(marker.size.width, SCREEN_WIDTH));
+    }
+
+    #[test]
+    fn layouts_clamp_the_frame_to_the_strip() {
+        let snapshot = layouts(vec![row(0, true, vec![column(200, 300)])]);
+        let geometry = minimap_geometry(&snapshot, 10_000.0);
+        let marker = marker_rect(&snapshot, &geometry).expect("a viewport");
+        let (x, width) = geometry.rows[0].1[0];
+        assert!(close(marker.origin.x, x));
+        assert!(close(marker.size.width, width));
     }
 
     #[test]

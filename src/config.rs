@@ -977,6 +977,13 @@ impl Config {
             .is_none_or(|interactive| interactive)
     }
 
+    /// Whether the minimap draws each column as wide as it is.
+    pub fn minimap_layouts(&self) -> bool {
+        self.minimap()
+            .and_then(|minimap| minimap.style)
+            .is_some_and(|style| style == decorations::MinimapStyle::Layouts)
+    }
+
     /// Seconds the minimap stays up after the last navigation.
     pub fn minimap_duration(&self) -> f64 {
         const DEFAULT_DURATION: f64 = 1.0;
