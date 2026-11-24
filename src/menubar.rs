@@ -10,17 +10,20 @@ use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSBezierPath, NSBitmapImageRep, NSCellImagePosition, NSColor, NSCompositingOperation,
-    NSControlStateValueOff, NSControlStateValueOn, NSDeviceRGBColorSpace, NSEvent, NSFont,
-    NSFontWeightSemibold, NSGradient, NSGraphicsContext, NSImage, NSImageScaling, NSImageView,
-    NSLayoutAttribute, NSMenu, NSMenuItem, NSScreen, NSStackView, NSStatusBar, NSStatusItem,
+    NSAttributedStringAttachmentConveniences, NSBezierPath, NSBitmapImageRep, NSCellImagePosition,
+    NSColor, NSCompositingOperation, NSControlStateValueOff, NSControlStateValueOn,
+    NSDeviceRGBColorSpace, NSEvent, NSFont, NSFontWeightSemibold, NSGradient, NSGraphicsContext,
+    NSImage, NSImageScaling, NSImageView, NSLayoutAttribute, NSMenu, NSMenuItem,
+    NSRunningApplication, NSScreen, NSStackView, NSStatusBar, NSStatusItem, NSTextAttachment,
     NSTextField, NSUserInterfaceLayoutOrientation, NSVariableStatusItemLength, NSView,
 };
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSData, NSDictionary, NSInteger, NSObject, NSString,
+    NSArray, NSAttributedString, NSData, NSDictionary, NSInteger, NSMutableAttributedString,
+    NSObject, NSString,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tracing::warn;
 
@@ -38,6 +41,7 @@ use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker};
 use crate::events::{Event, EventSender};
 use crate::manager::Application;
+use crate::platform::Pid;
 use crate::util::round_px;
 
 /// A menu or command choice overrides the configuration until changed again.
@@ -527,6 +531,8 @@ pub struct MenuBarManager {
     menu_workspaces: Option<(u32, Vec<WorkspaceSummary>, u8, String)>,
     current_content: Option<MenuBarContent>,
     visible: bool,
+    /// App icons for the workspace rows, by process.
+    icons: HashMap<Pid, Option<Retained<NSImage>>>,
 }
 
 /// One virtual workspace of the current macOS Space, and the apps that have a
@@ -535,6 +541,8 @@ pub struct MenuBarManager {
 pub(crate) struct WorkspaceSummary {
     pub virtual_index: u32,
     pub apps: Vec<String>,
+    /// The process of each of `apps`, in the same order, for its icon.
+    pub pids: Vec<Pid>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -573,6 +581,7 @@ impl MenuBarManager {
             menu_workspaces: None,
             current_content: None,
             visible,
+            icons: HashMap::new(),
         }
     }
 
@@ -662,12 +671,11 @@ impl MenuBarManager {
             .filter(|workspace| !workspace.apps.is_empty())
             .collect::<Vec<_>>();
         for workspace in &open {
-            let title = format!(
-                "{}  {}",
-                virtual_workspace_label(workspace.virtual_index),
-                apps_label(&workspace.apps)
-            );
-            let item = self.add_item(&title, Some(sel!(switchWorkspace:)));
+            let names = apps_label(&workspace.apps);
+            let item = self.add_item(&names, Some(sel!(switchWorkspace:)));
+            // The number, then each app's icon; the names, as a tooltip.
+            item.setAttributedTitle(Some(&self.workspace_title(workspace)));
+            item.setToolTip(Some(&NSString::from_str(&names)));
             item.setTag(isize::try_from(workspace.virtual_index).unwrap_or(isize::MAX));
             item.setState(if workspace.virtual_index == virtual_index {
                 NSControlStateValueOn
@@ -706,6 +714,77 @@ impl MenuBarManager {
             columns,
             screen_name.to_owned(),
         ));
+    }
+
+    /// A workspace row's title: its number, then the icon of each app with a
+    /// window there, once each in strip order, centred on the text.
+    fn workspace_title(&mut self, workspace: &WorkspaceSummary) -> Retained<NSAttributedString> {
+        const ICON_SIZE: f64 = 16.0;
+        const MAX_ICONS: usize = 8;
+        let font = NSFont::menuFontOfSize(0.0);
+        let keys = [&*NSString::from_str("NSFont")];
+        let objects = [&*font as &AnyObject];
+        let attributes = NSDictionary::from_slices(&keys, &objects);
+        let text = |text: &str| -> Retained<NSAttributedString> {
+            unsafe {
+                msg_send![
+                    NSAttributedString::alloc(),
+                    initWithString: &*NSString::from_str(text),
+                    attributes: &*attributes
+                ]
+            }
+        };
+        let title = NSMutableAttributedString::new();
+        title.appendAttributedString(&text(&format!(
+            "{}  ",
+            virtual_workspace_label(workspace.virtual_index)
+        )));
+        let mut seen = Vec::new();
+        let unique = workspace
+            .pids
+            .iter()
+            .zip(&workspace.apps)
+            .filter(|(pid, _)| {
+                let new = !seen.contains(*pid);
+                seen.push(**pid);
+                new
+            })
+            .take(MAX_ICONS);
+        for (index, (&pid, name)) in unique.enumerate() {
+            if index > 0 {
+                // A thin space between icons.
+                title.appendAttributedString(&text("\u{2009}"));
+            }
+            let Some(icon) = self.app_icon(pid) else {
+                title.appendAttributedString(&text(name));
+                continue;
+            };
+            let attachment = NSTextAttachment::new();
+            attachment.setImage(Some(&icon));
+            attachment.setBounds(CGRect::new(
+                CGPoint::new(0.0, ((font.capHeight() - ICON_SIZE) / 2.0).round()),
+                CGSize::new(ICON_SIZE, ICON_SIZE),
+            ));
+            title.appendAttributedString(&NSAttributedString::attributedStringWithAttachment(
+                &attachment,
+            ));
+        }
+        Retained::into_super(title)
+    }
+
+    fn app_icon(&mut self, pid: Pid) -> Option<Retained<NSImage>> {
+        // Bounded so apps that come and go cannot grow it without end.
+        const MAX_CACHED_ICONS: usize = 64;
+        if self.icons.len() >= MAX_CACHED_ICONS && !self.icons.contains_key(&pid) {
+            self.icons.clear();
+        }
+        self.icons
+            .entry(pid)
+            .or_insert_with(|| {
+                NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                    .and_then(|app| app.icon())
+            })
+            .clone()
     }
 
     fn add_item(&self, title: &str, action: Option<objc2::runtime::Sel>) -> Retained<NSMenuItem> {
@@ -1120,28 +1199,28 @@ pub fn update_menu_bar(
         return;
     }
     let strip = active_display.active_strip();
-    let app_name = |entity| {
+    let app_of = |entity| {
         let window = windows.get(entity)?;
         let (_, _, parent) = windows.find_parent(window.id())?;
-        apps.get(parent).ok().map(|app| app.name().to_string())
+        apps.get(parent)
+            .ok()
+            .map(|app| (app.name().to_string(), app.pid()))
     };
     // The focused display has its own numbering, starting at 1.
     let list = workspaces.on_display(active_display.entity());
     let summaries = list
         .iter()
         .zip(0u32..)
-        .map(|(workspace, number)| WorkspaceSummary {
-            virtual_index: number,
-            apps: workspaces
+        .map(|(workspace, number)| {
+            let (apps, pids) = workspaces
                 .strip(workspace.strip)
-                .map(|strip| {
-                    strip
-                        .all_windows()
-                        .into_iter()
-                        .filter_map(app_name)
-                        .collect()
-                })
-                .unwrap_or_default(),
+                .map(|strip| strip.all_windows().into_iter().filter_map(app_of).unzip())
+                .unwrap_or_default();
+            WorkspaceSummary {
+                virtual_index: number,
+                apps,
+                pids,
+            }
         })
         .collect::<Vec<_>>();
     let current = list
@@ -1503,6 +1582,7 @@ mod tests {
         super::WorkspaceSummary {
             virtual_index,
             apps: apps.iter().map(|app| (*app).to_string()).collect(),
+            pids: (0..).take(apps.len()).collect(),
         }
     }
 
