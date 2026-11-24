@@ -46,6 +46,7 @@ pub mod focus;
 pub mod layout;
 #[cfg(feature = "lua")]
 pub mod layout_ops;
+pub mod memory;
 pub mod mouse;
 pub mod numbering;
 pub mod params;
@@ -252,6 +253,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 .chain()
                 .run_if(resource_exists::<Initializing>),
             (
+                memory::recall_relaunched_apps.run_if(not(resource_exists::<Initializing>)),
                 triggers::apply_window_defaults,
                 systems::detect_tabbed_windows.run_if(native_tabs_enabled),
                 triggers::apply_window_positions,
@@ -275,6 +277,9 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 .run_if(on_timer(LOW_POWER_MODE_CHECK)),
             systems::cleanup_on_exit,
             restore::tick_restore_grace,
+            memory::remember_window_placements
+                .run_if(not(resource_exists::<Initializing>))
+                .run_if(on_timer(Duration::from_secs(1))),
             state::periodic_state_save.run_if(on_timer(Duration::from_mins(5))),
             state::cleanup_on_exit,
             script_state::periodic_script_state_save.run_if(on_timer(Duration::from_mins(5))),

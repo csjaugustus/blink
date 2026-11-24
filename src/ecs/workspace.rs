@@ -174,9 +174,11 @@ impl Plugin for WorkspaceEventsPlugin {
 
 /// Marker component to move a window to a specific virtual index on its current workspace.
 #[derive(Component)]
-pub(super) struct VirtualMoveMarker {
+pub(crate) struct VirtualMoveMarker {
     pub target_virtual_index: u32,
     pub move_focus: MoveFocus,
+    /// The column to land in on an existing workspace; `None` appends.
+    pub column: Option<usize>,
 }
 
 #[derive(Component, Debug)]
@@ -952,9 +954,12 @@ fn handle_virtual_window_moves(
         // Move the window before moving markers to avoid being detected as a moved window.
         for (entity, mut strip, _, _, _) in &mut workspaces {
             if entity == target_entity {
-                match mid_placement {
-                    Some((slot, _)) => strip.insert_tab_group_at(slot, &moving_entities),
-                    None => strip.append_tab_group(&moving_entities),
+                match (mid_placement, move_marker.column) {
+                    (Some((slot, _)), _) => strip.insert_tab_group_at(slot, &moving_entities),
+                    (None, Some(column)) if column < strip.len() => {
+                        strip.insert_tab_group_at(column, &moving_entities);
+                    }
+                    (None, _) => strip.append_tab_group(&moving_entities),
                 }
             } else {
                 for moving_entity in &moving_entities {
@@ -1315,6 +1320,7 @@ fn move_virtual_workspace_bind(
         entity_commands.try_insert(VirtualMoveMarker {
             target_virtual_index,
             move_focus,
+            column: None,
         });
     }
 
@@ -1442,6 +1448,7 @@ fn drop_on_workspace(
         entity_commands.try_insert(VirtualMoveMarker {
             target_virtual_index,
             move_focus: MoveFocus::Stay,
+            column: None,
         });
     }
     debug!("Dropped {window} on virtual space {target_virtual_index}");

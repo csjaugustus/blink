@@ -79,6 +79,7 @@ pub fn register_commands(app: &mut bevy::app::App) {
     app.init_resource::<crate::menubar::MenuBarVisibility>()
         .init_resource::<crate::minimap::MinimapState>()
         .init_resource::<crate::ecs::columns::ColumnChoices>()
+        .init_resource::<crate::ecs::memory::WindowMemory>()
         .add_systems(
             PreUpdate,
             (

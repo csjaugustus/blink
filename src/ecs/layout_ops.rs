@@ -125,6 +125,7 @@ fn apply(
                     } else {
                         MoveFocus::Stay
                     },
+                    column: None,
                 });
             }
         }

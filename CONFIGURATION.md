@@ -503,6 +503,17 @@ title = "Screenshot.*"
 floating = true
 ```
 
+### Relaunched apps
+
+Separately from session restore, fih remembers where each app's tiled windows
+are, by app, once they have stayed put for 10 seconds. If an app quits and is
+started again within 30 seconds (an update, a crash, a restart), the windows it
+opens in the next minute go back to the workspaces and columns they were in:
+one that lived on the current workspace lands in its old column, and one that
+lived on another workspace goes back there out of sight, leaving focus where it
+is. An app you open later opens where you are, as usual. A `[windows]` rule's
+`index` still wins. Nothing is written to disk.
+
 ### Session Restore
 
 fih saves its managed window layout and can restore it the next time it

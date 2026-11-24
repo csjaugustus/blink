@@ -1469,6 +1469,7 @@ fn watch_float_rule(window: &Window, entity: Entity, commands: &mut Commands) {
 }
 
 #[instrument(level = Level::DEBUG, skip_all)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_window_positions(
     added: Populated<Entity, Added<Window>>,
     mut workspaces: Query<(Entity, &mut LayoutStrip, Has<ActiveWorkspaceMarker>)>,
@@ -1476,6 +1477,7 @@ pub(super) fn apply_window_positions(
     initializing: Option<Res<Initializing>>,
     restore: Option<Res<crate::ecs::restore::SessionRestore>>,
     restoration: Option<Res<FihState>>,
+    mut recollection: crate::ecs::memory::Recollection,
     mut ctx: WindowCtx,
 ) {
     for entity in added {
@@ -1531,14 +1533,27 @@ pub(super) fn apply_window_positions(
         let allready_inserted = workspaces
             .iter_mut()
             .find_map(|(_, strip, _)| strip.contains(entity).then_some(strip));
+        // A window sent back to the workspace it lived on before its app
+        // relaunched opens there, out of sight, and leaves focus alone.
+        let mut sent_away = false;
         if initializing.is_none()
             && allready_inserted.is_none()
             && let Some(mut strip) = workspaces
                 .iter_mut()
                 .find_map(|(_, strip, active)| active.then_some(strip))
         {
+            let recalled = if restore.is_none() {
+                recollection.place(entity, window, &strip, &mut ctx.commands)
+            } else {
+                crate::ecs::memory::Recalled::Nothing
+            };
+            sent_away = matches!(recalled, crate::ecs::memory::Recalled::SentAway);
             // Attempt inserting the window at a pre-defined position.
-            let insert_at = properties.insertion().map_or_else(
+            let insert_at = properties.insertion().or(match recalled {
+                crate::ecs::memory::Recalled::Here(column) => Some(column),
+                _ => None,
+            });
+            let insert_at = insert_at.map_or_else(
                 || {
                     // Otherwise attempt inserting it after the current focus.
                     let focused_window = ctx.windows.focused();
@@ -1574,23 +1589,27 @@ pub(super) fn apply_window_positions(
 
         // During init, skip per-window reshuffles. finish_setup does a single
         // reshuffle after all windows are added.
-        if initializing.is_none() {
-            if properties.dont_focus() {
-                if let Some((focus, prev)) = ctx.windows.focused() {
-                    debug!(
-                        "Not focusing new window {entity}, keeping focus on '{}'",
-                        focus.title().unwrap_or_default()
-                    );
-                    ctx.commands.focus_entity(prev, true);
-                }
-            } else {
-                debug!("Synthesizing WindowFocused for newly spawned window {entity}");
-                ctx.commands
-                    .trigger(SendMessageTrigger(Event::WindowFocused {
-                        window_id: window.id(),
-                    }));
-            }
+        if initializing.is_none() && !sent_away {
+            focus_new_window(entity, window.id(), properties.dont_focus(), &mut ctx);
         }
+    }
+}
+
+/// Focuses a newly placed window, unless its rules say to keep focus where
+/// it is.
+fn focus_new_window(entity: Entity, window_id: WinID, dont_focus: bool, ctx: &mut WindowCtx) {
+    if dont_focus {
+        if let Some((focus, prev)) = ctx.windows.focused() {
+            debug!(
+                "Not focusing new window {entity}, keeping focus on '{}'",
+                focus.title().unwrap_or_default()
+            );
+            ctx.commands.focus_entity(prev, true);
+        }
+    } else {
+        debug!("Synthesizing WindowFocused for newly spawned window {entity}");
+        ctx.commands
+            .trigger(SendMessageTrigger(Event::WindowFocused { window_id }));
     }
 }
 
