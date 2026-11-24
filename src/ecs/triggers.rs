@@ -1478,6 +1478,7 @@ pub(super) fn apply_window_positions(
     restore: Option<Res<crate::ecs::restore::SessionRestore>>,
     restoration: Option<Res<FihState>>,
     mut recollection: crate::ecs::memory::Recollection,
+    mut replacements: crate::ecs::replacement::Replacements,
     mut ctx: WindowCtx,
 ) {
     for entity in added {
@@ -1531,13 +1532,19 @@ pub(super) fn apply_window_positions(
 
         // During startup, the window is already inserted into some strip by finish_setup.
         let allready_inserted = workspaces
-            .iter_mut()
-            .find_map(|(_, strip, _)| strip.contains(entity).then_some(strip));
+            .iter()
+            .any(|(_, strip, _)| strip.contains(entity));
+        // A window replacing one its app just closed takes that column back.
+        let replaced = (initializing.is_none() && !allready_inserted && restore.is_none())
+            .then(|| replacements.take_back(entity, window, &mut workspaces, &mut ctx.commands))
+            .flatten();
         // A window sent back to the workspace it lived on before its app
-        // relaunched opens there, out of sight, and leaves focus alone.
-        let mut sent_away = false;
+        // relaunched opens there, out of sight, and leaves focus alone; so
+        // does one replacing a window of a workspace not on screen.
+        let mut sent_away = replaced == Some(false);
         if initializing.is_none()
-            && allready_inserted.is_none()
+            && !allready_inserted
+            && replaced.is_none()
             && let Some(mut strip) = workspaces
                 .iter_mut()
                 .find_map(|(_, strip, active)| active.then_some(strip))
@@ -1713,15 +1720,43 @@ pub(super) fn refresh_configuration_trigger(
 
 pub(super) fn window_removal_trigger(
     trigger: On<Remove, Window>,
-    mut workspaces: Query<&mut LayoutStrip>,
+    mut workspaces: Query<(Entity, &mut LayoutStrip)>,
+    windows: Query<(&Position, &Bounds, &ChildOf), With<Window>>,
+    apps: Query<&Application>,
+    closed: Option<ResMut<crate::ecs::replacement::ClosedSlots>>,
+    time: Res<Time>,
 ) {
     let entity = trigger.event().entity;
 
-    if let Some(mut strip) = workspaces.iter_mut().find(|strip| strip.contains(entity)) {
+    if let Some((strip_entity, mut strip)) = workspaces
+        .iter_mut()
+        .find(|(_, strip)| strip.contains(entity))
+    {
         debug!(
             "Removing despawned entity {entity} from strip {}",
             strip.id()
         );
+        // A window alone in its column leaves the column for a replacement
+        // its app may open in the same spot straight away.
+        let lone = strip
+            .index_of(entity)
+            .ok()
+            .filter(|&column| matches!(strip.get(column), Ok(Column::Single(_))));
+        if let Some(column) = lone
+            && !strip.is_pinned(entity)
+            && let Some(mut closed) = closed
+            && let Ok((Position(origin), Bounds(size), child_of)) = windows.get(entity)
+            && let Ok(app) = apps.get(child_of.parent())
+        {
+            let pid = app.pid();
+            closed.remember(crate::ecs::replacement::ClosedSlot {
+                pid,
+                frame: IRect::from_corners(*origin, *origin + *size),
+                strip: strip_entity,
+                column,
+                closed_at: time.elapsed(),
+            });
+        }
         strip.remove(entity);
     }
 }

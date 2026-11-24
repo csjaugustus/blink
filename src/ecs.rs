@@ -52,6 +52,7 @@ pub mod mouse;
 pub mod numbering;
 pub mod params;
 pub mod parking;
+pub mod replacement;
 pub(crate) mod restore;
 pub mod script_state;
 pub mod scroll;

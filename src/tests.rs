@@ -11,6 +11,7 @@ mod mocks;
 mod mouse_focus;
 mod parking;
 mod pinning;
+mod replacement;
 mod session_restore;
 mod state;
 mod tabbed_display;

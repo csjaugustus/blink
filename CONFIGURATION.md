@@ -515,6 +515,14 @@ lived on another workspace goes back there out of sight, leaving focus where it
 is. An app you open later opens where you are, as usual. A `[windows]` rule's
 `index` still wins. Nothing is written to disk.
 
+### Recreated windows
+
+Some apps close a window and straight away open a new one in the same spot
+when they change state. fih keeps a closed window's column for a second: a new
+window of the same app opening within 8 points of where the old one was goes
+back into that column, as wide as the old one was, instead of opening beside
+the focused window. Only a window alone in its column leaves one to take back.
+
 ### Arrangement journal
 
 Every few seconds fih checks where windows really are against where it put

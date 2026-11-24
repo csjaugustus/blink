@@ -81,6 +81,7 @@ pub fn register_commands(app: &mut bevy::app::App) {
         .init_resource::<crate::ecs::columns::ColumnChoices>()
         .init_resource::<crate::ecs::memory::WindowMemory>()
         .init_resource::<crate::ecs::journal::AnomalyTracker>()
+        .init_resource::<crate::ecs::replacement::ClosedSlots>()
         .add_systems(
             PreUpdate,
             (
