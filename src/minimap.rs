@@ -1,10 +1,9 @@
-//! The strip minimap: a row of app icons along the bottom of the screen, one
-//! per column, labelled with its workspace number. Moving around the strip
-//! shows the current workspace's row; switching workspaces shows a row for
-//! every workspace with windows, the current one highlighted. It comes up
-//! briefly while navigating (`[decorations.minimap] enabled`) and stays up
-//! while toggled on with `strip_show`. Clicking an icon focuses that column,
-//! or switches to its workspace.
+//! The strip minimap: a capsule of app icons along the bottom of the screen,
+//! one per column of the current workspace, labelled with its number. Moving
+//! around the strip, or stepping up or down to another workspace, shows the
+//! workspace you are on. It comes up briefly while navigating
+//! (`[decorations.minimap] enabled`) and stays up while toggled on with
+//! `strip_show`. Clicking an icon focuses that column.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -45,25 +44,25 @@ use crate::motion::Animated;
 use crate::platform::Pid;
 
 /// Height of one workspace's row: the capsule's height with a single row.
-const ROW_HEIGHT: f64 = 44.0;
+const ROW_HEIGHT: f64 = 64.0;
 /// Gap between the minimap and the bottom of the usable screen area.
 pub(crate) const MINIMAP_BOTTOM_MARGIN: f64 = 24.0;
 /// The minimap never grows past this share of the display width.
 const MAX_WIDTH_RATIO: f64 = 0.8;
 /// Room at the left of each row for its workspace number, from the capsule's edge.
-const LABEL_WIDTH: f64 = 34.0;
-const LABEL_FONT_SIZE: f64 = 13.0;
+const LABEL_WIDTH: f64 = 44.0;
+const LABEL_FONT_SIZE: f64 = 16.0;
 /// Each column's room in a row: its icon, centred, and the marker around it.
-const SLOT_WIDTH: f64 = 40.0;
+const SLOT_WIDTH: f64 = 60.0;
 /// Space after the last slot, so the marker sits as far from the capsule's
 /// end as from its top and bottom.
 const TRAILING_PADDING: f64 = MARKER_INSET - SLOT_INSET;
-const ICON_SIZE: f64 = 24.0;
+const ICON_SIZE: f64 = 34.0;
 /// The marker, a pill inside the capsule's pill: inset the same on every side
 /// so the two curves share a centre.
-const MARKER_INSET: f64 = 6.0;
+const MARKER_INSET: f64 = 8.0;
 /// The marker's inset from either side of its slot.
-const SLOT_INSET: f64 = 2.0;
+const SLOT_INSET: f64 = 3.0;
 const CAPSULE_RADIUS: f64 = ROW_HEIGHT / 2.0;
 const MARKER_RADIUS: f64 = CAPSULE_RADIUS - MARKER_INSET;
 /// Room around the capsule for its shadow and the rise it enters with.
@@ -75,7 +74,7 @@ const PIN_RED: f64 = 1.0;
 const PIN_GREEN: f64 = 0.62;
 const PIN_BLUE: f64 = 0.04;
 /// Height of the lock drawn on the pinned window's slot.
-const PIN_LOCK_HEIGHT: f64 = 9.0;
+const PIN_LOCK_HEIGHT: f64 = 11.0;
 /// The focus colour: the teal of the default focus border.
 const FOCUS_RED: f64 = 0x5A as f64 / 255.0;
 const FOCUS_GREEN: f64 = 0xC5 as f64 / 255.0;
@@ -93,6 +92,8 @@ const WIDTH_SECONDS: f64 = 0.15;
 /// The capsule grows from this scale as it comes in, rising this far.
 const REST_SCALE: f64 = 0.96;
 const RISE: f64 = 6.0;
+/// The longest step the capsule's motion takes in one frame.
+const MAX_STEP_SECONDS: f64 = 1.0 / 60.0;
 /// Hovering keeps the minimap up; leaving it gives this long before it goes.
 const HOVER_GRACE_SECONDS: f32 = 0.6;
 
@@ -122,8 +123,6 @@ pub struct MinimapRow {
 pub struct MinimapSnapshot {
     pub rows: Vec<MinimapRow>,
     pub viewport: (i32, i32),
-    /// Switching workspaces: the current row is highlighted, not a tile.
-    pub workspaces: bool,
     /// Each column as wide as it is, rather than one icon each.
     pub layouts: bool,
 }
@@ -260,9 +259,8 @@ fn strip_x_to_slot(row: &MinimapRow, slots: &[(f64, f64)], x: i32) -> Option<f64
 }
 
 /// Where the marker sits, in the same points as [`MinimapGeometry`]: around
-/// the focused column (with the layouts style, around the part of the strip
-/// on screen) while moving along the strip, around the current workspace's
-/// whole row while stepping through workspaces, or nowhere.
+/// the focused column, or with the layouts style around the part of the
+/// strip on screen; nowhere without either.
 pub(crate) fn marker_rect(
     snapshot: &MinimapSnapshot,
     geometry: &MinimapGeometry,
@@ -273,9 +271,7 @@ pub(crate) fn marker_rect(
         .zip(&geometry.rows)
         .find(|(row, _)| row.active)
         .and_then(|(row, (bottom, slots))| {
-            let (left, right) = if snapshot.workspaces {
-                (MARKER_INSET, geometry.width - MARKER_INSET)
-            } else if snapshot.layouts {
+            let (left, right) = if snapshot.layouts {
                 let pinned = row
                     .columns
                     .iter()
@@ -314,7 +310,8 @@ enum MinimapMode {
     /// Moving around the strip: the current workspace's row.
     #[default]
     Strip,
-    /// Switching workspaces: a row for every workspace with windows.
+    /// Stepping up or down through workspaces: the row of the one landed on,
+    /// kept up across the switch.
     Workspaces,
 }
 
@@ -331,6 +328,9 @@ pub struct MinimapState {
     on_screen: Option<f64>,
     /// The capsule is still moving: coming in, going, or its marker travelling.
     animating: bool,
+    /// The workspace it showed is gone from the screen: take it down at
+    /// once rather than fade out a strip that is no longer there.
+    gone_at_once: bool,
 }
 
 impl MinimapState {
@@ -346,12 +346,6 @@ impl MinimapState {
         if state.on_screen != on_screen {
             state.on_screen = on_screen;
         }
-    }
-
-    /// Whether the minimap shows every workspace's row, as when stepping up
-    /// or down through them, rather than just the current one.
-    pub fn shows_every_workspace(&self) -> bool {
-        self.mode == MinimapMode::Workspaces && !self.pinned
     }
 
     pub fn visible(&self) -> bool {
@@ -381,9 +375,8 @@ enum MinimapRequest {
     Dismiss,
 }
 
-/// Shows the minimap for left and right navigation (the current row) and
-/// for stepping up or down through workspaces (every row); a jump straight to
-/// a workspace takes it down.
+/// Shows the minimap for left and right navigation and for stepping up or
+/// down through workspaces; a jump straight to a workspace takes it down.
 pub(crate) fn minimap_on_command(
     mut messages: MessageReader<Event>,
     config: Res<Config>,
@@ -408,7 +401,10 @@ pub(crate) fn minimap_on_command(
     });
     match request {
         Some(MinimapRequest::Show(mode)) => state.poke(&config, mode),
-        Some(MinimapRequest::Dismiss) if state.timer.is_some() => state.timer = None,
+        Some(MinimapRequest::Dismiss) if state.timer.is_some() => {
+            state.timer = None;
+            state.gone_at_once = true;
+        }
         _ => (),
     }
 }
@@ -485,6 +481,7 @@ pub(crate) fn minimap_on_workspace_switch(
 ) {
     if state.timer.is_some() && state.mode == MinimapMode::Strip {
         state.timer = None;
+        state.gone_at_once = true;
     }
 }
 
@@ -565,7 +562,6 @@ pub(crate) fn update_minimap(
                 focused.iter().next(),
                 &config,
                 &catalog,
-                state.shows_every_workspace(),
             )
         })
         .flatten();
@@ -578,9 +574,12 @@ pub(crate) fn update_minimap(
         );
         Some(geometry.height)
     } else {
-        manager.hide();
+        manager.hide(state.gone_at_once);
         None
     };
+    if state.gone_at_once {
+        state.gone_at_once = false;
+    }
     MinimapState::set_on_screen(&mut state, on_screen);
 
     let animating = manager.tick(clock.delta_secs_f64());
@@ -599,7 +598,6 @@ fn minimap_snapshot(
     focused: Option<Entity>,
     config: &Config,
     catalog: &crate::ecs::numbering::WorkspaceCatalog,
-    workspaces: bool,
 ) -> Option<(MinimapSnapshot, MinimapGeometry, NSPoint)> {
     let (_, _, _, _, child_of, _) = strips.iter().find(|strip| strip.5)?;
     let (display, dock) = displays.get(child_of.parent()).ok()?;
@@ -612,14 +610,14 @@ fn minimap_snapshot(
             .position(|workspace| workspace.strip == entity)
             .and_then(|number| u32::try_from(number).ok())
     };
-    let mut rows = strips
+    let rows = strips
         .iter()
         .filter_map(
             |(entity, strip, Position(position), reposition, _, active)| {
-                let number = number_of(entity)?;
-                if !active && !workspaces {
+                if !active {
                     return None;
                 }
+                let number = number_of(entity)?;
                 let strip_x = reposition.map_or(position.x, |target| target.0.x);
                 Some(MinimapRow {
                     virtual_index: number,
@@ -628,18 +626,13 @@ fn minimap_snapshot(
                 })
             },
         )
-        // Workspaces without windows are left out; the current one stays,
-        // so it is clear where the switch landed.
-        .filter(|row| row.active || !row.columns.is_empty())
         .collect::<Vec<_>>();
-    rows.sort_by_key(|row| row.virtual_index);
     if rows.iter().all(|row| row.columns.is_empty()) {
         return None;
     }
     let snapshot = MinimapSnapshot {
         rows,
         viewport: (viewport.min.x, viewport.max.x),
-        workspaces,
         layouts: config.minimap_layouts(),
     };
 
@@ -957,7 +950,7 @@ fn draw_contents(frame: &CapsuleFrame, hairline: f64) {
 }
 
 /// The largest an icon is drawn on a column's tile, the layouts style.
-const BOXED_ICON_SIZE: f64 = 18.0;
+const BOXED_ICON_SIZE: f64 = 26.0;
 /// Room left on each side of a tile inside its slot.
 const TILE_INSET: f64 = 1.5;
 
@@ -1283,9 +1276,13 @@ impl MinimapManager {
         self.dirty = true;
     }
 
-    /// Sends the capsule out; it goes once it has faded.
-    fn hide(&mut self) {
-        if self.presence.target() > 0.0 {
+    /// Sends the capsule out, at once when `now`; otherwise it goes once it
+    /// has faded.
+    fn hide(&mut self, now: bool) {
+        if now && self.presence.value() > 0.0 {
+            self.presence.snap(0.0);
+            self.dirty = true;
+        } else if self.presence.target() > 0.0 {
             self.presence.aim_over(0.0, EXIT_SECONDS);
             self.dirty = true;
         }
@@ -1294,6 +1291,10 @@ impl MinimapManager {
     /// Steps the capsule's motion by `dt` seconds and draws it. Returns
     /// whether it is still moving.
     fn tick(&mut self, dt: f64) -> bool {
+        // The frame a key press wakes the loop from idle reports the whole
+        // sleep as its `dt`, up to half a second: taken whole, it would finish
+        // every motion in one step and nothing would be seen to move.
+        let dt = dt.min(MAX_STEP_SECONDS);
         let mut moving = self.presence.tick(dt);
         moving |= self.width.tick(dt);
         moving |= self.marker_alpha.tick(dt);
@@ -1441,7 +1442,6 @@ mod tests {
         MinimapSnapshot {
             rows,
             viewport: (0, 1000),
-            workspaces: false,
             layouts: false,
         }
     }
@@ -1527,24 +1527,6 @@ mod tests {
         // As far from the capsule's end as from its top and bottom.
         let right = marker.origin.x + marker.size.width;
         assert!(close(geometry.width - right, MARKER_INSET));
-    }
-
-    #[test]
-    fn stepping_through_workspaces_marks_the_current_row() {
-        let mut snapshot = snapshot(vec![
-            row(0, false, vec![column(0, 500)]),
-            row(1, true, vec![column(0, 500), column(500, 500)]),
-        ]);
-        snapshot.workspaces = true;
-        let geometry = minimap_geometry(&snapshot, 10_000.0);
-        let marker = marker_rect(&snapshot, &geometry).expect("a current row");
-        assert!(close(marker.origin.x, MARKER_INSET));
-        assert!(close(
-            marker.size.width,
-            geometry.width - 2.0 * MARKER_INSET
-        ));
-        // The current row is the bottom one.
-        assert!(close(marker.origin.y, MARKER_INSET));
     }
 
     #[test]

@@ -68,7 +68,7 @@ fn strip_show_toggles_the_minimap() {
 }
 
 #[test]
-fn stepping_through_workspaces_shows_every_row_and_a_jump_shows_none() {
+fn stepping_through_workspaces_shows_the_minimap_and_a_jump_shows_none() {
     let config = Config::try_from("[decorations.minimap]\nenabled = true\n[bindings]\n")
         .expect("config should parse");
 
@@ -76,11 +76,9 @@ fn stepping_through_workspaces_shows_every_row_and_a_jump_shows_none() {
         .with_config(config)
         .with_windows(2)
         .on_iteration(1, |world, _state| {
-            let state = world.resource::<MinimapState>();
-            assert!(state.visible());
             assert!(
-                state.shows_every_workspace(),
-                "up / down shows every workspace's row"
+                world.resource::<MinimapState>().visible(),
+                "up / down shows the workspace landed on"
             );
         })
         .on_iteration(2, |world, _state| {
@@ -114,7 +112,7 @@ fn switching_workspaces_mid_navigation_keeps_the_minimap_up() {
         .on_iteration(2, |world, _state| {
             assert!(
                 minimap_visible(world),
-                "stepping to another workspace turns the strip into every workspace's rows"
+                "stepping to another workspace keeps the minimap up, on the new workspace"
             );
         })
         .run(vec![
