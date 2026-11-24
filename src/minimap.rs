@@ -75,11 +75,6 @@ const PIN_GREEN: f64 = 0.62;
 const PIN_BLUE: f64 = 0.04;
 /// Height of the lock drawn on the pinned window's slot.
 const PIN_LOCK_HEIGHT: f64 = 11.0;
-/// The focus colour: the teal of the default focus border.
-const FOCUS_RED: f64 = 0x5A as f64 / 255.0;
-const FOCUS_GREEN: f64 = 0xC5 as f64 / 255.0;
-const FOCUS_BLUE: f64 = 0xC9 as f64 / 255.0;
-pub(crate) const FOCUS_RGB: (f64, f64, f64) = (FOCUS_RED, FOCUS_GREEN, FOCUS_BLUE);
 
 /// How the capsule moves, as rough durations in seconds: it comes in a little
 /// slower than it goes, the marker's leading edge outruns its trailing one so
@@ -805,9 +800,47 @@ fn srgb(red: f64, green: f64, blue: f64, alpha: f64) -> Retained<NSColor> {
 }
 
 /// An sRGB colour from its `0xRRGGBB` hex.
-fn hex(rgb: u32, alpha: f64) -> Retained<NSColor> {
+pub(crate) fn hex(rgb: u32, alpha: f64) -> Retained<NSColor> {
     let channel = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
     srgb(channel(16), channel(8), channel(0), alpha)
+}
+
+/// The HUD's fill, its hairline edge and its text.
+pub(crate) const HUD_FILL: u32 = 0x0016_1618;
+pub(crate) const HUD_HAIRLINE: u32 = 0x0030_3036;
+pub(crate) const HUD_TEXT: u32 = 0x00F4_F4F6;
+/// Room around a HUD pill for its shadows.
+pub(crate) const HUD_SHADOW_MARGIN: f64 = SHADOW_MARGIN;
+
+/// Draws the HUD's pill: solid dark with two soft shadows, a wide one and a
+/// close one, and a hairline `hairline` wide just inside its edge. Returns
+/// its outline, to clip what goes inside to it.
+pub(crate) fn draw_hud_pill(rect: NSRect, radius: f64, hairline: f64) -> Retained<NSBezierPath> {
+    let pill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
+    for (blur, offset, alpha) in [(22.0, -8.0, 0.32), (5.0, -1.5, 0.30)] {
+        NSGraphicsContext::saveGraphicsState_class();
+        let shadow = NSShadow::new();
+        shadow.setShadowBlurRadius(blur);
+        shadow.setShadowOffset(NSSize::new(0.0, offset));
+        shadow.setShadowColor(Some(&srgb(0.0, 0.0, 0.0, alpha)));
+        shadow.set();
+        hex(HUD_FILL, 1.0).setFill();
+        pill.fill();
+        NSGraphicsContext::restoreGraphicsState_class();
+    }
+    let inset = hairline / 2.0;
+    let edge = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+        NSRect::new(
+            NSPoint::new(rect.origin.x + inset, rect.origin.y + inset),
+            NSSize::new(rect.size.width - hairline, rect.size.height - hairline),
+        ),
+        radius - inset,
+        radius - inset,
+    );
+    hex(HUD_HAIRLINE, 1.0).setStroke();
+    edge.setLineWidth(hairline);
+    edge.stroke();
+    pill
 }
 
 /// Draws the capsule: a solid dark pill with a hairline edge and two soft
@@ -833,36 +866,8 @@ fn draw_capsule(frame: &CapsuleFrame, scale: f64) {
     }
 
     let radius = CAPSULE_RADIUS.min(capsule.size.height / 2.0);
-    let pill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(capsule, radius, radius);
-    // Two shadows, a wide soft one and a close one, each under its own fill.
-    for (blur, offset, alpha) in [(22.0, -8.0, 0.32), (5.0, -1.5, 0.30)] {
-        NSGraphicsContext::saveGraphicsState_class();
-        let shadow = NSShadow::new();
-        shadow.setShadowBlurRadius(blur);
-        shadow.setShadowOffset(NSSize::new(0.0, offset));
-        shadow.setShadowColor(Some(&srgb(0.0, 0.0, 0.0, alpha)));
-        shadow.set();
-        hex(0x0016_1618, 1.0).setFill();
-        pill.fill();
-        NSGraphicsContext::restoreGraphicsState_class();
-    }
-    // A hairline, one device pixel wide, inside the edge.
     let hairline = 1.0 / scale.max(1.0);
-    let inset = hairline / 2.0;
-    let edge = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-        NSRect::new(
-            NSPoint::new(capsule.origin.x + inset, capsule.origin.y + inset),
-            NSSize::new(
-                capsule.size.width - hairline,
-                capsule.size.height - hairline,
-            ),
-        ),
-        radius - inset,
-        radius - inset,
-    );
-    hex(0x0030_3036, 1.0).setStroke();
-    edge.setLineWidth(hairline);
-    edge.stroke();
+    let pill = draw_hud_pill(capsule, radius, hairline);
 
     // Everything inside stays within the capsule as it grows.
     pill.addClip();
@@ -976,10 +981,7 @@ fn row_label(virtual_index: u32, active: bool) -> Retained<NSAttributedString> {
     let font = NSFont::monospacedDigitSystemFontOfSize_weight(LABEL_FONT_SIZE, unsafe {
         NSFontWeightSemibold
     });
-    let color = hex(
-        0x00F4_F4F6,
-        if active { 1.0 } else { OFF_SCREEN_ICON_ALPHA },
-    );
+    let color = hex(HUD_TEXT, if active { 1.0 } else { OFF_SCREEN_ICON_ALPHA });
     let keys = [
         &*NSString::from_str("NSFont"),
         &*NSString::from_str("NSColor"),

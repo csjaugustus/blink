@@ -14,7 +14,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBezierPath, NSColor, NSCompositingOperation, NSFont, NSFontWeightSemibold, NSImage,
+    NSBezierPath, NSCompositingOperation, NSFont, NSFontWeightSemibold, NSImage,
     NSImageSymbolConfiguration, NSPanel, NSView,
 };
 use objc2_core_foundation::CGFloat;
@@ -30,6 +30,7 @@ use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::workspace::{DropOnWorkspaceTrigger, DropTarget};
 use crate::events::{Event, InputEvent};
 use crate::manager::{Origin, WindowManager, origin_from};
+use crate::minimap::hex;
 use crate::platform::WinID;
 
 /// How far the pointer has to move before the window is checked for being
@@ -39,12 +40,12 @@ const DRAG_THRESHOLD: i32 = 6;
 const WINDOW_MOVED: i32 = 3;
 /// Gap between the bar and the top of the usable screen area.
 const TOP_MARGIN: i32 = 8;
-const PANEL_PADDING: i32 = 5;
-const PANEL_RADIUS: f64 = 12.0;
-const SLOT_WIDTH: i32 = 30;
-const SLOT_HEIGHT: i32 = 24;
-const SLOT_GAP: i32 = 5;
-const SLOT_RADIUS: f64 = 7.0;
+/// The slots sit inside the bar's pill as the minimap's marker does inside
+/// its capsule: inset the same on every side, so the curves share a centre.
+const PANEL_PADDING: i32 = 6;
+const SLOT_WIDTH: i32 = 34;
+const SLOT_HEIGHT: i32 = 26;
+const SLOT_GAP: i32 = 4;
 /// Room at the left of a display's slots for its screen icon.
 const ICON_WIDTH: i32 = 20;
 const ICON_SIZE: f64 = 13.0;
@@ -54,7 +55,10 @@ const GROUP_GAP: i32 = 12;
 const HIT_BELOW: i32 = 16;
 /// ... and this far above it, over the menu bar.
 const HIT_ABOVE: i32 = 60;
-const LABEL_FONT_SIZE: f64 = 11.0;
+const LABEL_FONT_SIZE: f64 = 13.0;
+/// Strength of what stands for nothing yet: an empty workspace's number and
+/// the screen icons. The minimap's dimmed alpha.
+const DIM_ALPHA: f64 = 0.42;
 
 /// One slot on the bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -412,75 +416,62 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
             let ivars = self.ivars();
+            let scale = self.window().map_or(2.0, |window| window.backingScaleFactor());
+            let hairline = 1.0 / scale.max(1.0);
+
+            // The minimap's capsule, around the slots.
+            let margin = crate::minimap::HUD_SHADOW_MARGIN;
             let bounds = self.bounds();
-
-            // The panel, as the minimap's.
-            NSColor::colorWithSRGBRed_green_blue_alpha(0.11, 0.11, 0.12, 0.9).setFill();
-            let panel = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                bounds,
-                PANEL_RADIUS,
-                PANEL_RADIUS,
+            let bar = NSRect::new(
+                NSPoint::new(bounds.origin.x + margin, bounds.origin.y + margin),
+                NSSize::new(
+                    bounds.size.width - 2.0 * margin,
+                    bounds.size.height - 2.0 * margin,
+                ),
             );
-            panel.fill();
-            NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.12).setStroke();
-            panel.setLineWidth(1.0);
-            panel.stroke();
+            crate::minimap::draw_hud_pill(bar, bar.size.height / 2.0, hairline);
 
-            NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.12).setFill();
+            hex(crate::minimap::HUD_HAIRLINE, 1.0).setFill();
             for &x in &ivars.dividers {
                 NSBezierPath::fillRect(NSRect::new(
-                    NSPoint::new(x - 0.5, f64::from(PANEL_PADDING) + 3.0),
-                    NSSize::new(1.0, f64::from(SLOT_HEIGHT) - 6.0),
+                    NSPoint::new(x - hairline / 2.0, margin + f64::from(PANEL_PADDING) + 5.0),
+                    NSSize::new(hairline, f64::from(SLOT_HEIGHT) - 10.0),
                 ));
             }
             for icon in &ivars.icons {
                 draw_screen_icon(icon);
             }
 
-            let (focus_red, focus_green, focus_blue) = crate::minimap::FOCUS_RGB;
-            let teal = |alpha| {
-                NSColor::colorWithSRGBRed_green_blue_alpha(focus_red, focus_green, focus_blue, alpha)
-            };
+            let white = |alpha| hex(0x00FF_FFFF, alpha);
             for slot in &ivars.slots {
-                let (fill, border, line_width) = if slot.hovered {
-                    (teal(0.9), teal(1.0), 2.0)
+                // Hovered, the slot lights up solid, the drop's one clear
+                // signal. Otherwise a workspace with windows reads as the
+                // minimap's marker, and an empty one as just its edge; the
+                // one dragged from has a brighter edge.
+                let (fill, border) = if slot.hovered {
+                    (hex(crate::minimap::HUD_TEXT, 0.92), None)
                 } else if slot.occupied {
-                    (
-                        NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.85),
-                        if slot.active {
-                            teal(1.0)
-                        } else {
-                            NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.85)
-                        },
-                        if slot.active { 2.0 } else { 1.0 },
-                    )
+                    (white(0.10), Some(white(if slot.active { 0.45 } else { 0.16 })))
                 } else {
-                    (
-                        NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.0),
-                        if slot.active {
-                            teal(1.0)
-                        } else {
-                            NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.3)
-                        },
-                        if slot.active { 2.0 } else { 1.0 },
-                    )
+                    (white(0.0), Some(white(if slot.active { 0.45 } else { 0.16 })))
                 };
-                // Inset by half the line so the border stays inside the slot.
-                let inset = line_width / 2.0;
+                let inset = hairline / 2.0;
                 let rect = NSRect::new(
                     NSPoint::new(slot.rect.origin.x + inset, slot.rect.origin.y + inset),
                     NSSize::new(
-                        slot.rect.size.width - line_width,
-                        slot.rect.size.height - line_width,
+                        slot.rect.size.width - hairline,
+                        slot.rect.size.height - hairline,
                     ),
                 );
-                let path =
-                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, SLOT_RADIUS, SLOT_RADIUS);
+                let radius = rect.size.height / 2.0;
+                let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
                 fill.setFill();
                 path.fill();
-                border.setStroke();
-                path.setLineWidth(line_width);
-                path.stroke();
+                if let Some(border) = border {
+                    border.setStroke();
+                    path.setLineWidth(hairline);
+                    path.stroke();
+                }
 
                 let Some(label) = &slot.label else {
                     continue;
@@ -503,15 +494,19 @@ impl DropBarView {
     }
 }
 
-/// A slot's workspace number: dark on a solid slot, light on a hollow one.
-fn slot_label(number: u32, dark: bool) -> Retained<NSAttributedString> {
+/// A slot's workspace number: dark on the hovered slot, light on the rest,
+/// dimmed on an empty one.
+fn slot_label(number: u32, hovered: bool, occupied: bool) -> Retained<NSAttributedString> {
     let font = NSFont::monospacedDigitSystemFontOfSize_weight(LABEL_FONT_SIZE, unsafe {
         NSFontWeightSemibold
     });
-    let color = if dark {
-        NSColor::colorWithSRGBRed_green_blue_alpha(0.11, 0.11, 0.12, 0.9)
+    let color = if hovered {
+        hex(crate::minimap::HUD_FILL, 1.0)
     } else {
-        NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.6)
+        hex(
+            crate::minimap::HUD_TEXT,
+            if occupied { 1.0 } else { DIM_ALPHA },
+        )
     };
     let keys = [
         &*NSString::from_str("NSFont"),
@@ -541,7 +536,7 @@ fn draw_screen_icon(icon: &ScreenIcon) {
     ) else {
         return;
     };
-    let grey = NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.55);
+    let grey = hex(crate::minimap::HUD_TEXT, DIM_ALPHA);
     let colored = NSImageSymbolConfiguration::configurationWithPaletteColors(
         &NSArray::from_retained_slice(&[grey]),
     );
@@ -591,12 +586,14 @@ impl DropBarManager {
             return;
         }
         let frame = bar.geometry.frame;
+        // The panel leaves room around the bar for its shadow.
+        let margin = crate::minimap::HUD_SHADOW_MARGIN;
         // From screen coordinates (y down) to the panel's (y up).
         let local = |rect: IRect| {
             NSRect::new(
                 NSPoint::new(
-                    f64::from(rect.min.x - frame.min.x),
-                    f64::from(frame.max.y - rect.max.y),
+                    f64::from(rect.min.x - frame.min.x) + margin,
+                    f64::from(frame.max.y - rect.max.y) + margin,
                 ),
                 NSSize::new(f64::from(rect.width()), f64::from(rect.height())),
             )
@@ -610,7 +607,7 @@ impl DropBarManager {
             if index > 0
                 && let Some(start) = icon.or_else(|| rects.first().copied())
             {
-                dividers.push(f64::from(start.min.x - frame.min.x - GROUP_GAP / 2));
+                dividers.push(f64::from(start.min.x - frame.min.x - GROUP_GAP / 2) + margin);
             }
             if let Some(icon) = icon {
                 icons.push(ScreenIcon {
@@ -624,7 +621,7 @@ impl DropBarManager {
                     rect: local(*rect),
                     label: slot
                         .number
-                        .map(|number| slot_label(number, slot.occupied || hovered)),
+                        .map(|number| slot_label(number, hovered, slot.occupied)),
                     occupied: slot.occupied,
                     active: slot.active,
                     hovered,
@@ -632,12 +629,15 @@ impl DropBarManager {
             }
         }
 
-        let size = NSSize::new(f64::from(frame.width()), f64::from(frame.height()));
+        let size = NSSize::new(
+            f64::from(frame.width()) + 2.0 * margin,
+            f64::from(frame.height()) + 2.0 * margin,
+        );
         let screen_height = crate::overlay::primary_screen_height(self.mtm);
         let panel_frame = NSRect::new(
             NSPoint::new(
-                f64::from(frame.min.x),
-                screen_height - f64::from(frame.max.y),
+                f64::from(frame.min.x) - margin,
+                screen_height - f64::from(frame.max.y) - margin,
             ),
             size,
         );
