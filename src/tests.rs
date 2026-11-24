@@ -9,6 +9,7 @@ mod memory;
 mod minimap;
 mod mocks;
 mod mouse_focus;
+mod parking;
 mod pinning;
 mod session_restore;
 mod state;

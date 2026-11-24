@@ -50,6 +50,7 @@ pub mod memory;
 pub mod mouse;
 pub mod numbering;
 pub mod params;
+pub mod parking;
 pub(crate) mod restore;
 pub mod script_state;
 pub mod scroll;
@@ -225,6 +226,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
             (
                 systems::window_resized_update_frame,
                 systems::window_moved_update_frame,
+                parking::repark_drifted_windows.run_if(not(resource_exists::<Initializing>)),
             )
                 .chain()
                 .run_if(not_swiping),
