@@ -1265,6 +1265,10 @@ impl MinimapManager {
     /// Sends the capsule out, at once when `now`; otherwise it goes once it
     /// has faded.
     fn hide(&mut self, now: bool) {
+        // On its way out it is no target: clicks go to what is underneath.
+        if let Some(panel) = &self.panel {
+            panel.setIgnoresMouseEvents(true);
+        }
         if now && self.presence.value() > 0.0 {
             self.presence.snap(0.0);
             self.dirty = true;
@@ -1287,20 +1291,24 @@ impl MinimapManager {
         if let Some(marker) = self.marker.as_mut() {
             moving |= marker.tick(dt);
         }
+        // Gone: take the panel down until the next show. Checked before the
+        // early return below, since the fade's last step settles it, and a
+        // panel left ordered in at no opacity still takes clicks.
+        if self.presence.target() <= 0.0 && self.presence.value() <= f64::EPSILON {
+            if self.content.is_some() || self.dirty {
+                if let Some(panel) = &self.panel {
+                    panel.orderOut(None::<&AnyObject>);
+                }
+                self.shown = None;
+                self.content = None;
+                self.dirty = false;
+            }
+            return false;
+        }
         if !moving && !self.dirty {
             return false;
         }
         self.dirty = false;
-
-        // Gone: take the panel down until the next show.
-        if self.presence.target() <= 0.0 && self.presence.value() <= f64::EPSILON {
-            if let Some(panel) = &self.panel {
-                panel.orderOut(None::<&AnyObject>);
-            }
-            self.shown = None;
-            self.content = None;
-            return false;
-        }
         let Some(content) = self.content.as_mut() else {
             return moving;
         };
@@ -1344,7 +1352,8 @@ impl MinimapManager {
                 frame.rows = rows;
             }
         }
-        let interactive = content.interactive;
+        // Clickable only while it is up or coming in, not on its way out.
+        let interactive = content.interactive && self.presence.target() > 0.0;
 
         let panel = self
             .panel
