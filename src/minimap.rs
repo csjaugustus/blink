@@ -89,8 +89,6 @@ const REST_SCALE: f64 = 0.96;
 const RISE: f64 = 6.0;
 /// The longest step the capsule's motion takes in one frame.
 const MAX_STEP_SECONDS: f64 = 1.0 / 60.0;
-/// Hovering keeps the minimap up; leaving it gives this long before it goes.
-const HOVER_GRACE_SECONDS: f32 = 0.6;
 
 /// One column of a strip, in absolute screen x.
 #[derive(Clone, Debug, PartialEq)]
@@ -537,14 +535,9 @@ pub(crate) fn update_minimap(
     // marks it changed, which would keep `minimap_active` true for good.
     if state.timer.is_some()
         && let Some(timer) = state.timer.as_mut()
+        && timer.tick(clock.delta()).is_finished()
     {
-        // Under the pointer it stays, and leaving it gives a moment more.
-        if manager.hovered() && timer.remaining_secs() < HOVER_GRACE_SECONDS {
-            *timer = Timer::from_seconds(HOVER_GRACE_SECONDS, TimerMode::Once);
-        }
-        if timer.tick(clock.delta()).is_finished() {
-            state.timer = None;
-        }
+        state.timer = None;
     }
 
     let wanted = state
@@ -1146,8 +1139,6 @@ pub struct MinimapManager {
     reduce_motion: bool,
     /// Something changed that has to be drawn even if nothing moves.
     dirty: bool,
-    /// The capsule on screen, in Cocoa screen points, for hovering.
-    capsule_on_screen: Option<NSRect>,
 }
 
 impl MinimapManager {
@@ -1166,7 +1157,6 @@ impl MinimapManager {
             marker_alpha: Animated::new(0.0, ENTER_SECONDS),
             reduce_motion: false,
             dirty: false,
-            capsule_on_screen: None,
         }
     }
 
@@ -1184,12 +1174,6 @@ impl MinimapManager {
                     .and_then(|app| app.icon())
             })
             .clone()
-    }
-
-    /// Whether the pointer is over the capsule while it is up.
-    fn hovered(&self) -> bool {
-        self.capsule_on_screen
-            .is_some_and(|capsule| contains(capsule, NSEvent::mouseLocation()))
     }
 
     /// Lays out `snapshot` and aims the capsule at it, bringing it in if it is
@@ -1315,7 +1299,6 @@ impl MinimapManager {
             }
             self.shown = None;
             self.content = None;
-            self.capsule_on_screen = None;
             return false;
         }
         let Some(content) = self.content.as_mut() else {
@@ -1340,15 +1323,6 @@ impl MinimapManager {
             NSSize::new(capsule_width, content.height),
         );
         let content_origin = NSPoint::new((size.width - content.width) / 2.0, SHADOW_MARGIN);
-        self.capsule_on_screen = content.interactive.then(|| {
-            NSRect::new(
-                NSPoint::new(
-                    panel_frame.origin.x + capsule.origin.x,
-                    panel_frame.origin.y + capsule.origin.y,
-                ),
-                capsule.size,
-            )
-        });
 
         let mtm = self.mtm;
         let view = self

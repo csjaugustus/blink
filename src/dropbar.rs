@@ -38,24 +38,26 @@ use crate::platform::WinID;
 const DRAG_THRESHOLD: i32 = 6;
 /// How far the window has to have moved by then to count as dragged.
 const WINDOW_MOVED: i32 = 3;
-/// Gap between the bar and the top of the usable screen area.
-const TOP_MARGIN: i32 = 8;
+/// Gap between the bar and the top of the usable screen area: the minimap's
+/// gap from the bottom.
+const TOP_MARGIN: i32 = 24;
 /// The slots sit inside the bar's pill as the minimap's marker does inside
 /// its capsule: inset the same on every side, so the curves share a centre.
-const PANEL_PADDING: i32 = 6;
-const SLOT_WIDTH: i32 = 34;
-const SLOT_HEIGHT: i32 = 26;
-const SLOT_GAP: i32 = 4;
+/// The bar is the minimap's size: a 64-point pill around 48-point markers.
+const PANEL_PADDING: i32 = 8;
+const SLOT_WIDTH: i32 = 54;
+const SLOT_HEIGHT: i32 = 48;
+const SLOT_GAP: i32 = 6;
 /// Room at the left of a display's slots for its screen icon.
-const ICON_WIDTH: i32 = 20;
-const ICON_SIZE: f64 = 13.0;
+const ICON_WIDTH: i32 = 30;
+const ICON_SIZE: f64 = 20.0;
 /// Space between one display's slots and the next.
-const GROUP_GAP: i32 = 12;
+const GROUP_GAP: i32 = 16;
 /// The pointer still hits a slot this far below the bar.
 const HIT_BELOW: i32 = 16;
 /// ... and this far above it, over the menu bar.
 const HIT_ABOVE: i32 = 60;
-const LABEL_FONT_SIZE: f64 = 13.0;
+const LABEL_FONT_SIZE: f64 = 16.0;
 /// Strength of what stands for nothing yet: an empty workspace's number and
 /// the screen icons. The minimap's dimmed alpha.
 const DIM_ALPHA: f64 = 0.42;
@@ -434,8 +436,8 @@ define_class!(
             hex(crate::minimap::HUD_HAIRLINE, 1.0).setFill();
             for &x in &ivars.dividers {
                 NSBezierPath::fillRect(NSRect::new(
-                    NSPoint::new(x - hairline / 2.0, margin + f64::from(PANEL_PADDING) + 5.0),
-                    NSSize::new(hairline, f64::from(SLOT_HEIGHT) - 10.0),
+                    NSPoint::new(x - hairline / 2.0, margin + f64::from(PANEL_PADDING) + 10.0),
+                    NSSize::new(hairline, f64::from(SLOT_HEIGHT) - 20.0),
                 ));
             }
             for icon in &ivars.icons {
