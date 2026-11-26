@@ -18,6 +18,7 @@ mod tabbed_display;
 mod tabs;
 mod tiling;
 mod workspace_compaction;
+mod workspace_focus;
 
 pub(crate) use harness::*;
 pub(crate) use mocks::*;

@@ -77,6 +77,7 @@ type RestorableStrips<'w, 's> = Query<
         &'static ChildOf,
         Option<&'static PreviousStripPosition>,
         Option<&'static RepositionMarker>,
+        Option<&'static LastFocused>,
     ),
     Without<Window>,
 >;
@@ -168,6 +169,7 @@ impl Plugin for WorkspaceEventsPlugin {
         );
         app.add_observer(cleanup_active_workspace_marker)
             .add_observer(cleanup_selected_space_marker)
+            .add_observer(remember_strip_focus)
             .add_observer(drop_on_workspace);
     }
 }
@@ -179,6 +181,31 @@ pub(crate) struct VirtualMoveMarker {
     pub move_focus: MoveFocus,
     /// The column to land in on an existing workspace; `None` appends.
     pub column: Option<usize>,
+}
+
+/// The window of a strip that last held focus, kept on the strip for as long
+/// as it exists. A strip is parked remembering whatever its own window had
+/// focus last, even when focus has since moved to a float, and coming back to
+/// it lands there again rather than on whichever column happens to sit
+/// mid-screen.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LastFocused(pub Entity);
+
+/// Records each focus change on the strip holding the newly focused window.
+fn remember_strip_focus(
+    trigger: On<Add, FocusedMarker>,
+    strips: Query<(Entity, &LayoutStrip, Option<&LastFocused>)>,
+    mut commands: Commands,
+) {
+    let focused = trigger.entity;
+    let Some(strip) = strips.iter().find_map(|(entity, strip, last)| {
+        (strip.contains(focused) && last != Some(&LastFocused(focused))).then_some(entity)
+    }) else {
+        return;
+    };
+    if let Ok(mut entity_commands) = commands.get_entity(strip) {
+        entity_commands.try_insert(LastFocused(focused));
+    }
 }
 
 #[derive(Component, Debug)]
@@ -1523,6 +1550,7 @@ fn column_closest_to_center(
         .map(|(candidate, _)| candidate)
 }
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 #[instrument(level = Level::DEBUG, skip_all)]
 pub(crate) fn show_active_workspace(
     activated: Single<Entity, Added<ActiveWorkspaceMarker>>,
@@ -1530,33 +1558,44 @@ pub(crate) fn show_active_workspace(
     mut workspaces: RestorableStrips,
     displays: Query<(&Display, Option<&DockPosition>)>,
     focus_markers: Query<Ref<FocusedMarker>>,
+    focus_history: Res<FocusHistory>,
+    window_manager: Res<WindowManager>,
     config: Res<Config>,
     mut commands: Commands,
 ) {
     let Some(workspace_id) = workspaces
         .iter()
-        .find_map(|(entity, _, strip, _, _, _)| (entity == *activated).then_some(strip.id()))
+        .find_map(|(entity, _, strip, _, _, _, _)| (entity == *activated).then_some(strip.id()))
     else {
         return;
     };
 
     // Hide other strips on the current workspace
     let current_focus = windows.focused();
+    // Focus held by a window of a strip being parked here is focus on a
+    // window the user can no longer see: it has to go somewhere else.
+    let mut focus_left_behind = false;
     let current_workspace = workspaces
         .iter_mut()
-        .filter(|(entity, _, strip, _, _, _)| strip.id() == workspace_id && *entity != *activated);
+        .filter(|(entity, _, strip, _, _, _, _)| {
+            strip.id() == workspace_id && *entity != *activated
+        });
 
-    for (entity, mut position, strip, child, previous, moving) in current_workspace {
+    for (entity, mut position, strip, child, previous, moving, last_focused) in current_workspace {
         let Ok((active_display, _)) = displays.get(child.parent()) else {
             continue;
         };
+        focus_left_behind |= current_focus.is_some_and(|(_, focused)| strip.contains(focused));
         if previous.is_none() {
-            let mut focus =
-                current_focus.and_then(|(_, entity)| strip.contains(entity).then_some(entity));
-            if focus.is_none() {
-                focus = column_closest_to_center(strip, active_display, &windows);
-                debug!("No previous focus, taking centered one {focus:?}.");
-            }
+            let in_strip = |entity: &Entity| strip.contains(*entity);
+            let focus = current_focus
+                .map(|(_, entity)| entity)
+                .filter(in_strip)
+                .or(last_focused.map(|last| last.0).filter(in_strip))
+                .or_else(|| {
+                    debug!("No previous focus, taking centered one.");
+                    column_closest_to_center(strip, active_display, &windows)
+                });
 
             let origin = match &moving {
                 Some(RepositionMarker(destination)) => *destination,
@@ -1582,27 +1621,30 @@ pub(crate) fn show_active_workspace(
         }
     }
 
-    let Ok((_, mut position, strip, child, previous_position, _)) = workspaces.get_mut(*activated)
+    let Ok((_, mut position, strip, child, previous_position, _, last_focused)) =
+        workspaces.get_mut(*activated)
     else {
         return;
     };
     debug!("showing virtual workspace {} ({})", strip.id(), *activated);
 
+    // A window of this strip already holding focus is what activated it in
+    // the first place - a Cmd-Tab straight into one of its windows. The
+    // remembered focus is a fallback for a plain workspace switch, so it
+    // must not pull focus away from that window.
+    let focused = windows
+        .focused()
+        .map(|(_, entity)| entity)
+        .filter(|entity| strip.contains(*entity));
+    let keeps_focus = focused.is_some();
+
     // If no previous strip position exists, then the workspace was not hidden.
-    if let Some(PreviousStripPosition { origin, focus }) = previous_position {
+    let (remembered, origin) = if let Some(PreviousStripPosition { origin, focus }) =
+        previous_position
+    {
         if let Ok(mut entity_commands) = commands.get_entity(*activated) {
             entity_commands.try_remove::<PreviousStripPosition>();
         }
-
-        // A window of this strip already holding focus is what activated it in
-        // the first place - a Cmd-Tab straight into one of its windows. The
-        // remembered focus is a fallback for a plain workspace switch, so it
-        // must not pull focus away from that window.
-        let focused = windows
-            .focused()
-            .map(|(_, entity)| entity)
-            .filter(|entity| strip.contains(*entity));
-        let keeps_focus = focused.is_some();
 
         // Only a focus that arrived with this activation gets the strip moved
         // for it. A window that held focus all along - switching back from an
@@ -1658,20 +1700,93 @@ pub(crate) fn show_active_workspace(
             }
             return;
         }
+        (*focus, origin)
+    } else if keeps_focus || !focus_left_behind {
+        // A strip that was never parked is one already on screen - a display
+        // gaining focus, say - and focus anywhere but a strip this switch
+        // just hid is still on a window the user can see.
+        return;
+    } else {
+        (None, position.0)
+    };
 
-        // Focus on the previous window
-        if let Some(focus) = *focus
-            && strip.contains(focus)
-        {
-            spawn_restore_focus_guard(focus, &mut commands);
+    // Land on the window this strip remembers; failing that, on whatever the
+    // restored scroll offset leaves nearest the middle of the screen.
+    let display_center = displays
+        .get(child.parent())
+        .map(|(display, _)| display.bounds().center().x)
+        .ok();
+    let in_strip = |entity: &Entity| strip.contains(*entity);
+    let target = remembered
+        .filter(in_strip)
+        .or(last_focused.map(|last| last.0).filter(in_strip))
+        .or_else(|| {
+            display_center
+                .and_then(|center| column_nearest_center_at(strip, origin, center, &windows))
+        });
+    if let Some(focus) = target {
+        spawn_restore_focus_guard(focus, &mut commands);
 
-            commands.focus_entity(focus, false);
-            commands.trigger(RaiseWindow {
-                entity: focus,
-                with_strip: true,
-            });
-        }
+        commands.focus_entity(focus, false);
+        commands.trigger(RaiseWindow {
+            entity: focus,
+            with_strip: true,
+        });
+        return;
     }
+
+    // Nothing tiled to land on. A float stays on screen across every
+    // workspace of its display, so one already holding focus keeps it, and
+    // focus left behind on a parked window goes to one if there is any.
+    if !focus_left_behind {
+        return;
+    }
+    let float = displays.get(child.parent()).ok().and_then(|(display, _)| {
+        let floats = crate::commands::visible_floating_entities(
+            &windows,
+            &window_manager,
+            workspace_id,
+            display.bounds(),
+        );
+        focus_history
+            .last_floating(workspace_id)
+            .filter(|entity| floats.contains(entity))
+            .or_else(|| floats.first().copied())
+    });
+    if let Some(float) = float {
+        commands.focus_entity(float, true);
+        return;
+    }
+
+    // An empty workspace: nothing here can hold focus. Returning to the one
+    // just left restores its remembered window.
+    if let Some((_, entity)) = current_focus
+        && let Ok(mut entity_commands) = commands.get_entity(entity)
+    {
+        debug!("empty workspace, releasing focus from {entity}");
+        entity_commands.try_remove::<FocusedMarker>();
+    }
+}
+
+/// The column of `strip` whose window sits nearest `center_x` once the strip
+/// is placed at `origin`. Unlike [`column_closest_to_center`] this goes by
+/// layout positions, so it works for a strip that is still parked off-screen.
+fn column_nearest_center_at(
+    strip: &LayoutStrip,
+    origin: Origin,
+    center_x: i32,
+    windows: &Windows,
+) -> Option<Entity> {
+    strip
+        .all_columns()
+        .into_iter()
+        .filter_map(|candidate| {
+            let left = windows.layout_position(candidate)?.0.x + origin.x;
+            let width = windows.size(candidate)?.x;
+            Some((candidate, (left + width / 2 - center_x).abs()))
+        })
+        .min_by_key(|(_, distance)| *distance)
+        .map(|(candidate, _)| candidate)
 }
 
 /// Resolves duplicate `virtual_index` values by reassigning each

@@ -1052,7 +1052,9 @@ fn test_external_focus_reactivates_hidden_virtual_strip_when_marker_is_stale() {
                 .find_map(|(strip, active)| active.then_some(strip.virtual_index))
                 .expect("an active virtual strip");
             assert_eq!(active, 1);
-            assert_focused!(world, 0);
+            // VW1 is empty: window 0, parked with VW0, gives up focus.
+            let mut focused = world.query_filtered::<(), With<FocusedMarker>>();
+            assert_eq!(focused.iter(world).count(), 0);
         })
         .on_iteration(3, |world, _state| {
             let mut query = world.query::<(&LayoutStrip, Has<ActiveWorkspaceMarker>)>();
@@ -3323,39 +3325,43 @@ fn test_virtual_directions_first_last_east_west() {
         .into();
 
     let commands = vec![
-        // iteration 0: Create VW1
+        // iteration 0: Boot, so every window settles into VW0 first.
+        Event::Command {
+            command: Command::PrintState,
+        },
+        // iteration 1: Create VW1
         Event::Command {
             command: Command::Window(Operation::VirtualAdd),
         },
-        // iteration 1: Create VW2
+        // iteration 2: Create VW2
         Event::Command {
             command: Command::Window(Operation::VirtualAdd),
         },
-        // iteration 2: Switch First -> VW0
+        // iteration 3: Switch First -> VW0
         Event::Command {
             command: Command::Window(Operation::Virtual(Direction::First)),
         },
-        // iteration 3: Switch East (alias for South/next) -> VW1
+        // iteration 4: Switch East (alias for South/next) -> VW1
         Event::Command {
             command: Command::Window(Operation::Virtual(Direction::East)),
         },
-        // iteration 4: Switch Last -> VW2
+        // iteration 5: Switch Last -> VW2
         Event::Command {
             command: Command::Window(Operation::Virtual(Direction::Last)),
         },
-        // iteration 5: Switch West (alias for North/prev) -> VW1
+        // iteration 6: Switch West (alias for North/prev) -> VW1
         Event::Command {
             command: Command::Window(Operation::Virtual(Direction::West)),
         },
-        // iteration 6: Switch First -> VW0
+        // iteration 7: Switch First -> VW0
         Event::Command {
             command: Command::Window(Operation::Virtual(Direction::First)),
         },
-        // iteration 7: Move focused window to Last with Follow -> moves to VW2 & follows to VW2
+        // iteration 8: Move focused window to Last with Follow -> moves to VW2 & follows to VW2
         Event::Command {
             command: Command::Window(Operation::VirtualMove(Direction::Last, MoveFocus::Follow)),
         },
-        // iteration 8: Move focused window to First with Follow -> moves to VW0 & follows to VW0
+        // iteration 9: Move focused window to First with Follow -> moves to VW0 & follows to VW0
         Event::Command {
             command: Command::Window(Operation::VirtualMove(Direction::First, MoveFocus::Follow)),
         },
@@ -3375,13 +3381,13 @@ fn test_virtual_directions_first_last_east_west() {
     TestHarness::new()
         .with_config(config)
         .with_windows(6)
-        .on_iteration(2, assert_active_vw(0))
-        .on_iteration(3, assert_active_vw(1))
-        .on_iteration(4, assert_active_vw(2))
-        .on_iteration(5, assert_active_vw(1))
-        .on_iteration(6, assert_active_vw(0))
-        .on_iteration(7, assert_active_vw(2))
-        .on_iteration(8, assert_active_vw(0))
+        .on_iteration(3, assert_active_vw(0))
+        .on_iteration(4, assert_active_vw(1))
+        .on_iteration(5, assert_active_vw(2))
+        .on_iteration(6, assert_active_vw(1))
+        .on_iteration(7, assert_active_vw(0))
+        .on_iteration(8, assert_active_vw(2))
+        .on_iteration(9, assert_active_vw(0))
         .run(commands);
 }
 
