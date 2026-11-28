@@ -189,7 +189,7 @@ impl Plugin for LayoutEventsPlugin {
                     layout_strip_changed,
                     reshuffle_layout_strip,
                     ensure_visible_in_strip,
-                    left_align_fitting_strips.run_if(fitting_inputs_changed),
+                    flush_strip_edges.run_if(fitting_inputs_changed),
                     clear_pin_edge.run_if(pin_edge_inputs_changed),
                     position_layout_strips,
                     position_layout_windows,
@@ -1536,37 +1536,72 @@ fn resolve_strip_scroll_context<'a>(
 type ResizedWindowsAny<'w, 's> =
     Query<'w, 's, (), (With<Window>, Or<(Changed<Bounds>, Changed<ResizeMarker>)>)>;
 
-/// Whether a window's size, or a strip, changed since strips were last lined
-/// up by [`left_align_fitting_strips`].
-fn fitting_inputs_changed(
-    sizes: ResizedWindowsAny,
-    strips: Query<(), Changed<LayoutStrip>>,
-) -> bool {
+/// Strips whose columns, position or destination changed.
+type ShiftedStrips<'w, 's> = Query<
+    'w,
+    's,
+    (),
+    (
+        With<LayoutStrip>,
+        Or<(
+            Changed<LayoutStrip>,
+            Changed<Position>,
+            Changed<RepositionMarker>,
+        )>,
+    ),
+>;
+
+/// Whether a window's size, or a strip or where it is heading, changed since
+/// strips were last lined up by [`flush_strip_edges`].
+fn fitting_inputs_changed(sizes: ResizedWindowsAny, strips: ShiftedStrips) -> bool {
     !sizes.is_empty() || !strips.is_empty()
 }
 
-/// Lines a strip that fits on screen up with the left edge, when the strip
-/// is kept against the edges (no auto-centre, no continuous swipe). Each
-/// reshuffle places the strip from the sizes it sees at that moment, and
-/// opening or closing a window sets off several while windows are still
-/// resizing, so the last of them can leave a gap from widths on their way
-/// out. This judges by the widths windows are heading to, every time a size
-/// or the strip changes, so a strip that fits always ends up flush.
+/// Where a strip of `total` width heading for `x` should sit so it leaves no
+/// part of `viewport` empty that it could cover: flush left when it fits,
+/// otherwise moved only as far as it takes to close a gap at either edge.
+/// `slack` is the rounding that still counts as flush.
+fn flush_strip_x(x: i32, total: i32, viewport: (i32, i32), slack: i32) -> i32 {
+    let (min, max) = viewport;
+    if total <= max - min + slack || x > min + slack {
+        min
+    } else if x + total < max - slack {
+        max - total
+    } else {
+        x
+    }
+}
+
+/// Keeps a strip against the screen edges, when it is meant to be (no
+/// auto-centre, no continuous swipe): a strip that fits lines up with the left
+/// edge, and one wider than the screen never leaves empty space at either
+/// end. Each reshuffle places the strip from the sizes it sees at that moment,
+/// and opening or closing a window sets off several while windows are still
+/// resizing, so the last of them can leave a gap from widths on their way out
+/// — a new window at the right end shown centred, with nothing beside it.
+/// This judges by the widths windows are heading to, every time a size, the
+/// strip or its destination changes.
+///
+/// A strip wider than the screen keeps a placement the user chose (centre,
+/// snap) for as long as it is current, and a strip being swiped is left to
+/// the swipe, which clamps itself. A pinned strip is [`clear_pin_edge`]'s.
 #[instrument(level = Level::DEBUG, skip_all)]
-fn left_align_fitting_strips(
+fn flush_strip_edges(
     strips: StripPlacements,
+    manual_offsets: Query<&ManualStripOffset>,
+    scrolling: Query<(), With<Scrolling>>,
     displays: DisplayViewports,
     windows: Windows,
     config: Res<Config>,
     mut commands: Commands,
 ) {
-    // A pixel or two of rounding per column still fits.
+    // A pixel or two of rounding per column still counts as flush.
     const TOLERANCE: i32 = 2;
     if config.auto_center() || config.continuous_swipe() {
         return;
     }
     for (strip, strip_entity, position, child, active, reposition, _) in &strips {
-        if active.is_none() {
+        if active.is_none() || scrolling.contains(strip_entity) {
             continue;
         }
         let Ok((display, dock)) = displays.get(child.parent()) else {
@@ -1588,8 +1623,20 @@ fn left_align_fitting_strips(
         let viewport = display.actual_display_bounds(dock, &config);
         let slack = TOLERANCE * i32::try_from(strip.len()).unwrap_or(i32::MAX);
         let target = reposition.map_or(position.0, |reposition| reposition.0);
-        if total <= viewport.width() + slack && target.x != viewport.min.x {
-            commands.reposition_entity(strip_entity, target.with_x(viewport.min.x));
+        let fits = total <= viewport.width() + slack;
+        let deliberate = manual_offsets.get(strip_entity).is_ok_and(|manual| {
+            signature_matches(&strip_signature(strip, &windows), &manual.signature)
+        });
+        if !fits && (deliberate || strip.pinned().is_some()) {
+            continue;
+        }
+        let x = flush_strip_x(target.x, total, (viewport.min.x, viewport.max.x), slack);
+        if x != target.x {
+            trace!(
+                "flush_strip_edges: strip {strip_entity} from {} to {x}",
+                target.x
+            );
+            commands.reposition_entity(strip_entity, target.with_x(x));
         }
     }
 }
@@ -1784,7 +1831,10 @@ fn ensure_visible_in_strip(
             trace!("ensure_visible_in_strip: skipping newly active workspace {strip_entity}");
             continue;
         }
-        let Some(size) = windows.size(entity) else {
+        // The size it is heading to: mid-resize the current one is on its way
+        // out, and exposing that would scroll the strip past where the window
+        // ends up, leaving a gap once the resize lands.
+        let Some(size) = windows.moving_frame(entity).map(|frame| frame.size()) else {
             continue;
         };
 
@@ -2681,6 +2731,22 @@ mod tests {
         assert!(!signature_matches(&[(first, 420), (second, 400)], &stored));
         assert!(!signature_matches(&[(second, 400), (first, 400)], &stored));
         assert!(!signature_matches(&[(first, 400)], &stored));
+    }
+
+    #[test]
+    fn flush_strip_x_closes_gaps_and_leaves_flush_strips_alone() {
+        let viewport = (0, 1000);
+        // Fits: always flush left.
+        assert_eq!(flush_strip_x(200, 800, viewport, 4), 0);
+        // Overflowing with space past its right end: slides right until flush.
+        assert_eq!(flush_strip_x(-500, 1200, viewport, 4), -200);
+        // Overflowing with space before its left end: slides left until flush.
+        assert_eq!(flush_strip_x(100, 1200, viewport, 4), 0);
+        // Overflowing and covering the screen: wherever it is, it stays.
+        assert_eq!(flush_strip_x(-100, 1200, viewport, 4), -100);
+        assert_eq!(flush_strip_x(-200, 1200, viewport, 4), -200);
+        // Rounding within the slack still counts as flush.
+        assert_eq!(flush_strip_x(-203, 1200, viewport, 4), -203);
     }
 
     #[test]

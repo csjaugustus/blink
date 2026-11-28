@@ -1846,3 +1846,101 @@ floating = true
             },
         ]);
 }
+
+/// Windows kept against the edges, 400px each on a 1024px screen: three of
+/// them overflow it.
+fn edge_kept_config() -> Config {
+    (
+        MainOptions {
+            auto_center: Some(false),
+            continuous_swipe: Some(false),
+            animation_speed: Some(10000.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into()
+}
+
+fn active_strip_x(world: &mut World) -> i32 {
+    let mut query =
+        world.query_filtered::<&crate::ecs::Position, With<crate::ecs::ActiveWorkspaceMarker>>();
+    query.single(world).expect("active strip").0.x
+}
+
+/// However the strip got there, a strip wider than the screen that leaves
+/// empty space past its last window slides back until that window is flush
+/// with the right edge — the rightmost window is never shown centred by
+/// accident.
+#[test]
+fn test_overflowing_strip_never_leaves_a_gap_at_the_right_edge() {
+    let commands = vec![
+        Event::MenuOpened { window_id: 0 },
+        Event::Command {
+            command: Command::Window(Operation::Focus(Direction::Last)),
+        },
+        Event::Command {
+            command: Command::PrintState,
+        },
+        Event::Command {
+            command: Command::PrintState,
+        },
+    ];
+    let flush_right = TEST_DISPLAY_WIDTH - 3 * TEST_WINDOW_WIDTH;
+    let centred = (TEST_DISPLAY_WIDTH - TEST_WINDOW_WIDTH) / 2 - 2 * TEST_WINDOW_WIDTH;
+
+    TestHarness::new()
+        .with_config(edge_kept_config())
+        .with_windows(3)
+        .on_iteration(1, move |world, _state| {
+            assert_eq!(active_strip_x(world), flush_right);
+            // Something leaves the last window centred, with nothing beside it.
+            let mut query = world.query_filtered::<&mut crate::ecs::Position, With<
+                crate::ecs::ActiveWorkspaceMarker,
+            >>();
+            query.single_mut(world).expect("active strip").0.x = centred;
+        })
+        .on_iteration(3, move |world, _state| {
+            assert_eq!(active_strip_x(world), flush_right);
+            assert_window_at!(
+                world,
+                2,
+                TEST_DISPLAY_WIDTH - TEST_WINDOW_WIDTH,
+                TEST_MENUBAR_HEIGHT
+            );
+        })
+        .run(commands);
+}
+
+/// Centring the rightmost window on purpose is the one way to leave space
+/// past it, and the strip keeps that placement.
+#[test]
+fn test_centring_the_rightmost_window_on_purpose_keeps_it_centred() {
+    let commands = vec![
+        Event::MenuOpened { window_id: 0 },
+        Event::Command {
+            command: Command::Window(Operation::Focus(Direction::Last)),
+        },
+        Event::Command {
+            command: Command::Window(Operation::Center),
+        },
+        Event::Command {
+            command: Command::PrintState,
+        },
+        Event::Command {
+            command: Command::PrintState,
+        },
+    ];
+    let centred = (TEST_DISPLAY_WIDTH - TEST_WINDOW_WIDTH) / 2;
+
+    TestHarness::new()
+        .with_config(edge_kept_config())
+        .with_windows(3)
+        .on_iteration(2, move |world, _state| {
+            assert_window_at!(world, 2, centred, TEST_MENUBAR_HEIGHT);
+        })
+        .on_iteration(4, move |world, _state| {
+            assert_window_at!(world, 2, centred, TEST_MENUBAR_HEIGHT);
+        })
+        .run(commands);
+}
