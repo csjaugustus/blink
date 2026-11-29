@@ -762,3 +762,67 @@ fn the_pointer_rides_in_with_a_window_sliding_into_view() {
     let frame = placed_frame(h.world(), 4);
     assert_eq!(h.mock_state.cursor_position(), frame.min + spot);
 }
+
+/// Bringing a window out of parking with the keyboard slides it in with
+/// the strip: on every frame, windows on screen side by side stay exactly
+/// their layout distance apart, so no desktop shows between them.
+#[test]
+fn a_window_brought_out_of_parking_moves_in_step_with_its_neighbours() {
+    let config: Config = (
+        MainOptions {
+            mouse_follows_focus: Some(true),
+            focus_follows_mouse: Some(false),
+            auto_center: Some(false),
+            animation_speed: Some(14.0),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into();
+    let mut h = TestHarness::new().with_config(config).with_windows(5);
+    h.run(vec![Event::Command {
+        command: Command::PrintState,
+    }]);
+    h.advance(Duration::from_millis(1500));
+    let entities: Vec<_> = (0..5).map(|id| find_window_entity(id, h.world())).collect();
+    let parked = |world: &mut bevy::ecs::world::World| {
+        world.get::<crate::ecs::Position>(entities[4]).unwrap().0.x >= TEST_DISPLAY_WIDTH - 10
+    };
+    assert!(parked(h.world()), "window 4 starts parked");
+
+    h.world().write_message::<Event>(Event::KeybindPressed);
+    h.world().write_message::<Event>(focus(Direction::Last));
+    for frame in 0..60 {
+        h.advance(Duration::from_millis(20));
+        let world = h.world();
+        let placed: Vec<_> = entities
+            .iter()
+            .map(|entity| {
+                let x = world.get::<crate::ecs::Position>(*entity).unwrap().0.x;
+                let width = world.get::<crate::ecs::Bounds>(*entity).unwrap().0.x;
+                let slot = world
+                    .get::<crate::ecs::LayoutPosition>(*entity)
+                    .unwrap()
+                    .0
+                    .x;
+                (x, width, slot)
+            })
+            .collect();
+        for pair in placed.windows(2) {
+            let ((x0, w0, slot0), (x1, _, slot1)) = (pair[0], pair[1]);
+            let both_on_screen = x0 + w0 > 0
+                && x0 < TEST_DISPLAY_WIDTH - 10
+                && x1 < TEST_DISPLAY_WIDTH - 10
+                && x1 > 0;
+            if both_on_screen {
+                assert_eq!(
+                    x1 - x0,
+                    slot1 - slot0,
+                    "frame {frame}: neighbours drifted apart: {placed:?}"
+                );
+            }
+        }
+    }
+    assert_focused!(h.world(), 4);
+    assert!(!parked(h.world()), "window 4 came in");
+}

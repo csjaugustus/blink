@@ -109,6 +109,7 @@ type RepositionedWindows<'w, 's> = Populated<
         &'static mut Position,
         &'static mut Bounds,
         Option<&'static ResizeMarker>,
+        Has<StripRide>,
     ),
     (Changed<LayoutPosition>, With<Window>, Without<LayoutStrip>),
 >;
@@ -2189,6 +2190,15 @@ struct StripWindowContext {
     pinned: bool,
 }
 
+impl StripWindowContext {
+    /// Whether a window of this strip may ride along with it (see
+    /// [`StripRide`]): not while the finger drives the strip, nor while it is
+    /// restored in one go, nor while it is parked below the display.
+    fn free_to_ride(&self, park_row: i32) -> bool {
+        !self.swiping && !self.snap_settling && self.strip_position.y < park_row
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn insert_strip_window_contexts(
     contexts: &mut EntityHashMap<StripWindowContext>,
@@ -2321,6 +2331,156 @@ fn insert_stack_item_window_contexts(
     }
 }
 
+/// A window riding along with its sliding strip: kept at its slot in the
+/// strip, at wherever the strip is this frame, but never further off screen
+/// than its parked sliver on either side. Windows coming into view out of
+/// parking (or going into it) ride, so that they move in step with the
+/// windows beside them; springing on their own from the sliver at the edge,
+/// they would lag behind and leave the desktop showing between.
+#[derive(Clone, Copy, Component, Debug, PartialEq, Eq)]
+pub struct StripRide {
+    strip: Entity,
+    /// The window's x in the strip, and its y on screen.
+    slot: Origin,
+    /// Its parked spots off the left and right edges.
+    min_x: i32,
+    max_x: i32,
+}
+
+impl StripRide {
+    /// Where the window is with its strip at `strip`.
+    pub(crate) fn at(&self, strip: Origin) -> Origin {
+        Origin::new(
+            (self.slot.x + strip.x).clamp(self.min_x, self.max_x.max(self.min_x)),
+            self.slot.y,
+        )
+    }
+}
+
+/// Parks a window at `frame` that is out of `viewport` (allowing for its
+/// `h_pad`) at its `parked` spot off that side, left or right. Whether it is.
+fn park_aside(frame: &mut IRect, parked: (i32, i32), viewport: IRect, h_pad: i32) -> bool {
+    let width = frame.width();
+    let x = if frame.max.x <= viewport.min.x + h_pad {
+        parked.0
+    } else if frame.min.x >= viewport.max.x - h_pad {
+        parked.1
+    } else {
+        return false;
+    };
+    frame.min.x = x;
+    frame.max.x = x + width;
+    true
+}
+
+/// The vertical half of placing a window at `frame`: lowered by
+/// `sliver_inset` if it is parked off to the side, and kept from sinking
+/// below `park_row`.
+fn settle_vertically(frame: &mut IRect, sliver_inset: Option<i32>, park_row: i32) {
+    // During a swipe a parked window keeps its full height (no inset): the
+    // inset only applies to horizontally off-screen windows, so they expose
+    // just a `sliver_height` fraction of their height at the viewport's
+    // vertical center. Stacked windows are never compressed so: the height
+    // reduction corrupts their proportions, and when the column scrolls back
+    // on-screen, binpack_heights makes the last window absorb all remaining
+    // space.
+    if let Some(inset) = sliver_inset {
+        frame.min.y += inset;
+        frame.max.y += inset;
+    }
+
+    // Keep the window anchored to its own display. The parked strip origin
+    // only accounts for the first window: everything sitting below it in a
+    // stack picks up that offset on top of the corner and lands past the
+    // bottom edge, fully inside the display underneath. macOS then adopts
+    // the window onto that display, and showing the workspace again brings
+    // it back there instead of here. Park those at the corner as well.
+    if frame.min.y > park_row {
+        let height = frame.height();
+        frame.min.y = park_row;
+        frame.max.y = park_row + height;
+    }
+}
+
+/// Whether a window rides along with its strip (see [`StripRide`]), and the
+/// strip's position now if so. `motion` is the window's strip, where it is
+/// now and whether it is sliding. A window rides while its strip slides if
+/// it is parked (sitting at one of its `parked` spots, left and right) or
+/// `leaving` view (or already riding): those are the windows that would
+/// otherwise travel a different distance than their neighbours.
+fn strip_ride(
+    motion: Option<(Entity, Origin, bool)>,
+    leaving: bool,
+    position: Origin,
+    slot: Origin,
+    parked: (i32, i32),
+) -> Option<(StripRide, Origin)> {
+    let (strip, strip_now, sliding) = motion?;
+    let is_parked = position.x == parked.0 || position.x == parked.1;
+    (sliding && (leaving || is_parked)).then_some((
+        StripRide {
+            strip,
+            slot,
+            min_x: parked.0,
+            max_x: parked.1,
+        },
+        strip_now,
+    ))
+}
+
+/// Starts or keeps `entity` (at `position`) riding along with its strip if
+/// `ride` says so, in place of its own spring; ends a ride (`riding`) that
+/// no longer applies. Whether it rides.
+fn follow_strip(
+    commands: &mut Commands,
+    entity: Entity,
+    position: &mut Origin,
+    riding: bool,
+    ride: Option<(StripRide, Origin)>,
+) -> bool {
+    let Ok(mut entity_commands) = commands.get_entity(entity) else {
+        return false;
+    };
+    let Some((ride, strip_now)) = ride else {
+        if riding {
+            entity_commands.try_remove::<StripRide>();
+        }
+        return false;
+    };
+    let at = ride.at(strip_now);
+    if *position != at {
+        *position = at;
+    }
+    entity_commands
+        .try_remove::<(RepositionMarker, super::MoveMotion)>()
+        .try_insert(ride);
+    true
+}
+
+/// Moves riding windows along with their strips, right after the strips
+/// take this frame's step, so a riding window and its neighbours are sent
+/// to macOS at the same point of the slide.
+pub(crate) fn ride_strips(
+    riders: Populated<(Entity, &mut Position, &StripRide), Without<LayoutStrip>>,
+    strips: Query<(&Position, Has<RepositionMarker>), With<LayoutStrip>>,
+    mut commands: Commands,
+) {
+    for (entity, mut position, ride) in riders {
+        let Ok((strip, moving)) = strips.get(ride.strip) else {
+            commands.entity(entity).try_remove::<StripRide>();
+            continue;
+        };
+        let at = ride.at(strip.0);
+        if position.0 != at {
+            position.0 = at;
+        }
+        if !moving {
+            // The strip has arrived, and the window with it.
+            commands.entity(entity).try_remove::<StripRide>();
+        }
+    }
+}
+
 /// Where a window of an on-screen strip goes because of a pin, if anywhere.
 ///
 /// The pinned window itself (`pinned`) ignores the strip's scroll offset and
@@ -2354,6 +2514,7 @@ fn pinned_placement(
 /// Reacts to changes of logical window layout in the strip and any have been changed, reposition
 /// the layout strip against the current display viewport.
 #[instrument(level = Level::DEBUG, skip_all)]
+#[allow(clippy::too_many_lines)]
 fn position_layout_windows(
     positioned_windows: RepositionedWindows,
     workspaces: StripsForWindowPositioning,
@@ -2365,11 +2526,18 @@ fn position_layout_windows(
     let offscreen_sliver_width = config.sliver_width();
     let (_, pad_right, _, pad_left) = config.edge_padding();
     let mut strip_contexts = EntityHashMap::default();
+    // Each window's strip, where the strip is right now, and whether it is
+    // on its way somewhere else.
+    let mut strip_motion: EntityHashMap<(Entity, Origin, bool)> = EntityHashMap::default();
     for (strip_entity, layout_strip, Position(strip_position), reposition, swiping, child_of) in
         &workspaces
     {
         let snap_settling = snap_guards.iter().any(|guard| guard.strip == strip_entity);
         let strip_target = reposition.map_or(*strip_position, |target| target.0);
+        let moving = strip_target != *strip_position;
+        for window in layout_strip.all_windows() {
+            strip_motion.insert(window, (strip_entity, *strip_position, moving));
+        }
         insert_strip_window_contexts(
             &mut strip_contexts,
             layout_strip,
@@ -2380,7 +2548,9 @@ fn position_layout_windows(
         );
     }
 
-    for (entity, window, layout_position, mut position, mut bounds, resize) in positioned_windows {
+    for (entity, window, layout_position, mut position, mut bounds, resize, riding) in
+        positioned_windows
+    {
         let Some(context) = strip_contexts.get(&entity) else {
             continue;
         };
@@ -2403,110 +2573,80 @@ fn position_layout_windows(
         frame.min += context.strip_position;
         frame.max += context.strip_position;
 
-        let mut offscreen = false;
         let park_row = viewport.max.y - PARKED_STRIP_SLIVER;
         // The display's usable edge, ignoring any pinned slice. Windows on a
         // pin's side are parked by `pinned_placement`, so the slivers below
         // only ever land on the free side, where this is the viewport edge.
         let edge = display.edge_bounds(dock, &config);
-        if context.strip_position.y < park_row
-            && let Some(origin) = pinned_placement(
-                frame,
-                context.pinned,
-                display.pin_inset(),
-                viewport,
-                edge,
-                display.bounds(),
-                h_pad,
-            )
-        {
-            // Once its strip is parked, a pinned window simply goes along.
-            let size = frame.size();
-            frame.min = origin;
-            frame.max = origin + size;
-        } else if frame.max.x <= viewport.min.x + h_pad {
-            // Window hidden to the left — position so exactly
-            // sliver_width CG pixels are visible from the real
-            // display edge.  The +h_pad accounts for the gap that
-            // reposition() adds, which can leave a window just
-            // inside the viewport edge while its CG frame is fully
-            // past it.
-            frame.min.x = edge.min.x - width + offscreen_sliver_width - pad_left + h_pad;
-            offscreen = true;
-        } else if frame.min.x >= viewport.max.x - h_pad {
-            // Window hidden to the right — mirror of above.
-            frame.min.x = edge.max.x - offscreen_sliver_width + pad_right - h_pad;
-            offscreen = true;
-        }
-        frame.max.x = frame.min.x + width;
-
-        // During swipe, keep full height. The vertical sliver inset only
-        // applies to horizontally off-screen windows, so they expose just
-        // a `sliver_height` fraction of their height at the viewport's
-        // vertical center.
-        if !context.swiping && offscreen {
-            // Don't compress stacked windows vertically when off-screen.
-            // The height reduction corrupts their proportions: when the
-            // column scrolls back on-screen, binpack_heights makes the
-            // last window absorb all remaining space.
-            if !context.stacked {
-                let inset =
-                    round_px(f64::from(viewport.height()) * (1.0 - config.sliver_height()) / 2.0);
-                frame.min.y += inset;
-                frame.max.y += inset;
+        // Where the window parks off the left and right edges: so exactly
+        // sliver_width CG pixels are visible from the real display edge. The
+        // h_pad accounts for the gap that reposition() adds, which can leave
+        // a window just inside the viewport edge while its CG frame is fully
+        // past it.
+        let parked_spots = (
+            edge.min.x - width + offscreen_sliver_width - pad_left + h_pad,
+            edge.max.x - offscreen_sliver_width + pad_right - h_pad,
+        );
+        // Once its strip is parked, a pinned window simply goes along.
+        let pin = (context.strip_position.y < park_row)
+            .then(|| {
+                pinned_placement(
+                    frame,
+                    context.pinned,
+                    display.pin_inset(),
+                    viewport,
+                    edge,
+                    display.bounds(),
+                    h_pad,
+                )
+            })
+            .flatten();
+        let pin_placed = pin.is_some();
+        let offscreen = match pin {
+            Some(origin) => {
+                frame = IRect::from_corners(origin, origin + frame.size());
+                false
             }
-        }
+            None => park_aside(&mut frame, parked_spots, viewport, h_pad),
+        };
+        // Its height on screen, before any parking inset below.
+        let full_y = frame.min.y;
 
-        // Keep the window anchored to its own display. The parked strip origin
-        // only accounts for the first window: everything sitting below it in a
-        // stack picks up that offset on top of the corner and lands past the
-        // bottom edge, fully inside the display underneath. macOS then adopts
-        // the window onto that display, and showing the workspace again brings
-        // it back there instead of here. Park those at the corner as well.
-        if frame.min.y > park_row {
-            let height = frame.height();
-            frame.min.y = park_row;
-            frame.max.y = park_row + height;
-        }
+        let sliver_inset = (!context.swiping && offscreen && !context.stacked)
+            .then(|| round_px(f64::from(viewport.height()) * (1.0 - config.sliver_height()) / 2.0));
+        settle_vertically(&mut frame, sliver_inset, park_row);
 
         if resize.is_none() && bounds.0 != frame.size() {
             bounds.0 = frame.size();
         }
 
+        // A window coming out of parking, or going into it, while the strip
+        // slides rides along with the strip (see `StripRide`), instead of
+        // springing on its own from its parked sliver and falling out of
+        // step with its neighbours.
+        let free = context.free_to_ride(park_row) && !pin_placed && frame.min.y < park_row;
+        let ride = strip_ride(
+            strip_motion.get(&entity).copied().filter(|_| free),
+            riding || offscreen,
+            position.0,
+            Origin::new(layout_position.0.x, full_y),
+            parked_spots,
+        );
+        if follow_strip(&mut commands, entity, &mut position.0, riding, ride) {
+            continue;
+        }
+
         if position.0 != frame.min {
-            // Direct-assign (snap) when:
-            //   - The user is actively swiping: windows must track the finger in lockstep.
-            //   - A workspace switch just moved the strip vertically: jumping the full off-screen
-            //   distance should be instantaneous.
-            // Otherwise (programmatic strip animation, or pure layout change), animate toward the
-            // new position so layout changes (swap/add/remove) slide instead of teleport. When the
-            // strip is also being animated, the per-window target is recomputed each tick from the
-            // strip's current position, so the two motions compose: e.g., on swap, the focused
-            // window's target converges back to its old visual position as the strip settles, while
-            // the other window slides past.
-            // Parking and un-parking have to snap as one move. The clamp above
-            // leaves the lower stack members a short hop from their visible
-            // slot, which the distance threshold alone reads as an ordinary
-            // layout change - they would slide across the screen while the
-            // window above them teleports.
-            let parking = frame.min.y >= park_row || position.0.y >= park_row;
-            let offscreen_move =
-                parking || position.0.y.abs_diff(frame.min.y) > vertical_move_threshold;
-            // `snap_settling`: a strip restore only fixes the strip's own
-            // offset instantly - a member window (a lower stack member
-            // especially) can still need a correction that neither
-            // `parking` nor the distance threshold recognizes as
-            // restore-driven, since its last position can land close enough
-            // to its target. See `SnapStripMarker`.
-            // Beside a pin, a window parked out of the pinned slice (or coming
-            // back from there) must not be animated across the display.
-            let pin_parking =
-                parking && display.pin_inset().is_some() && context.strip_position.y < park_row;
-            if context.swiping
-                || context.snap_settling
-                || pin_parking
-                || offscreen_move && !config.virtual_workspace_animations()
-            {
+            let snap = snaps_into_place(
+                context,
+                position.0,
+                frame.min,
+                park_row,
+                vertical_move_threshold,
+                display.pin_inset().is_some(),
+                config.virtual_workspace_animations(),
+            );
+            if snap {
                 position.0 = frame.min;
                 if let Ok(mut entity_commands) = commands.get_entity(entity) {
                     entity_commands.try_remove::<RepositionMarker>();
@@ -2516,6 +2656,47 @@ fn position_layout_windows(
             }
         }
     }
+}
+
+/// Whether a window at `from` goes straight to `to` rather than being
+/// animated there.
+///
+/// Direct-assign (snap) when:
+///   - The user is actively swiping: windows must track the finger in lockstep.
+///   - A workspace switch just moved the strip vertically: jumping the full
+///     off-screen distance should be instantaneous.
+///
+/// Otherwise (programmatic strip animation, or pure layout change), animate
+/// toward the new position so layout changes (swap/add/remove) slide instead
+/// of teleport. Parking and un-parking have to snap as one move: the clamp in
+/// `settle_vertically` leaves the lower stack members a short hop from their
+/// visible slot, which the distance threshold alone reads as an ordinary
+/// layout change - they would slide across the screen while the window above
+/// them teleports.
+///
+/// `snap_settling`: a strip restore only fixes the strip's own offset
+/// instantly - a member window (a lower stack member especially) can still
+/// need a correction that neither `parking` nor the distance threshold
+/// recognizes as restore-driven, since its last position can land close
+/// enough to its target. See `SnapStripMarker`. And beside a pin
+/// (`pinned_display`), a window parked out of the pinned slice (or coming
+/// back from there) must not be animated across the display.
+fn snaps_into_place(
+    context: &StripWindowContext,
+    from: Origin,
+    to: Origin,
+    park_row: i32,
+    vertical_move_threshold: u32,
+    pinned_display: bool,
+    virtual_workspace_animations: bool,
+) -> bool {
+    let parking = to.y >= park_row || from.y >= park_row;
+    let offscreen_move = parking || from.y.abs_diff(to.y) > vertical_move_threshold;
+    let pin_parking = parking && pinned_display && context.strip_position.y < park_row;
+    context.swiping
+        || context.snap_settling
+        || pin_parking
+        || offscreen_move && !virtual_workspace_animations
 }
 
 #[cfg(test)]
