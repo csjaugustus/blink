@@ -575,7 +575,15 @@ impl InputHandler {
             CGEventType::KeyDown => {
                 let keycode =
                     CGEvent::integer_value_field(Some(event), CGEventField::KeyboardEventKeycode);
-                if POINT_CAPTURE.load(Ordering::Acquire) && point_mode_takes(modifiers) {
+                if POINT_CAPTURE.load(Ordering::Acquire) {
+                    if !point_mode_takes(modifiers) {
+                        // A chord does nothing in point mode: not a nudge,
+                        // and not the hotkey it would be outside it.
+                        if let Ok(code @ 0..128) = u8::try_from(keycode) {
+                            self.swallowed_keys |= 1 << code;
+                        }
+                        return true;
+                    }
                     // Point mode times a held key itself, from its key-down
                     // to its key-up, so the system's key repeat is dropped.
                     let repeat = CGEvent::integer_value_field(
@@ -903,10 +911,10 @@ impl InputHandler {
     }
 }
 
-/// Whether point mode takes a key typed with `modifiers`. A chord with
-/// Command, Control or Option is a hotkey (Control-Option-arrow and the
-/// like), so it goes the usual way. Shift does not count, nor does the
-/// function flag every arrow key carries.
+/// Whether point mode acts on a key typed with `modifiers`. A chord with
+/// Command, Control or Option (Control-Option-arrow, say) is swallowed and
+/// does nothing. Shift does not count, nor does the function flag every
+/// arrow key carries.
 fn point_mode_takes(modifiers: Modifiers) -> bool {
     !modifiers.intersects(Modifiers::CMD | Modifiers::CTRL | Modifiers::ALT)
 }
@@ -1014,7 +1022,7 @@ mod tests {
     const TAP: Duration = Duration::from_millis(300);
 
     #[test]
-    fn point_mode_leaves_hotkey_chords_alone() {
+    fn point_mode_acts_on_plain_keys_only() {
         assert!(point_mode_takes(Modifiers::empty()));
         assert!(point_mode_takes(Modifiers::FN), "a plain arrow key");
         assert!(point_mode_takes(Modifiers::LSHIFT));
