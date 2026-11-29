@@ -34,13 +34,13 @@ fn accessibility_informative_text(
 ) -> String {
     let pane = permission_pane_name_for_macos(is_macos_27_or_newer);
     let binary = binary_path.map_or_else(
-        || "fih".to_string(),
-        |path| format!("fih ({})", path.display()),
+        || "blink".to_string(),
+        |path| format!("blink ({})", path.display()),
     );
     format!(
-        "fih needs {pane} permission to move, resize, and arrange windows.\n\n\
+        "blink needs {pane} permission to move, resize, and arrange windows.\n\n\
          In System Settings, open Privacy & Security → {pane}, then turn on {binary}.\n\n\
-         If fih is already enabled after an update or switching between Homebrew and Cargo, \
+         If blink is already enabled after an update or switching between Homebrew and Cargo, \
          its code signature changed: click \"Reset Permission & Retry\" (or remove the old entry \
          with the – button and add the binary again with the + button)."
     )
@@ -62,7 +62,7 @@ pub(crate) fn show_accessibility_setup(
         accessibility_informative_text(objc2::available!(macos = 27.0), binary_path.as_deref());
 
     let alert = NSAlert::new(main_thread_marker);
-    alert.setMessageText(&NSString::from_str("Allow fih to Control Windows"));
+    alert.setMessageText(&NSString::from_str("Allow blink to Control Windows"));
     alert.setInformativeText(&NSString::from_str(&informative_text));
     alert.addButtonWithTitle(&NSString::from_str("Continue"));
     alert.addButtonWithTitle(&NSString::from_str("Reset Permission & Retry"));
@@ -108,18 +108,18 @@ mod tests {
 
     #[test]
     fn informative_text_uses_macos_27_terminology_and_binary_path() {
-        let text = accessibility_informative_text(true, Some(Path::new("/opt/homebrew/bin/fih")));
+        let text = accessibility_informative_text(true, Some(Path::new("/opt/homebrew/bin/blink")));
         assert!(text.contains("Privacy & Security → Device Control and Data Access"));
-        assert!(text.contains("fih (/opt/homebrew/bin/fih)"));
+        assert!(text.contains("blink (/opt/homebrew/bin/blink)"));
         assert!(text.contains("Reset Permission & Retry"));
-        assert!(!text.contains("fih.app"));
+        assert!(!text.contains("blink.app"));
     }
 
     #[test]
     fn informative_text_uses_accessibility_before_macos_27() {
         let text = accessibility_informative_text(false, None);
         assert!(text.contains("Privacy & Security → Accessibility"));
-        assert!(text.contains("turn on fih."));
-        assert!(!text.contains("fih.app"));
+        assert!(text.contains("turn on blink."));
+        assert!(!text.contains("blink.app"));
     }
 }

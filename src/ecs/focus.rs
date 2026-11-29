@@ -651,7 +651,7 @@ pub(crate) fn settle_into_view(frame: IRect, viewport: IRect) -> IRect {
 #[derive(Debug, Default, Resource)]
 pub struct PointerPlace(Option<(Entity, Option<(f64, f64)>)>);
 
-/// When a fih key binding was last pressed, so the focus changes it leads to
+/// When a blink key binding was last pressed, so the focus changes it leads to
 /// can bring the pointer along.
 #[derive(Debug, Default, Resource)]
 pub struct KeyboardIntent(Option<Duration>);
@@ -659,7 +659,7 @@ pub struct KeyboardIntent(Option<Duration>);
 /// How long after a key binding a focus change still counts as its doing.
 const KEYBOARD_INTENT_WINDOW: Duration = Duration::from_millis(500);
 
-/// Whether a fih key binding was pressed just now.
+/// Whether a blink key binding was pressed just now.
 #[derive(SystemParam)]
 struct KeyboardNavigation<'w> {
     intent: Res<'w, KeyboardIntent>,

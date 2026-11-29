@@ -6,7 +6,7 @@ use crate::ecs::params::Windows;
 use crate::ecs::restore::CurrentWindowIdentity;
 use crate::ecs::state::QueryState;
 use crate::ecs::state::{
-    FihQueryState, FihState, SavedColumn, SavedDisplay, SavedRect, SavedStackItem, SavedStrip,
+    BlinkQueryState, BlinkState, SavedColumn, SavedDisplay, SavedRect, SavedStackItem, SavedStrip,
     SavedWindow, SavedWorkspace,
 };
 use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker, SelectedVirtualMarker};
@@ -54,10 +54,10 @@ type QueryStateExtractionState<'w, 's> = SystemState<(
     Res<'w, Config>,
 )>;
 
-fn extract_query_state(world: &mut World) -> crate::errors::Result<FihQueryState> {
+fn extract_query_state(world: &mut World) -> crate::errors::Result<BlinkQueryState> {
     let mut system_state: QueryStateExtractionState<'_, '_> = SystemState::new(world);
     let (workspaces, displays, windows, apps, window_manager, config) = system_state.get(world)?;
-    FihQueryState::extract(
+    BlinkQueryState::extract(
         &workspaces,
         &displays,
         &windows,
@@ -80,7 +80,7 @@ fn test_state_serialization() {
         subrole: "AXStandardWindow".to_string(),
     };
 
-    let state = FihState {
+    let state = BlinkState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),
@@ -107,7 +107,7 @@ fn test_state_serialization() {
     };
 
     let json = serde_json::to_string(&state).expect("Failed to serialize");
-    let deserialized: FihState = serde_json::from_str(&json).expect("Failed to deserialize");
+    let deserialized: BlinkState = serde_json::from_str(&json).expect("Failed to deserialize");
 
     assert_eq!(state, deserialized);
 }
@@ -125,7 +125,7 @@ fn test_state_restoration() {
         subrole: "AXStandardWindow".to_string(),
     };
 
-    let state = FihState {
+    let state = BlinkState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: None,
@@ -165,7 +165,7 @@ fn test_state_extraction() {
     let (workspaces, displays, windows, apps) =
         system_state.get(world).expect("failed to get world state");
 
-    let state = FihState::extract(&workspaces, &displays, &windows, &apps);
+    let state = BlinkState::extract(&workspaces, &displays, &windows, &apps);
 
     assert_eq!(state.workspaces.len(), 1);
     assert_eq!(state.active_display_id, Some(TEST_DISPLAY_ID));
@@ -209,7 +209,7 @@ fn test_state_serializes_display_and_active_virtual_workspace() {
     let (workspaces, displays, windows, apps) =
         system_state.get(world).expect("failed to get world state");
 
-    let state = FihState::extract(&workspaces, &displays, &windows, &apps);
+    let state = BlinkState::extract(&workspaces, &displays, &windows, &apps);
 
     assert_eq!(state.version, 2);
     assert_eq!(state.active_display_id, Some(TEST_DISPLAY_ID));
@@ -259,7 +259,7 @@ fn test_state_extraction_includes_parentless_layout_strips() {
     let (workspaces, displays, windows, apps) =
         system_state.get(world).expect("failed to get world state");
 
-    let state = FihState::extract(&workspaces, &displays, &windows, &apps);
+    let state = BlinkState::extract(&workspaces, &displays, &windows, &apps);
 
     let parentless_workspace = state
         .workspaces
@@ -289,14 +289,14 @@ fn test_state_load_rejects_unsupported_version() {
     )
     .expect("state fixture should write");
 
-    assert!(FihState::load_from_file(&path).is_none());
+    assert!(BlinkState::load_from_file(&path).is_none());
 
     let _ = std::fs::remove_file(path);
 }
 
 #[test]
 fn test_state_save_is_loadable_from_path() {
-    let state = FihState {
+    let state = BlinkState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),
@@ -324,7 +324,7 @@ fn test_state_save_is_loadable_from_path() {
         .save_to_file(&path)
         .expect("state should save to requested path");
 
-    let loaded = FihState::load_from_file(&path).expect("state should load from saved path");
+    let loaded = BlinkState::load_from_file(&path).expect("state should load from saved path");
     assert_eq!(loaded, state);
 
     let _ = std::fs::remove_file(path);
@@ -332,7 +332,7 @@ fn test_state_save_is_loadable_from_path() {
 
 fn unique_state_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
-        "fih-{name}-{}-{}.json",
+        "blink-{name}-{}-{}.json",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -497,8 +497,8 @@ fn restore_plan_skips_ambiguous_fallback_match() {
     assert_eq!(plan.skipped_ambiguous_matches, 1);
 }
 
-fn restore_state(workspaces: Vec<SavedWorkspace>) -> FihState {
-    FihState {
+fn restore_state(workspaces: Vec<SavedWorkspace>) -> BlinkState {
+    BlinkState {
         version: 2,
         timestamp: 123_456_789,
         active_display_id: Some(TEST_DISPLAY_ID),

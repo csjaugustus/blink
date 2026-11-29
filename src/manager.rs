@@ -13,8 +13,9 @@ use objc2_core_foundation::{
 };
 use objc2_core_graphics::{
     CGAssociateMouseAndMouseCursorPosition, CGDirectDisplayID, CGDisplayBounds, CGDisplayIsBuiltin,
-    CGGetActiveDisplayList, CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo,
-    CGWindowListOption, kCGNullWindowID, kCGWindowNumber,
+    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
+    CGEventType, CGGetActiveDisplayList, CGMouseButton, CGWarpMouseCursorPosition,
+    CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowNumber,
 };
 use std::path::Path;
 use std::ptr::null_mut;
@@ -61,6 +62,10 @@ mod windows;
 
 pub type Origin = IVec2;
 pub type Size = IVec2;
+
+/// Stamped on the mouse events blink posts, so its own event tap can tell them
+/// from the user's and let them through untouched.
+pub(crate) const SYNTHETIC_EVENT_TAG: i64 = 0x6669_6867;
 
 pub fn origin_from(point: CGPoint) -> Origin {
     Origin::new(round_px(point.x), round_px(point.y))
@@ -145,13 +150,15 @@ pub trait WindowManagerApi: Send + Sync {
     /// * `window` - A reference to the `Window` to center the mouse on.
     /// * `display_bounds` - The `CGRect` representing the bounds of the display the window is on.
     fn warp_mouse(&self, origin: Origin);
+    /// Left-clicks at `origin`.
+    fn left_click(&self, origin: Origin);
     /// Adds existing windows for a given application, potentially resolving unresolved windows.
     ///
     /// # Arguments
     ///
     /// * `app` - A mutable reference to the `Application` whose windows are to be added.
     /// * `spaces` - A slice of space IDs to query for windows.
-    /// * `config` - The current fih configuration, used to evaluate window rules.
+    /// * `config` - The current blink configuration, used to evaluate window rules.
     ///
     /// # Returns
     ///
@@ -452,6 +459,30 @@ impl WindowManagerApi for WindowManagerOS {
         // Re-associate the mouse and cursor so HID input continues to drive
         // the cursor immediately after the warp.
         CGAssociateMouseAndMouseCursorPosition(true);
+    }
+
+    #[instrument(level = Level::DEBUG, skip_all, fields(?origin))]
+    fn left_click(&self, origin: Origin) {
+        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
+        CGEventSource::set_local_events_suppression_interval(source.as_deref(), 0.0);
+        let point = origin_to(origin);
+        for kind in [CGEventType::LeftMouseDown, CGEventType::LeftMouseUp] {
+            let Some(event) =
+                CGEvent::new_mouse_event(source.as_deref(), kind, point, CGMouseButton::Left)
+            else {
+                warn!("{}: could not create a mouse event", function_name!());
+                return;
+            };
+            // A modifier still held must not turn it into a modified click.
+            CGEvent::set_flags(Some(&event), CGEventFlags(0));
+            CGEvent::set_integer_value_field(Some(&event), CGEventField::MouseEventClickState, 1);
+            CGEvent::set_integer_value_field(
+                Some(&event),
+                CGEventField::EventSourceUserData,
+                SYNTHETIC_EVENT_TAG,
+            );
+            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        }
     }
 
     /// Adds existing windows for a given application, attempting to resolve any that are not yet found.
@@ -831,7 +862,7 @@ impl Drop for BruteforcePermit<'_> {
 /// * `pid` - The process ID of the application whose windows are to be brute-forced.
 /// * `bundle_id` - The bundle identifier of the application, if known.
 /// * `window_list` - A mutable vector of `WinID`s representing the expected global window list; found windows are removed from this list.
-/// * `config` - The current fih configuration, used to evaluate window rules.
+/// * `config` - The current blink configuration, used to evaluate window rules.
 pub fn bruteforce_windows(
     pid: Pid,
     bundle_id: Option<&str>,
@@ -945,7 +976,7 @@ pub fn request_ax_privilege() -> bool {
     }
 }
 
-/// Resets the TCC Accessibility entry for fih (`com.github.csjaugustus.fih`).
+/// Resets the TCC Accessibility entry for blink (`com.github.csjaugustus.blink`).
 ///
 /// Rebuilding the binary or switching between Homebrew and Cargo changes the
 /// ad-hoc code-signing hash (`cdhash`), leaving a stale TCC entry that
@@ -979,7 +1010,7 @@ pub fn reset_ax_privilege() -> bool {
 }
 
 /// Checks if the macOS "Displays have separate Spaces" option is enabled.
-/// This is crucial for the window manager's functionality, as fih relies on independent spaces per display.
+/// This is crucial for the window manager's functionality, as blink relies on independent spaces per display.
 ///
 /// # Returns
 ///

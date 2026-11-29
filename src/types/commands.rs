@@ -1,4 +1,4 @@
-//! The fih command vocabulary.
+//! The blink command vocabulary.
 //!
 //! Every way of telling the window manager to do something funnels through
 //! [`Command`]: the TOML `[bindings]` table, the `send-cmd` socket protocol, an
@@ -310,6 +310,9 @@ pub enum Operation {
 pub enum MouseMove {
     /// Moves the mouse pointer to the next available display.
     ToNextDisplay,
+    /// Starts point mode, where the keys under each hand jump the pointer to
+    /// zones of the display with the cursor and the arrow keys nudge it.
+    Point,
 }
 
 /// Represents a command that can be issued to the window manager.

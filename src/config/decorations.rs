@@ -88,7 +88,7 @@ pub struct GeneralDimOptions {
 #[derive(Deserialize, Debug, Clone, Default)]
 #[cfg_attr(test, derive(serde::Serialize))]
 pub struct MenubarOptions {
-    /// Show the fih menu bar item. Default: true.
+    /// Show the blink menu bar item. Default: true.
     pub enabled: Option<bool>,
     pub orientation: Option<MenubarOrientation>,
     pub colors: Option<Vec<String>>,
@@ -106,8 +106,8 @@ pub struct MenubarDescriptorOptions {
     /// Text string preceding VW #(s)
     /// Defaults to "VW"
     pub text: Option<String>,
-    /// Symbol System Name (SF Symbols), or "fih" for the built-in fih mark.
-    /// Defaults to "fih"
+    /// Symbol System Name (SF Symbols), or "blink" for the built-in blink mark.
+    /// Defaults to "blink"
     pub symbol: Option<String>,
 }
 #[derive(Deserialize, Debug, Clone, Copy, Default)]

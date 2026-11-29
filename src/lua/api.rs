@@ -1,13 +1,13 @@
-//! Installs the global `fih` API table into a Lua state.
+//! Installs the global `blink` API table into a Lua state.
 //!
-//! The command-issuing half (`fih.run`, `fih.window.*`,
-//! `fih.workspace.*`, `fih.mouse.*`) comes from [`fih_lua`], shared
+//! The command-issuing half (`blink.run`, `blink.window.*`,
+//! `blink.workspace.*`, `blink.mouse.*`) comes from [`blink_lua`], shared
 //! with the client module so both hosts expose the same surface over a typed
 //! [`Command`] dispatcher — here onto the command bus, there onto the daemon
 //! socket.
 //!
-//! What's installed here is embedded-only: `fih.on` (event handlers),
-//! `fih.bind` (keybinds), `fih.flash`, `fih.log`, and the `query*`
+//! What's installed here is embedded-only: `blink.on` (event handlers),
+//! `blink.bind` (keybinds), `blink.flash`, `blink.log`, and the `query*`
 //! functions (named after the client's, but answering from the world
 //! directly instead of over the socket).
 
@@ -30,14 +30,14 @@ use crate::config::{Config, config_from_lua, resolve_chord};
 use crate::ecs::state::StateQueryKind;
 use crate::types::windowset_lua::returned_ops;
 
-/// One `fih.exec` call: what to run, and where the answer goes.
+/// One `blink.exec` call: what to run, and where the answer goes.
 struct ExecJob {
     program: String,
     args: Vec<String>,
     reply: async_channel::Sender<std::io::Result<ExecOutput>>,
 }
 
-/// What one finished `fih.exec` command produced.
+/// What one finished `blink.exec` command produced.
 ///
 /// Deliberately not [`std::process::Output`]: the exit status can be genuinely
 /// unknown while the output is still real, which an `ExitStatus` has no way to
@@ -51,13 +51,13 @@ struct ExecOutput {
 /// Runs one command to completion, tolerating a child reaped out from under us.
 ///
 /// [`std::process::Command::output`] spawns, drains the pipes and then waits —
-/// and it is the wait that is not safe to trust here. fih shares a process
+/// and it is the wait that is not safe to trust here. blink shares a process
 /// with `AppKit`, and a framework that installs its own `SIGCHLD` disposition can
 /// reap our child before we get to it; the wait then fails with `ECHILD` even
 /// though the program ran perfectly. `output()` reports that as an error and
 /// throws away everything the child wrote.
 ///
-/// A failed `fih.exec` raises a Lua error, and a Lua error aborts the whole
+/// A failed `blink.exec` raises a Lua error, and a Lua error aborts the whole
 /// handler — so a lost reap does not merely lose an exit code, it stops the
 /// rest of the handler from running. A `window_focused` handler that repaints a
 /// bar stops repainting it, halfway through, on every event.
@@ -114,13 +114,13 @@ fn run_exec_job(program: &str, args: &[String]) -> std::io::Result<ExecOutput> {
     })
 }
 
-/// How many `fih.exec` commands may run at once when the machine's
+/// How many `blink.exec` commands may run at once when the machine's
 /// parallelism cannot be determined. These are waits on other processes
 /// rather than work, so a handful is enough that one slow command doesn't
 /// hold up the rest.
 const DEFAULT_EXEC_WORKERS: usize = 4;
 
-/// The size of the `fih.exec` worker pool: a fixed pool rather than a
+/// The size of the `blink.exec` worker pool: a fixed pool rather than a
 /// thread per call, sized like every other thread pool in the process — from
 /// the machine's available parallelism, the same figure bevy's task pools
 /// use. Falls back to [`DEFAULT_EXEC_WORKERS`] on the platforms and cgroup
@@ -129,7 +129,7 @@ fn exec_workers() -> usize {
     std::thread::available_parallelism().map_or(DEFAULT_EXEC_WORKERS, std::num::NonZeroUsize::get)
 }
 
-/// Starts the pool that runs `fih.exec` commands.
+/// Starts the pool that runs `blink.exec` commands.
 ///
 /// Jobs are taken from a shared queue, so two commands issued back to back
 /// can finish out of order — a script that needs ordering should await the
@@ -140,7 +140,7 @@ fn spawn_exec_pool() -> async_channel::Sender<ExecJob> {
     for worker in 0..exec_workers() {
         let queue = queue.clone();
         let spawned = std::thread::Builder::new()
-            .name(format!("fih-lua-exec-{worker}"))
+            .name(format!("blink-lua-exec-{worker}"))
             .spawn(move || {
                 while let Ok(job) = queue.recv_blocking() {
                     let output = run_exec_job(&job.program, &job.args);
@@ -150,17 +150,17 @@ fn spawn_exec_pool() -> async_channel::Sender<ExecJob> {
                 }
             });
         if let Err(err) = spawned {
-            error!("could not start fih.exec worker {worker}: {err}");
+            error!("could not start blink.exec worker {worker}: {err}");
         }
     }
     jobs
 }
 
-/// How many times `fih.state.mutate` may lose the compare-and-set race
+/// How many times `blink.state.mutate` may lose the compare-and-set race
 /// before giving up; looping forever would wedge the handler's dispatch.
 const MUTATE_ATTEMPTS: usize = 8;
 
-/// Installs the `fih` API into `lua`, wiring the Rust-backed functions to the
+/// Installs the `blink` API into `lua`, wiring the Rust-backed functions to the
 /// shared `outbox` (queued commands/flashes) and `registry` (registered handlers
 /// and chords).
 #[allow(clippy::too_many_lines)]
@@ -171,8 +171,8 @@ pub(super) fn install(
     config_cell: &Rc<RefCell<Option<Config>>>,
     world: &Rc<DispatchWorld>,
 ) -> mlua::Result<()> {
-    let fih = lua.create_table()?;
-    lua.globals().set("fih", fih.clone())?;
+    let blink = lua.create_table()?;
+    lua.globals().set("blink", blink.clone())?;
 
     // Queues the command onto the command bus; the primitive the shared API
     // is built on.
@@ -183,22 +183,22 @@ pub(super) fn install(
             Ok(true)
         }
     };
-    shared::install(lua, &fih, &(Rc::new(dispatch) as shared::Dispatch))?;
+    shared::install(lua, &blink, &(Rc::new(dispatch) as shared::Dispatch))?;
     // `cmd` is the embedded runtime's historical alias for `run`.
-    let run: mlua::Function = fih.get("run")?;
-    fih.set("cmd", run)?;
+    let run: mlua::Function = blink.get("run")?;
+    blink.set("cmd", run)?;
 
-    install_query(lua, &fih, world)?;
-    install_script_state(lua, &fih, world)?;
+    install_query(lua, &blink, world)?;
+    install_script_state(lua, &blink, world)?;
 
-    // fih.log(message) — emit a tracing log line.
+    // blink.log(message) — emit a tracing log line.
     let log = lua.create_function(|_, message: String| {
-        info!(target: "fih::lua", "{message}");
+        info!(target: "blink::lua", "{message}");
         Ok(())
     })?;
-    fih.set("log", log)?;
+    blink.set("log", log)?;
 
-    // fih.flash(message[, duration]) — show an on-screen toast.
+    // blink.flash(message[, duration]) — show an on-screen toast.
     let flash = {
         let outbox = Rc::clone(outbox);
         lua.create_function(move |_, (message, duration): (String, Option<f32>)| {
@@ -209,9 +209,9 @@ pub(super) fn install(
             Ok(())
         })?
     };
-    fih.set("flash", flash)?;
+    blink.set("flash", flash)?;
 
-    // fih.exec(program[, args]) — run a program without holding the
+    // blink.exec(program[, args]) — run a program without holding the
     // interpreter while it runs.
     //
     // Async so the handler suspends and other handlers/world reads aren't
@@ -256,29 +256,29 @@ pub(super) fn install(
             }
         })?
     };
-    fih.set("exec", exec)?;
+    blink.set("exec", exec)?;
 
-    // fih.on(event_name, [filter,] handler) — run `handler` on matching events.
+    // blink.on(event_name, [filter,] handler) — run `handler` on matching events.
     // Accepts either (name, handler), (name, filter_table, handler), or (name, filter_fn, handler).
     let on = {
         let registry = Rc::clone(registry);
         lua.create_function(move |lua, args: mlua::Variadic<Value>| {
             if args.len() < 2 || args.len() > 3 {
                 return Err(mlua::Error::RuntimeError(
-                    "fih.on requires 2 or 3 arguments: (event_name, [filter,] handler)".into(),
+                    "blink.on requires 2 or 3 arguments: (event_name, [filter,] handler)".into(),
                 ));
             }
             let name = match &args[0] {
                 Value::String(s) => s.to_str()?.to_string(),
                 _ => {
                     return Err(mlua::Error::RuntimeError(
-                        "fih.on: expected event name string as 1st argument".into(),
+                        "blink.on: expected event name string as 1st argument".into(),
                     ));
                 }
             };
             if !LuaEvent::is_known(&name) {
                 return Err(mlua::Error::RuntimeError(format!(
-                    "fih.on: unknown event '{name}'; known events are {}",
+                    "blink.on: unknown event '{name}'; known events are {}",
                     LuaEvent::NAMES.join(", ")
                 )));
             }
@@ -286,14 +286,14 @@ pub(super) fn install(
             let (filter, handler) = if args.len() == 2 {
                 let Value::Function(handler) = args[1].clone() else {
                     return Err(mlua::Error::RuntimeError(
-                        "fih.on: expected handler function as 2nd argument".into(),
+                        "blink.on: expected handler function as 2nd argument".into(),
                     ));
                 };
                 (None, handler)
             } else {
                 let Value::Function(handler) = args[2].clone() else {
                     return Err(mlua::Error::RuntimeError(
-                        "fih.on: expected handler function as 3rd argument".into(),
+                        "blink.on: expected handler function as 3rd argument".into(),
                     ));
                 };
                 let filter_fn = match &args[1] {
@@ -301,7 +301,7 @@ pub(super) fn install(
                     Value::Function(f) => Some(f.clone()),
                     _ => {
                         return Err(mlua::Error::RuntimeError(
-                            "fih.on: expected table or function as filter".into(),
+                            "blink.on: expected table or function as filter".into(),
                         ));
                     }
                 };
@@ -317,9 +317,9 @@ pub(super) fn install(
             Ok(())
         })?
     };
-    fih.set("on", on)?;
+    blink.set("on", on)?;
 
-    // fih.bind(chord, handler) — register a keybind. `handler` is a Lua
+    // blink.bind(chord, handler) — register a keybind. `handler` is a Lua
     // function (receives a state snapshot) or a command string.
     let bind = {
         let registry = Rc::clone(registry);
@@ -327,23 +327,23 @@ pub(super) fn install(
             register_bind(&registry, &chord, handler)
         })?
     };
-    fih.set("bind", bind)?;
+    blink.set("bind", bind)?;
 
-    // Initialize `fih.config` with the built-in defaults so scripts can read
-    // `fih.config.options.*` (and other sections) even before or without a
-    // `fih.setup` call.
+    // Initialize `blink.config` with the built-in defaults so scripts can read
+    // `blink.config.options.*` (and other sections) even before or without a
+    // `blink.setup` call.
     let default_config = Config::defaults().unwrap_or_default();
-    fih.set("config", config_to_lua_table(lua, &default_config)?)?;
+    blink.set("config", config_to_lua_table(lua, &default_config)?)?;
 
-    // fih.setup(table) — declare the whole configuration from Lua. Mirrors
+    // blink.setup(table) — declare the whole configuration from Lua. Mirrors
     // the TOML sections; a `bindings` sub-table is desugared onto the same
-    // path as `fih.bind` and stripped before the rest is deserialized into
-    // a `Config`. Updates `fih.config` with the resolved configuration merged
+    // path as `blink.bind` and stripped before the rest is deserialized into
+    // a `Config`. Updates `blink.config` with the resolved configuration merged
     // with the user's table.
     let setup = {
         let registry = Rc::clone(registry);
         let config_cell = Rc::clone(config_cell);
-        let fih_table = fih.clone();
+        let blink_table = blink.clone();
         lua.create_function(move |lua, table: Table| {
             if let Some(bindings) = table.get::<Option<Table>>("bindings")? {
                 for pair in bindings.pairs::<String, String>() {
@@ -356,14 +356,14 @@ pub(super) fn install(
             let config = config_from_lua(lua, Value::Table(table.clone()))?;
             let resolved = config_to_lua_table(lua, &config)?;
             merge_lua_tables(&resolved, &table)?;
-            fih_table.set("config", resolved)?;
+            blink_table.set("config", resolved)?;
             *config_cell.borrow_mut() = Some(config);
             Ok(())
         })?
     };
-    fih.set("setup", setup)?;
+    blink.set("setup", setup)?;
 
-    // fih.windows(fn) — xmonad's `windows`: hand the window set to `fn` and
+    // blink.windows(fn) — xmonad's `windows`: hand the window set to `fn` and
     // commit whatever it returns.
     //
     // Async because `fn` may itself query and fetching the set is a round
@@ -388,14 +388,14 @@ pub(super) fn install(
             }
         })?
     };
-    fih.set("windows", windows)?;
+    blink.set("windows", windows)?;
 
     // The embedded runtime already has the full API. Let scripts use the
-    // conventional `local fih = require("fih")` form without looking for
-    // the separately built client extension (`fih.so`).
+    // conventional `local blink = require("blink")` form without looking for
+    // the separately built client extension (`blink.so`).
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
-    loaded.set("fih", fih)?;
+    loaded.set("blink", blink)?;
 
     Ok(())
 }
@@ -403,31 +403,31 @@ pub(super) fn install(
 /// Registers one keybind into the shared registry: validates the handler is a
 /// Lua function or a command string, resolves the chord to `(keycode,
 /// modifiers)`, and records it for publishing to the event tap. Shared by
-/// `fih.bind` and the `bindings` sub-table of `fih.setup`.
+/// `blink.bind` and the `bindings` sub-table of `blink.setup`.
 fn register_bind(registry: &SharedRegistry, chord: &str, handler: Value) -> mlua::Result<()> {
     match &handler {
         Value::Function(_) | Value::String(_) => {}
         other => {
             return Err(mlua::Error::RuntimeError(format!(
-                "fih.bind: handler must be a function or command string, got {}",
+                "blink.bind: handler must be a function or command string, got {}",
                 other.type_name()
             )));
         }
     }
     let (code, modifiers) = resolve_chord(chord)
-        .map_err(|err| mlua::Error::RuntimeError(format!("fih.bind: {err}")))?;
+        .map_err(|err| mlua::Error::RuntimeError(format!("blink.bind: {err}")))?;
 
     let mut registry = registry.borrow_mut();
     registry.binds.push(handler);
     let id = u32::try_from(registry.binds.len())
-        .map_err(|_| mlua::Error::RuntimeError("fih.bind: too many binds".into()))?;
+        .map_err(|_| mlua::Error::RuntimeError("blink.bind: too many binds".into()))?;
     registry.keybinds.push((code, modifiers, id));
     Ok(())
 }
 
 /// Installs the state-query half of the API, matching the client module's
-/// naming: `fih.query(kind)` hands back the raw JSON string,
-/// `fih.query_json(kind)` the decoded table, and `query_state` /
+/// naming: `blink.query(kind)` hands back the raw JSON string,
+/// `blink.query_json(kind)` the decoded table, and `query_state` /
 /// `query_active` / `query_workspaces` / `query_on_screen` are fixed-kind
 /// shorthands.
 ///
@@ -435,22 +435,22 @@ fn register_bind(registry: &SharedRegistry, chord: &str, handler: Value) -> mlua
 /// (`super::LuaRuntime::with_query` installs the provider for exactly that
 /// long), so calling one of these at script top level fails with an
 /// explanation rather than returning stale data.
-fn install_query(lua: &Lua, fih: &mlua::Table, world: &Rc<DispatchWorld>) -> mlua::Result<()> {
+fn install_query(lua: &Lua, blink: &mlua::Table, world: &Rc<DispatchWorld>) -> mlua::Result<()> {
     let raw = query_function(lua, world, None, true)?;
-    fih.set("query", raw)?;
+    blink.set("query", raw)?;
 
     let json = query_function(lua, world, None, false)?;
-    fih.set("query_json", json)?;
+    blink.set("query_json", json)?;
 
     for (name, kind) in StateQueryKind::SHORTHANDS {
         let shorthand = query_function(lua, world, Some(kind), false)?;
-        fih.set(name, shorthand)?;
+        blink.set(name, shorthand)?;
     }
 
     Ok(())
 }
 
-/// One `fih.query*` entry point.
+/// One `blink.query*` entry point.
 ///
 /// `fixed` is the kind for the shorthands, which take no argument; the general
 /// forms take one and fall back to the full state document. `as_json` picks the
@@ -475,7 +475,7 @@ fn query_function(
                 // valid kinds.
                 StateQueryKind::parse(token).ok_or_else(|| {
                     mlua::Error::RuntimeError(format!(
-                        "fih.query: unknown kind '{token}'; expected one of {}",
+                        "blink.query: unknown kind '{token}'; expected one of {}",
                         StateQueryKind::tokens()
                     ))
                 })?
@@ -483,7 +483,7 @@ fn query_function(
             let state = world
                 .query_state()
                 .await
-                .map_err(|err| mlua::Error::RuntimeError(format!("fih.query: {err}")))?;
+                .map_err(|err| mlua::Error::RuntimeError(format!("blink.query: {err}")))?;
             if as_json {
                 state
                     .to_query_json(kind)
@@ -497,14 +497,14 @@ fn query_function(
     })
 }
 
-/// Installs `fih.state`: a named store a script can keep values in,
+/// Installs `blink.state`: a named store a script can keep values in,
 /// surviving hot reloads and restarts (unlike a Lua global). A client can
 /// also read and write the same store over the socket under the same names.
 ///
 /// ```lua
-/// fih.state.get("pads.term")           -- the value, or nil
-/// fih.state.set("pads.term", 12345)    -- nil removes the key
-/// fih.state.mutate("count", function(n) return (n or 0) + 1 end)
+/// blink.state.get("pads.term")           -- the value, or nil
+/// blink.state.set("pads.term", 12345)    -- nil removes the key
+/// blink.state.mutate("count", function(n) return (n or 0) + 1 end)
 /// ```
 ///
 /// `mutate` reads, runs your function, and writes only if the value hasn't
@@ -514,7 +514,7 @@ fn query_function(
 /// rather than silently dropped.
 fn install_script_state(
     lua: &Lua,
-    fih: &mlua::Table,
+    blink: &mlua::Table,
     world: &Rc<DispatchWorld>,
 ) -> mlua::Result<()> {
     let state = lua.create_table()?;
@@ -612,7 +612,7 @@ fn install_script_state(
         })?
     })?;
 
-    fih.set("state", state)?;
+    blink.set("state", state)?;
     Ok(())
 }
 
@@ -928,7 +928,7 @@ mod tests {
             let val: Value = options_table.get(field.as_str()).unwrap();
             assert!(
                 !val.is_nil(),
-                "MainOptions field '{field}' is missing from fih.config.options! \
+                "MainOptions field '{field}' is missing from blink.config.options! \
                  Did you add a new option to MainOptions and forget to set it in config_to_lua_table?"
             );
         }
@@ -938,7 +938,7 @@ mod tests {
             let val: Value = padding_table.get(field.as_str()).unwrap();
             assert!(
                 !val.is_nil(),
-                "PaddingOptions field '{field}' is missing from fih.config.padding!"
+                "PaddingOptions field '{field}' is missing from blink.config.padding!"
             );
         }
 
@@ -947,7 +947,7 @@ mod tests {
             let val: Value = swipe_table.get(field.as_str()).unwrap();
             assert!(
                 !val.is_nil(),
-                "SwipeOptions field '{field}' is missing from fih.config.swipe!"
+                "SwipeOptions field '{field}' is missing from blink.config.swipe!"
             );
         }
 
@@ -956,7 +956,7 @@ mod tests {
             let val: Value = gesture_table.get(field.as_str()).unwrap();
             assert!(
                 !val.is_nil(),
-                "GestureOptions field '{field}' is missing from fih.config.swipe.gesture!"
+                "GestureOptions field '{field}' is missing from blink.config.swipe.gesture!"
             );
         }
         assert!(gesture_table.get::<bool>("paging").unwrap());
@@ -968,7 +968,7 @@ mod tests {
             let val: Value = scroll_table.get(field.as_str()).unwrap();
             assert!(
                 !val.is_nil(),
-                "ScrollOptions field '{field}' is missing from fih.config.swipe.scroll!"
+                "ScrollOptions field '{field}' is missing from blink.config.swipe.scroll!"
             );
         }
 
@@ -977,7 +977,7 @@ mod tests {
             let val: Value = restore_table.get(field.as_str()).unwrap();
             assert!(
                 !val.is_nil(),
-                "RestoreOptions field '{field}' is missing from fih.config.restore!"
+                "RestoreOptions field '{field}' is missing from blink.config.restore!"
             );
         }
         let defaults = config_to_lua_table(&lua, &Config::default()).unwrap();

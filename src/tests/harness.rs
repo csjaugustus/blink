@@ -14,7 +14,7 @@ use crate::ecs::focus::FocusEventsPlugin;
 use crate::ecs::layout::LayoutEventsPlugin;
 use crate::ecs::mouse::MouseEventsPlugin;
 use crate::ecs::scroll::ScrollEventsPlugin;
-use crate::ecs::state::FihState;
+use crate::ecs::state::BlinkState;
 use crate::ecs::workspace::WorkspaceEventsPlugin;
 use crate::ecs::{
     BProcess, ExistingMarker, FocusFollowsMouse, Initializing, MissionControlActive, SkipReshuffle,
@@ -177,7 +177,7 @@ impl TestHarness {
         self
     }
 
-    pub(crate) fn with_state(mut self, state: FihState) -> Self {
+    pub(crate) fn with_state(mut self, state: BlinkState) -> Self {
         self.app.world_mut().insert_resource(state);
         self
     }

@@ -738,7 +738,7 @@ struct MinimapViewIvars {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "FihMinimapView"]
+    #[name = "BlinkMinimapView"]
     #[ivars = MinimapViewIvars]
     struct MinimapView;
 
@@ -1371,7 +1371,7 @@ impl MinimapManager {
     }
 }
 
-/// A borderless panel that takes clicks without activating fih, so the click
+/// A borderless panel that takes clicks without activating blink, so the click
 /// that focuses a window does not first pull focus away from the current one.
 pub(crate) fn make_panel(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSPanel> {
     let panel: Retained<NSPanel> = unsafe {

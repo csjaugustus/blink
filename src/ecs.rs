@@ -28,7 +28,7 @@ use crate::commands::register_commands;
 use crate::config::snippet::SnippetDialect;
 use crate::config::{CONFIGURATION_FILE, Config, InitialWindowWidth, WindowParams};
 use crate::ecs::layout::LayoutStrip;
-use crate::ecs::state::FihState;
+use crate::ecs::state::BlinkState;
 use crate::errors::Result;
 use crate::events::{Event, EventSender, InputEvent};
 #[cfg(feature = "lua")]
@@ -61,7 +61,7 @@ pub(crate) mod systems;
 mod triggers;
 pub mod workspace;
 
-// Shared by the Lua reload system so a `fih.setup{...}` reload applies the
+// Shared by the Lua reload system so a `blink.setup{...}` reload applies the
 // same menubar/passthrough side effects as a TOML reload.
 #[cfg(feature = "lua")]
 pub(crate) use triggers::apply_config_side_effects;
@@ -211,6 +211,18 @@ pub fn register_systems(app: &mut bevy::app::App) {
     // Registered with `add_message`, not `init_resource`, so the buffer is
     // double-buffered and dropped after a frame like any other message stream.
     app.add_message::<InputEvent>();
+    app.init_resource::<crate::point_mode::PointMode>();
+    app.init_resource::<crate::point_mode::PointGlide>();
+    app.add_systems(
+        Update,
+        (
+            crate::point_mode::drive_point_mode.run_if(on_message::<Event>),
+            crate::point_mode::glide_pointer
+                .run_if(|glide: Res<crate::point_mode::PointGlide>| glide.gliding()),
+        )
+            .chain()
+            .in_set(UpdateSet::Input),
+    );
     app.add_systems(
         PreUpdate,
         (
@@ -327,6 +339,8 @@ pub fn register_systems(app: &mut bevy::app::App) {
             )
                 .chain(),
             crate::dropbar::update_drop_bar.run_if(resource_changed::<crate::dropbar::PaneDrag>),
+            crate::point_mode::update_point_indicator
+                .run_if(resource_changed::<crate::point_mode::PointMode>),
             crate::menubar::update_menu_bar.run_if(
                 crate::menubar::menu_bar_dirty
                     .or_eager(resource_changed::<Config>)
@@ -985,6 +999,7 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
         .insert_non_send(flash_message_manager)
         .insert_non_send(minimap_manager)
         .insert_non_send(crate::dropbar::DropBarManager::new(mtm))
+        .insert_non_send(crate::point_mode::PointIndicatorManager::new(mtm))
         .insert_non_send(receiver);
 
     // `CONFIGURATION_FILE` is `None` exactly when an `init.lua` took the TOML
@@ -995,7 +1010,8 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
         SnippetDialect::Toml
     });
 
-    if let Some(previous_state) = FihState::load_from_file(&FihState::default_state_file_path()) {
+    if let Some(previous_state) = BlinkState::load_from_file(&BlinkState::default_state_file_path())
+    {
         app.insert_resource(previous_state);
     }
 
@@ -1013,7 +1029,7 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
     // tap can see a keypress.
     #[cfg(feature = "lua")]
     if let Some(path) = lua_path {
-        // `fih.bind` resolves chords on the worker, and the layout-aware
+        // `blink.bind` resolves chords on the worker, and the layout-aware
         // keymap behind that goes through Carbon/TIS — must capture it here,
         // on the main thread, before the worker can ask for it.
         crate::config::prime_virtual_keymap();
@@ -1025,7 +1041,7 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
             .resource::<script_state::ScriptStateStore>()
             .revision_handle();
         let worker = lua::LuaWorker::spawn(lua::LuaSource::Path(path.clone()), revision);
-        // A script that called `fih.setup{...}` is authoritative: insert its
+        // A script that called `blink.setup{...}` is authoritative: insert its
         // config now, before `app.run()`, so it exists ahead of the Startup
         // schedule and wins over the TOML `InitialConfig` (see
         // `gather_initial_processes`). Without `setup`, the TOML config is used.

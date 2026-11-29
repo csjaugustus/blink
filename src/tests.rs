@@ -11,6 +11,7 @@ mod mocks;
 mod mouse_focus;
 mod parking;
 mod pinning;
+mod point_mode;
 mod replacement;
 mod session_restore;
 mod state;
@@ -49,7 +50,7 @@ use crate::platform::WorkspaceId;
 fn showmenu_is_a_direct_subcommand() {
     use clap::Parser;
 
-    let cli = crate::Fih::try_parse_from(["fih", "showmenu"]).unwrap();
+    let cli = crate::Blink::try_parse_from(["blink", "showmenu"]).unwrap();
     assert!(matches!(cli.subcmd, Some(crate::SubCmd::ShowMenu)));
-    assert!(crate::Fih::try_parse_from(["fih", "showmenu", "extra"]).is_err());
+    assert!(crate::Blink::try_parse_from(["blink", "showmenu", "extra"]).is_err());
 }

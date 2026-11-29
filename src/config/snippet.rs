@@ -208,14 +208,14 @@ mod tests {
     fn toml_snippet_has_both_matchers() {
         let snippet = window_rule_snippet(
             SnippetDialect::Toml,
-            &subject("Ghostty", "com.mitchellh.ghostty", "fih"),
+            &subject("Ghostty", "com.mitchellh.ghostty", "blink"),
         );
         assert_eq!(
             snippet,
             concat!(
                 "[windows.ghostty]\n",
                 "bundle_id = \"com.mitchellh.ghostty\"\n",
-                "title = \"^fih$\"\n",
+                "title = \"^blink$\"\n",
                 "# title = \".*\"   # all windows of this app\n",
                 "# role = \"AXWindow\"\n",
                 "# subrole = \"AXStandardWindow\"\n",
@@ -231,7 +231,7 @@ mod tests {
     fn lua_snippet_has_both_matchers() {
         let snippet = window_rule_snippet(
             SnippetDialect::Lua,
-            &subject("Ghostty", "com.mitchellh.ghostty", "fih"),
+            &subject("Ghostty", "com.mitchellh.ghostty", "blink"),
         );
         assert_eq!(
             snippet,
@@ -239,7 +239,7 @@ mod tests {
                 "windows = {\n",
                 "  ghostty = {\n",
                 "    bundle_id = \"com.mitchellh.ghostty\",\n",
-                "    title = \"^fih$\",\n",
+                "    title = \"^blink$\",\n",
                 "    -- title = \".*\",   -- all windows of this app\n",
                 "    -- role = \"AXWindow\",\n",
                 "    -- subrole = \"AXStandardWindow\",\n",
@@ -260,7 +260,7 @@ mod tests {
         let subject = RuleSubject {
             role: "",
             subrole: "",
-            ..subject("Ghostty", "com.mitchellh.ghostty", "fih")
+            ..subject("Ghostty", "com.mitchellh.ghostty", "blink")
         };
         for dialect in [SnippetDialect::Toml, SnippetDialect::Lua] {
             let snippet = window_rule_snippet(dialect, &subject);

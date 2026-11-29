@@ -107,11 +107,11 @@ def format_lua_dict(d, indent=0, is_bindings=False):
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
-        print("Usage: python3 scripts/toml_to_lua.py [path/to/fih.toml]")
-        print("Converts a fih TOML configuration file to Lua syntax and prints to stdout.")
+        print("Usage: python3 scripts/toml_to_lua.py [path/to/blink.toml]")
+        print("Converts a blink TOML configuration file to Lua syntax and prints to stdout.")
         sys.exit(0)
 
-    filepath = sys.argv[1] if len(sys.argv) > 1 else "fih.toml"
+    filepath = sys.argv[1] if len(sys.argv) > 1 else "blink.toml"
 
     try:
         if tomllib is not None:
@@ -126,7 +126,7 @@ def main():
     lua_body = format_lua_dict(data, indent=0)
 
     print("---@diagnostic disable: undefined-global\n")
-    print("fih.setup({")
+    print("blink.setup({")
     print(lua_body)
     print("})")
 

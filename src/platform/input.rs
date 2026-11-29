@@ -17,16 +17,19 @@ use std::ffi::c_void;
 use std::marker::PhantomPinned;
 use std::pin::Pin;
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use stdext::function_name;
 use tracing::{error, info, warn};
 
-use crate::commands::{Command, Direction, Operation};
+use crate::commands::{Command, Direction, MouseMove, Operation};
 use crate::config::Config;
+use crate::config::point_mode::PointTrigger;
 use crate::config::swipe::focus_direction;
 use crate::errors::{Error, Result};
 use crate::events::{Event, EventSender};
+use crate::manager::SYNTHETIC_EVENT_TAG;
 use crate::platform::Modifiers;
 
 const NX_DEVICEFNKEYMASK: u64 = 0x0080_0100;
@@ -40,6 +43,70 @@ static FOCUSED_PASSTHROUGH: LazyLock<ArcSwap<Vec<(u8, Modifiers)>>> =
 /// key-down. Called from the ECS thread on focus change and config reload.
 pub fn set_focused_passthrough(keys: Vec<(u8, Modifiers)>) {
     FOCUSED_PASSTHROUGH.store(Arc::new(keys));
+}
+
+/// Set while point mode is on: the tap then hands every key to it and
+/// swallows it. Set by the tap itself the moment it turns point mode on, so
+/// the first key cannot slip through to the app before the ECS reacts, and
+/// cleared by the ECS when point mode ends.
+static POINT_CAPTURE: AtomicBool = AtomicBool::new(false);
+
+/// Lets go of the keyboard (or takes it) for point mode.
+pub fn set_point_capture(capture: bool) {
+    POINT_CAPTURE.store(capture, Ordering::Release);
+}
+
+const KEYCODE_ESCAPE: u8 = 0x35;
+
+/// Spots a modifier pressed and released on its own, quickly, with nothing
+/// else pressed, clicked or scrolled in between.
+#[derive(Debug, Default)]
+struct ModifierTap {
+    pressed_at: Option<Instant>,
+    /// Something else happened since the modifier went down; no tap until
+    /// every modifier is up again.
+    spoiled: bool,
+}
+
+impl ModifierTap {
+    /// Follows a modifier change. Returns `true` when it completes a tap of
+    /// `side` (e.g. `Modifiers::LCMD`): `side` alone went down, and every
+    /// modifier is up again within `timeout`.
+    fn flags_changed(
+        &mut self,
+        modifiers: Modifiers,
+        side: Modifiers,
+        now: Instant,
+        timeout: Duration,
+    ) -> bool {
+        // Only the side-specific bits: `Modifiers` also carries FN.
+        let held =
+            modifiers & (Modifiers::ALT | Modifiers::SHIFT | Modifiers::CMD | Modifiers::CTRL);
+        if held.is_empty() {
+            let tapped = !self.spoiled
+                && self
+                    .pressed_at
+                    .is_some_and(|pressed| now.saturating_duration_since(pressed) <= timeout);
+            *self = Self::default();
+            return tapped;
+        }
+        if held == side && !self.spoiled {
+            self.pressed_at.get_or_insert(now);
+        } else {
+            // Another modifier is (or was) in play: a chord, not a tap.
+            self.pressed_at = None;
+            self.spoiled = true;
+        }
+        false
+    }
+
+    /// Something other than the modifier happened, so this is a chord or a
+    /// modified click rather than a tap.
+    fn interrupt(&mut self) {
+        if self.pressed_at.take().is_some() {
+            self.spoiled = true;
+        }
+    }
 }
 
 /// How long to suppress scroll wheel events after a vertical swipe gesture,
@@ -220,6 +287,11 @@ pub(super) struct InputHandler {
     last_swipe_time: Option<Instant>,
     last_window_scroll: Option<(Instant, Direction)>,
     invalid_device_size_warned: bool,
+    /// Watches for point mode's modifier tap.
+    modifier_tap: ModifierTap,
+    /// Keycodes whose key-down went to point mode, so their key-up is
+    /// swallowed too, even when it comes after point mode ended.
+    swallowed_keys: u128,
     // Prevents from being Unpin automatically
     _pin: PhantomPinned,
 }
@@ -248,6 +320,8 @@ impl InputHandler {
             last_swipe_time: None,
             last_window_scroll: None,
             invalid_device_size_warned: false,
+            modifier_tap: ModifierTap::default(),
+            swallowed_keys: 0,
             _pin: PhantomPinned,
         }
     }
@@ -287,7 +361,9 @@ impl InputHandler {
             | (1 << CGEventType::RightMouseDragged.0)
             | (1 << CGEventType::ScrollWheel.0)
             | (1 << NSEventType::Gesture.0)
-            | (1 << CGEventType::KeyDown.0);
+            | (1 << CGEventType::KeyDown.0)
+            | (1 << CGEventType::KeyUp.0)
+            | (1 << CGEventType::FlagsChanged.0);
 
         let this = NonNull::from(&mut *self).as_ptr();
         let port = unsafe {
@@ -421,7 +497,7 @@ impl InputHandler {
     fn input_handler(&mut self, event_type: CGEventType, event: &CGEvent) -> bool {
         // Re-arm before any early return can swallow it. This is the only
         // notice macOS gives that it switched the tap off, and dropping it
-        // leaves fih deaf for the rest of the process lifetime.
+        // leaves blink deaf for the rest of the process lifetime.
         if matches!(
             event_type,
             CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
@@ -433,11 +509,50 @@ impl InputHandler {
             return false;
         }
 
+        if self.events.is_none() {
+            return false;
+        }
+
+        // blink's own clicks (point mode's) are not the user's.
+        if CGEvent::integer_value_field(Some(event), CGEventField::EventSourceUserData)
+            == SYNTHETIC_EVENT_TAG
+        {
+            return false;
+        }
+
+        let flags = CGEvent::flags(Some(event));
+        match event_type {
+            CGEventType::FlagsChanged => {
+                self.handle_flags_changed(flags);
+                return false;
+            }
+            CGEventType::KeyUp => {
+                let keycode =
+                    CGEvent::integer_value_field(Some(event), CGEventField::KeyboardEventKeycode);
+                if !self.take_swallowed_key(keycode) {
+                    return false;
+                }
+                // The end of a held nudge.
+                if let (Some(events), Ok(keycode)) = (&self.events, u8::try_from(keycode)) {
+                    _ = events
+                        .send(Event::PointKeyUp { keycode })
+                        .inspect_err(|err| error!("Error sending point key: {err}"));
+                }
+                return true;
+            }
+            // A Cmd-key chord, Cmd-click or Cmd-scroll is not a tap. Pointer
+            // motion and resting fingers (gesture events) are no reason to
+            // give up on one.
+            CGEventType::KeyDown
+            | CGEventType::LeftMouseDown
+            | CGEventType::RightMouseDown
+            | CGEventType::ScrollWheel => self.modifier_tap.interrupt(),
+            _ => (),
+        }
+
         let Some(events) = &self.events else {
             return false;
         };
-
-        let flags = CGEvent::flags(Some(event));
         let modifiers = get_modifiers(flags);
 
         let result = match event_type {
@@ -460,6 +575,15 @@ impl InputHandler {
             CGEventType::KeyDown => {
                 let keycode =
                     CGEvent::integer_value_field(Some(event), CGEventField::KeyboardEventKeycode);
+                if POINT_CAPTURE.load(Ordering::Acquire) {
+                    // Point mode times a held key itself, from its key-down
+                    // to its key-up, so the system's key repeat is dropped.
+                    let repeat = CGEvent::integer_value_field(
+                        Some(event),
+                        CGEventField::KeyboardEventAutorepeat,
+                    ) != 0;
+                    return repeat || self.handle_point_key(keycode);
+                }
                 // handle_keypress can intercept the event, so it may return true.
                 return self.handle_keypress(keycode, flags);
             }
@@ -480,6 +604,65 @@ impl InputHandler {
         }
         // Do not intercept this event, let it fall through.
         false
+    }
+
+    /// Starts point mode when its trigger modifier is tapped on its own.
+    fn handle_flags_changed(&mut self, flags: CGEventFlags) {
+        let side = match self.config.point_mode_trigger() {
+            PointTrigger::Lcmd => Modifiers::LCMD,
+            PointTrigger::Rcmd => Modifiers::RCMD,
+            PointTrigger::None => return,
+        };
+        let timeout = self.config.point_mode_tap_timeout();
+        if !self
+            .modifier_tap
+            .flags_changed(get_modifiers(flags), side, Instant::now(), timeout)
+        {
+            return;
+        }
+        set_point_capture(true);
+        if let Some(events) = &self.events {
+            _ = events
+                .send(Event::Command {
+                    command: Command::Mouse(MouseMove::Point),
+                })
+                .inspect_err(|err| error!("Error sending command: {err}"));
+        }
+    }
+
+    /// Hands a key to point mode and swallows it.
+    fn handle_point_key(&mut self, keycode: i64) -> bool {
+        let Ok(keycode) = u8::try_from(keycode) else {
+            return true;
+        };
+        if keycode < 128 {
+            self.swallowed_keys |= 1 << keycode;
+        }
+        // Escape always gives the keyboard back, even if the ECS never
+        // answers. When it only un-picks a cell, the ECS takes it back.
+        if keycode == KEYCODE_ESCAPE {
+            set_point_capture(false);
+        }
+        if let Some(events) = &self.events {
+            _ = events
+                .send(Event::PointKey { keycode })
+                .inspect_err(|err| error!("Error sending point key: {err}"));
+        }
+        true
+    }
+
+    /// Whether `keycode`'s key-up belongs to a key-down point mode swallowed.
+    fn take_swallowed_key(&mut self, keycode: i64) -> bool {
+        let Some(bit) = u8::try_from(keycode)
+            .ok()
+            .filter(|code| *code < 128)
+            .map(|code| 1u128 << code)
+        else {
+            return false;
+        };
+        let swallowed = self.swallowed_keys & bit != 0;
+        self.swallowed_keys &= !bit;
+        swallowed
     }
 
     /// Use the configured modifier to scroll the strip or select an adjacent window.
@@ -683,8 +866,8 @@ impl InputHandler {
         let mask = get_modifiers(eventflags);
 
         // On a native fullscreen space, keybindings are still intercepted so
-        // that fih can actively switch back to the previous workspace.
-        // Non-fih keys pass through naturally (find_keybind returns None).
+        // that blink can actively switch back to the previous workspace.
+        // Non-blink keys pass through naturally (find_keybind returns None).
 
         let keycode = keycode.try_into().ok();
         keycode
@@ -707,6 +890,9 @@ impl InputHandler {
                 self.config.find_keybind(keycode, mask)
             })
             .and_then(|command| {
+                if command == Command::Mouse(MouseMove::Point) {
+                    set_point_capture(true);
+                }
                 _ = events.send(Event::KeybindPressed);
                 events
                     .send(Event::Command { command })
@@ -816,6 +1002,61 @@ fn accept_window_scroll(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TAP: Duration = Duration::from_millis(300);
+
+    #[test]
+    fn a_quick_lone_left_cmd_is_a_tap() {
+        let start = Instant::now();
+        let mut tap = ModifierTap::default();
+        assert!(!tap.flags_changed(Modifiers::LCMD, Modifiers::LCMD, start, TAP));
+        assert!(tap.flags_changed(
+            Modifiers::empty(),
+            Modifiers::LCMD,
+            start + Duration::from_millis(120),
+            TAP
+        ));
+    }
+
+    #[test]
+    fn a_held_cmd_is_not_a_tap() {
+        let start = Instant::now();
+        let mut tap = ModifierTap::default();
+        tap.flags_changed(Modifiers::LCMD, Modifiers::LCMD, start, TAP);
+        assert!(!tap.flags_changed(
+            Modifiers::empty(),
+            Modifiers::LCMD,
+            start + Duration::from_millis(400),
+            TAP
+        ));
+    }
+
+    #[test]
+    fn a_chord_or_the_other_side_is_not_a_tap() {
+        let start = Instant::now();
+        let later = start + Duration::from_millis(50);
+        let mut tap = ModifierTap::default();
+
+        // Cmd-C: the key-down interrupts.
+        tap.flags_changed(Modifiers::LCMD, Modifiers::LCMD, start, TAP);
+        tap.interrupt();
+        assert!(!tap.flags_changed(Modifiers::empty(), Modifiers::LCMD, later, TAP));
+
+        // Cmd-Shift: another modifier joins.
+        tap.flags_changed(Modifiers::LCMD, Modifiers::LCMD, start, TAP);
+        tap.flags_changed(
+            Modifiers::LCMD | Modifiers::LSHIFT,
+            Modifiers::LCMD,
+            later,
+            TAP,
+        );
+        tap.flags_changed(Modifiers::LCMD, Modifiers::LCMD, later, TAP);
+        assert!(!tap.flags_changed(Modifiers::empty(), Modifiers::LCMD, later, TAP));
+
+        // Right Cmd when the left one is the trigger.
+        tap.flags_changed(Modifiers::RCMD, Modifiers::LCMD, start, TAP);
+        assert!(!tap.flags_changed(Modifiers::empty(), Modifiers::LCMD, later, TAP));
+    }
 
     fn three_fingers(x: f64) -> Vec<SwipeSample<usize>> {
         (0..3)

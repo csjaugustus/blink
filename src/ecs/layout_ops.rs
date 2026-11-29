@@ -67,7 +67,7 @@ fn apply(
     let entity = if let Some(window_id) = op.target() {
         let Some((_, entity)) = windows.find(window_id) else {
             debug!(
-                target: "fih::lua",
+                target: "blink::lua",
                 "skipping {op:?}: window {window_id} is gone since the handler ran"
             );
             return;
@@ -89,14 +89,14 @@ fn apply(
         LayoutOp::Swap(_, other) => {
             let entity = entity.expect("Swap names a window");
             let Some((_, other_entity)) = windows.find(other) else {
-                debug!(target: "fih::lua", "skipping {op:?}: window {other} is gone");
+                debug!(target: "blink::lua", "skipping {op:?}: window {other} is gone");
                 return;
             };
             let Some((mut strip, _)) = workspaces
                 .iter_mut()
                 .find(|(strip, _)| strip.contains(entity) && strip.contains(other_entity))
             else {
-                debug!(target: "fih::lua", "skipping {op:?}: the two windows share no strip");
+                debug!(target: "blink::lua", "skipping {op:?}: the two windows share no strip");
                 return;
             };
             let (Ok(left), Ok(right)) = (strip.index_of(entity), strip.index_of(other_entity))
@@ -114,7 +114,7 @@ fn apply(
             // Virtual workspaces are numbered from one for a script and from
             // zero inside the layout.
             let Some(target_virtual_index) = workspace.checked_sub(1) else {
-                debug!(target: "fih::lua", "skipping {op:?}: workspaces are numbered from 1");
+                debug!(target: "blink::lua", "skipping {op:?}: workspaces are numbered from 1");
                 return;
             };
             if let Ok(mut entity_commands) = commands.get_entity(entity) {
@@ -132,7 +132,7 @@ fn apply(
 
         LayoutOp::View { workspace } => {
             let Some(index) = workspace.checked_sub(1) else {
-                debug!(target: "fih::lua", "skipping {op:?}: workspaces are numbered from 1");
+                debug!(target: "blink::lua", "skipping {op:?}: workspaces are numbered from 1");
                 return;
             };
             commands.trigger(SendMessageTrigger(Event::Command {
@@ -163,7 +163,7 @@ fn apply(
         LayoutOp::SetWidth { ratio, .. } => {
             let entity = entity.expect("SetWidth names a window");
             if !ratio.is_finite() || ratio <= 0.0 {
-                debug!(target: "fih::lua", "skipping {op:?}: a width ratio must be positive");
+                debug!(target: "blink::lua", "skipping {op:?}: a width ratio must be positive");
                 return;
             }
             // The layout pipeline turns the ratio into an actual width against
@@ -215,7 +215,7 @@ fn apply(
                     .is_some_and(|(_, _, unmanaged)| unmanaged.is_none())
             {
                 debug!(
-                    target: "fih::lua",
+                    target: "blink::lua",
                     "{op:?} targets a tiled window; float it first or the layout will move it back"
                 );
             }
@@ -228,18 +228,18 @@ fn apply(
         LayoutOp::Stack { onto, .. } => {
             let entity = entity.expect("Stack names a window");
             let Some((_, onto_entity)) = windows.find(onto) else {
-                debug!(target: "fih::lua", "skipping {op:?}: window {onto} is gone");
+                debug!(target: "blink::lua", "skipping {op:?}: window {onto} is gone");
                 return;
             };
             let Some((mut strip, _)) = workspaces
                 .iter_mut()
                 .find(|(strip, _)| strip.contains(entity) && strip.contains(onto_entity))
             else {
-                debug!(target: "fih::lua", "skipping {op:?}: the two windows share no strip");
+                debug!(target: "blink::lua", "skipping {op:?}: the two windows share no strip");
                 return;
             };
             if strip.stack(entity).is_err() {
-                debug!(target: "fih::lua", "skipping {op:?}: the layout refused the stack");
+                debug!(target: "blink::lua", "skipping {op:?}: the layout refused the stack");
                 return;
             }
             commands.reshuffle_around(entity);
@@ -254,7 +254,7 @@ fn apply(
                 return;
             };
             if strip.unstack(entity).is_err() {
-                debug!(target: "fih::lua", "skipping {op:?}: the window is not in a stack");
+                debug!(target: "blink::lua", "skipping {op:?}: the window is not in a stack");
                 return;
             }
             commands.reshuffle_around(entity);

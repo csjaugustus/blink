@@ -21,7 +21,7 @@
         systems = lib.platforms.darwin;
         flake = {
           overlays.default = final: prev: {
-            fih = self.packages.aarch64-darwin.default;
+            blink = self.packages.aarch64-darwin.default;
           };
         };
         perSystem =

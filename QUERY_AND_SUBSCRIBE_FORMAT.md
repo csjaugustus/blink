@@ -1,17 +1,17 @@
 # Query and Subscribe Format
 
-fih exposes structured state over the same IPC channel used by `send-cmd`:
-a Mach service named `com.github.csjaugustus.fih`. The CLI commands below
-require a running fih daemon.
+blink exposes structured state over the same IPC channel used by `send-cmd`:
+a Mach service named `com.github.csjaugustus.blink`. The CLI commands below
+require a running blink daemon.
 
 **The JSON below is what the CLI prints, not what crosses between processes.**
 Requests and responses travel as typed values in a compact binary encoding
-(`postcard`); `fih query` and `fih subscribe` render them as JSON because
+(`postcard`); `blink query` and `blink subscribe` render them as JSON because
 a terminal — and `jq`, and a status bar's shell script — needs text. Anything
 consuming these commands' output sees exactly the shapes documented here.
 
 A client written in Rust can skip the JSON entirely by using the
-`fih::types` module (`src/types`): its `wire::Request` and `wire::Response`
+`blink::types` module (`src/types`): its `wire::Request` and `wire::Response`
 are the protocol, and `async-mach-ports` is the transport.
 
 All query responses are a single JSON document. `subscribe` emits
@@ -20,15 +20,15 @@ line-delimited JSON, with one complete event object per line.
 ## Query Commands
 
 ```shell
-fih query state --json
-fih query virtual-workspaces --json
-fih query active --json
+blink query state --json
+blink query virtual-workspaces --json
+blink query active --json
 ```
 
 `--json` is accepted for clarity and is the only output format, so it may be
 omitted; callers should include it anyway, in case another format is ever added.
 
-### `fih query state --json`
+### `blink query state --json`
 
 Returns the complete state document.
 
@@ -43,7 +43,7 @@ Returns the complete state document.
     "focused_window_id": 321,
     "focused_bundle_id": "com.apple.Terminal",
     "focused_app_name": "Terminal",
-    "focused_window_title": "fih"
+    "focused_window_title": "blink"
   },
   "virtual_workspaces": [
     {
@@ -67,7 +67,7 @@ Returns the complete state document.
           "window_id": 321,
           "bundle_id": "com.apple.Terminal",
           "app_name": "Terminal",
-          "title": "fih",
+          "title": "blink",
           "role": "AXWindow",
           "subrole": "AXStandardWindow",
           "focused": true,
@@ -79,7 +79,7 @@ Returns the complete state document.
 }
 ```
 
-### `fih query virtual-workspaces --json`
+### `blink query virtual-workspaces --json`
 
 Returns only the `virtual_workspaces` array from the complete state document.
 
@@ -106,7 +106,7 @@ Returns only the `virtual_workspaces` array from the complete state document.
         "window_id": 321,
         "bundle_id": "com.apple.Terminal",
         "app_name": "Terminal",
-        "title": "fih",
+        "title": "blink",
         "role": "AXWindow",
         "subrole": "AXStandardWindow",
         "focused": true,
@@ -117,7 +117,7 @@ Returns only the `virtual_workspaces` array from the complete state document.
 ]
 ```
 
-### `fih query active --json`
+### `blink query active --json`
 
 Returns only the active display, workspace, and focused-window state.
 
@@ -129,7 +129,7 @@ Returns only the active display, workspace, and focused-window state.
   "focused_window_id": 321,
   "focused_bundle_id": "com.apple.Terminal",
   "focused_app_name": "Terminal",
-  "focused_window_title": "fih"
+  "focused_window_title": "blink"
 }
 ```
 
@@ -142,12 +142,12 @@ Returns only the active display, workspace, and focused-window state.
 | `active` | object | Current active display/native workspace/virtual workspace/focused window. |
 | `display_id` | number or null | CoreGraphics display id for the active display, when known. |
 | `native_workspace_id` | number or null | macOS Space id for the active native workspace, when known. |
-| `virtual_workspace_number` | number or null | One-based fih virtual workspace number, when known. |
+| `virtual_workspace_number` | number or null | One-based blink virtual workspace number, when known. |
 | `focused_window_id` | number or null | Focused window id, when known. |
 | `focused_bundle_id` | string or null | Bundle id of the focused window's app, when known. |
 | `focused_app_name` | string or null | Display name of the focused window's app, when known. |
 | `focused_window_title` | string or null | Title of the focused window, when known. |
-| `virtual_workspaces` | array | Virtual workspace rows known to fih. |
+| `virtual_workspaces` | array | Virtual workspace rows known to blink. |
 | `number` | number | One-based virtual workspace number. |
 | `active` | boolean | Whether this virtual workspace is currently selected. |
 | `windows` | array | Managed windows in this virtual workspace row. |
@@ -160,49 +160,49 @@ Returns only the active display, workspace, and focused-window state.
 | `focused` | boolean | Whether this window is focused. |
 | `floating` | boolean | Whether this window is unmanaged/floating. |
 
-fih may include empty `windows` arrays for missing virtual workspace numbers
+blink may include empty `windows` arrays for missing virtual workspace numbers
 inside a native workspace so integrations can render stable numbered slots.
 
 ## Subscribe Command
 
 ```shell
-fih subscribe --json
+blink subscribe --json
 ```
 
 `subscribe` keeps its channel open and writes one JSON event per line. The stream
 is intended for integrations such as SketchyBar, so it emits changes that are
 useful for keeping a bar in sync: focus changes, native or virtual workspace
 changes, managed window-list changes, window title changes, and display changes.
-fih coalesces duplicate internal events from the same ECS tick and skips
+blink coalesces duplicate internal events from the same ECS tick and skips
 events whose relevant state has not changed since the last emitted event.
 Consumers should parse each line independently and then call
-`fih query state --json` when they need a full refresh.
+`blink query state --json` when they need a full refresh.
 
 ### Event Types
 
 ```json
-{"event":"virtual_workspace_changed","active":{"display_id":1,"native_workspace_id":4,"virtual_workspace_number":3,"focused_window_id":321,"focused_bundle_id":"com.apple.Terminal","focused_app_name":"Terminal","focused_window_title":"fih"}}
+{"event":"virtual_workspace_changed","active":{"display_id":1,"native_workspace_id":4,"virtual_workspace_number":3,"focused_window_id":321,"focused_bundle_id":"com.apple.Terminal","focused_app_name":"Terminal","focused_window_title":"blink"}}
 ```
 
-Emitted after native Space changes and fih virtual workspace switches. fih
+Emitted after native Space changes and blink virtual workspace switches. blink
 derives this from both incoming workspace events and ECS active-workspace marker
 changes, so integrations receive the event when the visible workspace state
 changes.
 
 ```json
-{"event":"windows_changed","virtual_workspace_number":3,"active":{"display_id":1,"native_workspace_id":4,"virtual_workspace_number":3,"focused_window_id":321,"focused_bundle_id":"com.apple.Terminal","focused_app_name":"Terminal","focused_window_title":"fih"}}
+{"event":"windows_changed","virtual_workspace_number":3,"active":{"display_id":1,"native_workspace_id":4,"virtual_workspace_number":3,"focused_window_id":321,"focused_bundle_id":"com.apple.Terminal","focused_app_name":"Terminal","focused_window_title":"blink"}}
 ```
 
 Emitted after managed window creation/destruction/minimize/deminimize events and
-after fih moves or sends a window between virtual workspaces. The event is
-emitted only when fih's virtual workspace/window state differs from the last
+after blink moves or sends a window between virtual workspaces. The event is
+emitted only when blink's virtual workspace/window state differs from the last
 emitted `windows_changed` event.
 
 ```json
-{"event":"window_focused","window_id":321,"bundle_id":"com.apple.Terminal","title":"fih","virtual_workspace_number":3}
+{"event":"window_focused","window_id":321,"bundle_id":"com.apple.Terminal","title":"blink","virtual_workspace_number":3}
 ```
 
-Emitted when focus changes. fih derives this from both incoming focus events
+Emitted when focus changes. blink derives this from both incoming focus events
 and ECS focused-window marker changes, so internally handled focus transitions
 are visible to subscribers. The `window_id`, `bundle_id`, `title`, and
 `virtual_workspace_number` fields are taken from the final active state for the
@@ -210,7 +210,7 @@ tick, so stale lower-level focus notifications are not forwarded with mismatched
 window metadata.
 
 ```json
-{"event":"window_title_changed","window_id":321,"title":"fih"}
+{"event":"window_title_changed","window_id":321,"title":"blink"}
 ```
 
 Emitted when a window title changes.
@@ -220,7 +220,7 @@ Emitted when a window title changes.
 ```
 
 Emitted when display configuration changes. `display_id` can be `null` when the
-event is a global display-change notification and fih cannot resolve an
+event is a global display-change notification and blink cannot resolve an
 active display id.
 
 ## Virtual Workspace Commands
@@ -228,9 +228,9 @@ active display id.
 Absolute virtual workspace selection is addressed as a window command:
 
 ```shell
-fih send-cmd window virtualnum 3
-fih send-cmd window virtualmovenum 3
-fih send-cmd window virtualsendnum 3
+blink send-cmd window virtualnum 3
+blink send-cmd window virtualmovenum 3
+blink send-cmd window virtualsendnum 3
 ```
 
 The matching config binding names are:

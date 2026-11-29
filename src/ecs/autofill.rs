@@ -69,7 +69,7 @@ pub(crate) fn fill_width(windows: usize, columns: u8, edge: i32, full: i32, othe
     }
 }
 
-/// The intent of a window that had none, such as one already open when fih
+/// The intent of a window that had none, such as one already open when blink
 /// started or one tiled after floating: full width beside other windows reads
 /// as full on purpose, anything else as filling. `edge` is the display's usable
 /// width, not the viewport: beside a pin the viewport can be a single column,

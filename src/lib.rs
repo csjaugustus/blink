@@ -1,13 +1,13 @@
-//! The `fih` shared types and Lua API library.
+//! The `blink` shared types and Lua API library.
 //!
-//! As an `rlib`, the `fih` daemon binary links against this library for wire
-//! types, command definitions, and the shared Lua API (`fih.window.*`,
-//! `fih.workspace.*`, `fih.mouse.*`).
+//! As an `rlib`, the `blink` daemon binary links against this library for wire
+//! types, command definitions, and the shared Lua API (`blink.window.*`,
+//! `blink.workspace.*`, `blink.mouse.*`).
 //!
 //! When built with `--lib --no-default-features --features module,lua54` (or
 //! another Lua ABI feature such as `luajit`, `lua53`, `lua52`, `lua55`), this
-//! target also produces the loadable `cdylib` (`libfih.dylib` / `fih.so`)
-//! exposing `luaopen_fih` for external Lua scripts (`require("fih")`).
+//! target also produces the loadable `cdylib` (`libblink.dylib` / `blink.so`)
+//! exposing `luaopen_blink` for external Lua scripts (`require("blink")`).
 
 #![allow(
     clippy::needless_pass_by_value,

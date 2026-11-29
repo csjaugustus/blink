@@ -1,6 +1,6 @@
-# fih configuration. Lives at ~/.config/fih/fih.toml.
+# blink configuration. Lives at ~/.config/blink/blink.toml.
 #
-# fih reloads this file automatically whenever it changes.
+# blink reloads this file automatically whenever it changes.
 
 [options]
 # Remove inactive empty workspaces and keep workspace numbers consecutive.
@@ -137,6 +137,13 @@ window_virtualmovenum_9 = "alt + shift - 9"
 # Pin the focused window to the left / right half; press again to unpin.
 window_pin_left = "ctrl + alt - p"
 
+# Point mode: tap left Cmd on its own and the screen becomes a grid of the
+# keyboard's letter rows; a letter jumps the pointer to its cell, the arrow
+# keys nudge it, Space clicks and Escape leaves. See CONFIGURATION.md.
+[point_mode]
+# trigger = "none"   # turn the Cmd tap off
+# show_grid = false  # hide the grid; only the outline shows
+
 [windows]
 
 # Gap between windows: 4px on every side of
@@ -151,7 +158,7 @@ vertical_padding = 4
 title = '.*'
 bundle_id = "com.tencent.xinWeChat"
 floating = true
-# WeChat reports its main window as a dialog, which fih otherwise leaves alone.
+# WeChat reports its main window as a dialog, which blink otherwise leaves alone.
 manage = true
 
 # name: Telegram windows

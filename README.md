@@ -1,13 +1,12 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/fih-horizontal-white.svg">
-  <img src="images/fih-horizontal-black.svg" alt="fih" width="360">
-</picture>
+<img src="images/blink.svg" alt="blink" width="160">
 
-# why many monitor when one do trick
+# blink
 
-**fih put all window in one long strip, slide strip, window come fast like fih, no lag**
+### why many monitor when one do trick
+
+**blink put all window in one long strip, slide strip, window there in a blink, no lag**
 
 **no second monitor, no third, max focus**
 
@@ -15,15 +14,13 @@
 
 ---
 
-## why name fih
+## why name blink
 
-one time go oceanarium, see fih swim
+blink eye, window there. blink eye, pointer there
 
-fih fast, fih bendy, fih no get distracted, fih know where going
+no wait, no animation lag, default zero animation, window just there, mouse not needed
 
-so app tile like fih: fast, smooth, no animation lag, default zero animation, window just there
-
-| many monitor | fih |
+| many monitor | blink |
 |---|---|
 | buy monitor, buy another, buy arm, dock, cable | one screen, strip go forever |
 | turn neck to find window | window come to you |
@@ -45,6 +42,24 @@ have laptop and monitor? each display has its own workspace numbers starting at 
 
 need one window always there? pin it, it hold one column at left, rest of strip slide beside it
 
+## point mode
+
+hand on keyboard, no want touch mouse? tap left ⌘ alone
+
+screen go a bit dark, become grid, one letter per box, same as keyboard:
+
+```
+q w e r t y u i o p
+a s d f g h j k l ;
+z x c v b n m , . /
+```
+
+press letter, pointer jump to that box, arrow key move pointer little, hold arrow go faster, pointer stay in box
+
+space = click, esc = let go of box, esc again = done
+
+no want see grid? `show_grid = false`, only dark and thin line stay
+
 ## strip map
 
 move, little map show at bottom, one icon per window
@@ -53,30 +68,30 @@ go up down, map show all workspace, one row each
 
 ## get
 
-ready app go in [Releases](https://github.com/csjaugustus/fih/releases)
+ready app go in [Releases](https://github.com/csjaugustus/blink/releases)
 
-1. open DMG, drag fih into Applications
-2. open fih, Mac say no because fih not notarized, go System Settings → Privacy & Security, scroll down, click **Open Anyway**
-3. Mac ask for Accessibility, say yes, fih need it to move window
+1. open DMG, drag blink into Applications
+2. open blink, Mac say no because blink not notarized, go System Settings → Privacy & Security, scroll down, click **Open Anyway**
+3. Mac ask for Accessibility, say yes, blink need it to move window
 
-fih live in menu bar now, start by itself at login, new version? replace app, open again
+blink live in menu bar now, start by itself at login, new version? replace app, open again
 
-or brew: `brew install csjaugustus/fih/fih`, then `fih install && fih start`, Mac ask for Accessibility, say yes, new version? `brew upgrade fih && fih restart`
+or brew: `brew install csjaugustus/blink/blink`, then `blink install && blink start`, Mac ask for Accessibility, say yes, new version? `brew upgrade blink && blink restart`
 
-how delete: `/Applications/fih.app/Contents/MacOS/fih uninstall`, then app to Bin
+how delete: `/Applications/blink.app/Contents/MacOS/blink uninstall`, then app to Bin
 
 ### if you nerd want tinker
 
 ```sh
-git clone https://github.com/csjaugustus/fih.git
-cd fih
+git clone https://github.com/csjaugustus/blink.git
+cd blink
 cargo run                     # try
 cargo install --path .        # keep
 ```
 
-macOS ask for Accessibility, say yes (System Settings → Privacy & Security), fih need it to move window
+macOS ask for Accessibility, say yes (System Settings → Privacy & Security), blink need it to move window
 
-run all time: `fih install && fih start`
+run all time: `blink install && blink start`
 
 ## how control
 
@@ -94,6 +109,7 @@ hold ⌃⌥ (control + option), add ⇧ to move window, not just look
 | ⌃⌥ P | pin left, again = unpin |
 | ⌃⌥ T | float, again = back in strip |
 | ⌃⌥ Q | quit |
+| ⌘ (tap alone) | point mode, see above |
 
 can whitelist app to float, not go in strip, e.g. Telegram
 
@@ -101,7 +117,7 @@ want change any control or setting? open config file, not know how change? ask A
 
 ## where from
 
-fih is fork of [Paneru](https://github.com/karinushka/paneru), Paneru do hard part, fih add pin, snap, strip map, up-and-down strip, column, auto fill, and fish
+blink is fork of [Paneru](https://github.com/karinushka/paneru), Paneru do hard part, blink add pin, snap, strip map, up-and-down strip, column, auto fill, and point mode
 
 README talk like [caveman](https://github.com/juliusbrussee/caveman), good repo, make AI talk less too
 

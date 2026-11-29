@@ -10,16 +10,16 @@ use tracing::{info, warn};
 
 use crate::util::exe_path;
 
-/// The bundle identifier for the `fih` service.
-pub const ID: &str = "com.github.csjaugustus.fih";
+/// The bundle identifier for the `blink` service.
+pub const ID: &str = "com.github.csjaugustus.blink";
 
-/// `Service` manages the installation, uninstallation, starting, and stopping of the `fih` application as a launchd service.
+/// `Service` manages the installation, uninstallation, starting, and stopping of the `blink` application as a launchd service.
 /// It encapsulates the `launchctl::Service` and the path to the executable.
 #[derive(Debug)]
 pub struct Service {
     /// The underlying `launchctl::Service` instance.
     pub raw: launchctl::Service,
-    /// The absolute path to the `fih` executable.
+    /// The absolute path to the `blink` executable.
     pub bin_path: PathBuf,
     /// The user's home directory.
     home_dir: PathBuf,
@@ -31,7 +31,7 @@ impl Service {
     ///
     /// # Arguments
     ///
-    /// * `name` - The name of the service (e.g., "com.github.csjaugustus.fih").
+    /// * `name` - The name of the service (e.g., "com.github.csjaugustus.blink").
     ///
     /// # Returns
     ///
@@ -94,7 +94,7 @@ impl Service {
         let mut plist = fs::File::create(plist_path)?;
         plist.write_all(self.launchd_plist().as_bytes())?;
         info!("installed launch agent to `{}`", plist_path.display());
-        info!("check logfile /tmp/com.github.csjaugustus.fih*.log for potential error messages");
+        info!("check logfile /tmp/com.github.csjaugustus.blink*.log for potential error messages");
         Ok(())
     }
 
@@ -210,7 +210,7 @@ impl Service {
         self.start()
     }
 
-    /// Spawns a detached `fih restart` subprocess.
+    /// Spawns a detached `blink restart` subprocess.
     /// Used by the in-daemon restart command so launchctl stop/start runs outside
     /// the process being stopped.
     pub fn request_restart() -> Result<()> {
@@ -272,7 +272,7 @@ mod tests {
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
-    const FIXTURE_DIR: &str = "FIH_TEST_SERVICE_HELPER_DIR";
+    const FIXTURE_DIR: &str = "BLINK_TEST_SERVICE_HELPER_DIR";
 
     #[test]
     fn helper_has_its_own_process_group() {
@@ -293,7 +293,7 @@ mod tests {
         }
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let dir = env::temp_dir().join(format!(
-            "fih-service-{}-{}",
+            "blink-service-{}-{}",
             std::process::id(),
             unique.as_nanos()
         ));
@@ -343,9 +343,9 @@ mod tests {
 
     fn service() -> launchctl::Service {
         launchctl::Service::builder()
-            .name("com.github.csjaugustus.fih")
+            .name("com.github.csjaugustus.blink")
             .uid("501")
-            .plist_path("/Users/test/Library/LaunchAgents/com.github.csjaugustus.fih.plist")
+            .plist_path("/Users/test/Library/LaunchAgents/com.github.csjaugustus.blink.plist")
             .build()
     }
 
@@ -353,7 +353,7 @@ mod tests {
     fn start_kickstarts_a_bootstrapped_service_by_service_target() {
         assert_eq!(
             start_commands(&service(), true),
-            vec![vec!["kickstart", "gui/501/com.github.csjaugustus.fih"]]
+            vec![vec!["kickstart", "gui/501/com.github.csjaugustus.blink"]]
         );
     }
 
@@ -362,11 +362,11 @@ mod tests {
         assert_eq!(
             start_commands(&service(), false),
             vec![
-                vec!["enable", "gui/501/com.github.csjaugustus.fih"],
+                vec!["enable", "gui/501/com.github.csjaugustus.blink"],
                 vec![
                     "bootstrap",
                     "gui/501",
-                    "/Users/test/Library/LaunchAgents/com.github.csjaugustus.fih.plist"
+                    "/Users/test/Library/LaunchAgents/com.github.csjaugustus.blink.plist"
                 ]
             ]
         );

@@ -410,7 +410,7 @@ struct DropBarViewIvars {
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "FihDropBarView"]
+    #[name = "BlinkDropBarView"]
     #[ivars = DropBarViewIvars]
     struct DropBarView;
 

@@ -99,7 +99,7 @@ pub trait ApplicationApi: Send + Sync {
     ///
     /// # Arguments
     ///
-    /// * `config` - The current fih configuration, used to evaluate window rules.
+    /// * `config` - The current blink configuration, used to evaluate window rules.
     ///
     /// # Errors
     ///
@@ -459,7 +459,7 @@ pub(crate) struct PendingNotification {
 /// every lookup into keystroke latency.
 ///
 /// One thread rather than a task pool: two focus notifications resolving out of
-/// order would leave fih chasing the wrong window.
+/// order would leave blink chasing the wrong window.
 #[derive(Clone)]
 pub(crate) struct WindowResolver {
     sender: Sender<PendingNotification>,
@@ -519,7 +519,7 @@ impl ObserverContext {
     /// * `element` - The `AXUIElementRef` associated with the notification.
     fn notify_app(&self, notification: &str, element: AXUIElementRef) {
         // Handled before the window-id lookup below: a creation notification is
-        // the one case whose element is not yet a window fih knows about.
+        // the one case whose element is not yet a window blink knows about.
         if notification == accessibility_sys::kAXCreatedNotification {
             let Ok(element) = AXUIWrapper::retain(element).inspect_err(|err| {
                 error!("invalid element {element:?}: {err}");

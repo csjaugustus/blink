@@ -46,7 +46,7 @@ pub(crate) struct MockWindowData {
     pub(crate) border_radius: Option<f64>,
     pub(crate) horizontal_padding: i32,
     pub(crate) vertical_padding: i32,
-    /// The last (horizontal, vertical) padding fih set, kept apart from the
+    /// The last (horizontal, vertical) padding blink set, kept apart from the
     /// fields above so frames in existing tests are unaffected.
     pub(crate) requested_padding: (i32, i32),
     pub(crate) child_role: bool,
@@ -106,6 +106,8 @@ struct MockStateInner {
     background_tabs: HashSet<WinID>,
     /// Front-to-back window order; windows not listed come after these.
     screen_order: Vec<WinID>,
+    /// Every click blink posted, in order.
+    clicks: Vec<Origin>,
 }
 
 #[derive(Clone)]
@@ -128,6 +130,7 @@ impl MockState {
                 unordered_windows: HashSet::new(),
                 background_tabs: HashSet::new(),
                 screen_order: Vec::new(),
+                clicks: Vec::new(),
             })),
         }
     }
@@ -301,7 +304,7 @@ impl MockState {
 
     // --- State Mutation Methods ---
 
-    /// The last (horizontal, vertical) padding fih set on the window.
+    /// The last (horizontal, vertical) padding blink set on the window.
     pub fn requested_padding(&self, id: WinID) -> (i32, i32) {
         self.inner
             .force_read()
@@ -409,7 +412,7 @@ impl MockState {
 
     /// Makes a window disappear with no notification at all, modelling a
     /// destroy event that never arrived — a lost notification, or a window
-    /// closed while fih was not running.
+    /// closed while blink was not running.
     #[allow(unused)]
     pub fn os_vanish_window(&self, id: WinID) {
         let mut inner = self.inner.force_write();
@@ -476,6 +479,11 @@ impl MockState {
     }
 
     /// Puts the pointer somewhere without a warp, as a user moving it would.
+    /// Where blink has left-clicked so far.
+    pub fn clicks(&self) -> Vec<Origin> {
+        self.inner.force_read().clicks.clone()
+    }
+
     pub fn set_cursor_position(&self, position: Origin) {
         self.inner.force_write().cursor_position = position;
     }
@@ -915,6 +923,10 @@ impl MockState {
         let s = self.clone();
         wm.expect_warp_mouse()
             .returning(move |origin| s.inner.force_write().cursor_position = origin);
+
+        let s = self.clone();
+        wm.expect_left_click()
+            .returning(move |origin| s.inner.force_write().clicks.push(origin));
 
         let s = self.clone();
         wm.expect_cursor_position()

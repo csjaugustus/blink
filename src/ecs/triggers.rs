@@ -24,7 +24,7 @@ use crate::ecs::autofill::WidthIntent;
 use crate::ecs::focus::FocusHistory;
 use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::params::{ActiveDisplay, GlobalState, WindowCtx, Windows};
-use crate::ecs::state::FihState;
+use crate::ecs::state::BlinkState;
 use crate::ecs::workspace::RestoreFocusMarker;
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DockPosition, Initializing, LayoutPosition,
@@ -1067,7 +1067,7 @@ fn give_away_focus(
     if active_strip.is_tabbed_display(entity)
         && let Some(sibling) = active_strip.tab_display_sibling(entity)
     {
-        // Closing/losing focus on the active tab of a fih-tabbed-display
+        // Closing/losing focus on the active tab of a blink-tabbed-display
         // stack must focus the next tab, not fall through to the
         // nearest-column search below — that search returns one
         // representative entity per column, and this column's own entry
@@ -1476,7 +1476,7 @@ pub(super) fn apply_window_positions(
     apps: Query<&Application>,
     initializing: Option<Res<Initializing>>,
     restore: Option<Res<crate::ecs::restore::SessionRestore>>,
-    restoration: Option<Res<FihState>>,
+    restoration: Option<Res<BlinkState>>,
     mut recollection: crate::ecs::memory::Recollection,
     mut replacements: crate::ecs::replacement::Replacements,
     mut ctx: WindowCtx,
@@ -1884,7 +1884,7 @@ mod config_event_tests {
 
     fn temp_config(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "fih-config-event-{name}-{}.toml",
+            "blink-config-event-{name}-{}.toml",
             std::process::id()
         ));
         std::fs::write(&path, "[options]\n").unwrap();

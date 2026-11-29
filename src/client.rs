@@ -1,4 +1,4 @@
-//! The `fih …` CLI side of the protocol: sends requests to the running
+//! The `blink …` CLI side of the protocol: sends requests to the running
 //! daemon and prints the answer as JSON. This is the only place JSON is
 //! produced; the daemon and its clients otherwise speak typed `MessagePack`
 //! values.
@@ -16,10 +16,10 @@ use crate::errors::{Error, Result};
 ///
 /// # Errors
 ///
-/// Returns a plain "fih is not running" error when no daemon is running.
+/// Returns a plain "blink is not running" error when no daemon is running.
 fn connect() -> Result<Sender<Request>> {
     wire::connect(&service_name()).map_err(|err| match err {
-        WireError::NotRunning => Error::Generic("fih is not running".to_string()),
+        WireError::NotRunning => Error::Generic("blink is not running".to_string()),
         other => Error::from(other),
     })
 }

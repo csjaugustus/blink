@@ -1,8 +1,8 @@
 //! The client half of the API: talks to a running daemon over its Mach
-//! service. [`module`] builds the table `require("fih")` returns.
+//! service. [`module`] builds the table `require("blink")` returns.
 //!
-//! Service name defaults to `com.github.csjaugustus.fih`, overridable via the
-//! `FIH_MACH_SERVICE` environment variable or `fih.set_service_name`.
+//! Service name defaults to `com.github.csjaugustus.blink`, overridable via the
+//! `BLINK_MACH_SERVICE` environment variable or `blink.set_service_name`.
 //!
 //! Every call here blocks: Lua's C API is synchronous, so a callback cannot
 //! yield into an executor.
@@ -33,7 +33,7 @@ fn service_name() -> String {
 
 fn connect() -> LuaResult<Sender<Request>> {
     wire::connect(&service_name()).map_err(|err| match err {
-        WireError::NotRunning => LuaError::RuntimeError("fih is not running".to_string()),
+        WireError::NotRunning => LuaError::RuntimeError("blink is not running".to_string()),
         other => LuaError::external(other),
     })
 }
@@ -78,7 +78,7 @@ fn read_kind(kind: Option<String>) -> LuaResult<StateQueryKind> {
     })
 }
 
-/// `fih.query(kind)` — run a state query and return the raw JSON string.
+/// `blink.query(kind)` — run a state query and return the raw JSON string.
 fn query(_: &Lua, kind: Option<String>) -> LuaResult<String> {
     Ok(query_payload(read_kind(kind)?)?
         .to_json()
@@ -86,7 +86,7 @@ fn query(_: &Lua, kind: Option<String>) -> LuaResult<String> {
         .to_string())
 }
 
-/// `fih.query_json(kind)` — like `query` but decoded into a Lua value.
+/// `blink.query_json(kind)` — like `query` but decoded into a Lua value.
 fn query_json(lua: &Lua, kind: Option<String>) -> LuaResult<LuaValue> {
     let json = query_payload(read_kind(kind)?)?
         .to_json()
@@ -109,7 +109,7 @@ fn state_get(key: &str) -> LuaResult<Option<ScriptValue>> {
     })? {
         ScriptStateResponse::Value(value) => Ok(value.filter(|value| !value.is_null())),
         ScriptStateResponse::Write(_) => Err(LuaError::RuntimeError(
-            "fih.state.get: the daemon answered a read with a write outcome".to_string(),
+            "blink.state.get: the daemon answered a read with a write outcome".to_string(),
         )),
     }
 }
@@ -118,12 +118,12 @@ fn state_write(write: ScriptStateWrite) -> LuaResult<WriteOutcome> {
     match script_state(ScriptStateRequest::Write(write))? {
         ScriptStateResponse::Write(outcome) => Ok(outcome),
         ScriptStateResponse::Value(_) => Err(LuaError::RuntimeError(
-            "fih.state: the daemon answered a write with a value".to_string(),
+            "blink.state: the daemon answered a write with a value".to_string(),
         )),
     }
 }
 
-/// Builds the `fih.state` table: the same store the embedded runtime
+/// Builds the `blink.state` table: the same store the embedded runtime
 /// exposes, but each call round-trips to the daemon instead of reading a local
 /// copy. `mutate`'s compare-and-set guarantee holds either way, since the
 /// daemon is the one deciding whether a write still matches.
@@ -193,7 +193,7 @@ fn state_table(lua: &Lua) -> LuaResult<LuaTable> {
                 }
             }
             Err(LuaError::RuntimeError(format!(
-                "fih.state.mutate: '{key}' kept changing under it after {ATTEMPTS} attempts"
+                "blink.state.mutate: '{key}' kept changing under it after {ATTEMPTS} attempts"
             )))
         })?,
     )?;
@@ -201,7 +201,7 @@ fn state_table(lua: &Lua) -> LuaResult<LuaTable> {
     Ok(state)
 }
 
-/// `fih.windows(fn)` — xmonad's `windows`: hand the window set to `fn` and
+/// `blink.windows(fn)` — xmonad's `windows`: hand the window set to `fn` and
 /// commit whatever it returns. Costs two round trips (fetch, then commit)
 /// rather than the embedded runtime's shared read; a transform returning
 /// nothing skips the commit.
@@ -247,7 +247,7 @@ fn event_name(event: &StateEvent) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `fih.subscribe(event, callback[, opts])` — stream events matching `event`
+/// `blink.subscribe(event, callback[, opts])` — stream events matching `event`
 /// to `callback`. Blocks until the daemon exits, so run it in a dedicated
 /// process. `event` is the event name to filter on (e.g. `"window_focused"`), a
 /// table of several names, or `nil` for every event. Each event is a decoded Lua
@@ -292,7 +292,7 @@ fn subscribe(
     Ok(true)
 }
 
-/// `fih.set_service_name(name)` — override the daemon's Mach service name.
+/// `blink.set_service_name(name)` — override the daemon's Mach service name.
 #[allow(clippy::unnecessary_wraps)]
 fn set_service_name(_: &Lua, name: String) -> LuaResult<()> {
     if let Ok(mut guard) = SERVICE.lock() {
@@ -301,17 +301,17 @@ fn set_service_name(_: &Lua, name: String) -> LuaResult<()> {
     Ok(())
 }
 
-/// `fih.service_name()` — the service name currently in use.
+/// `blink.service_name()` — the service name currently in use.
 #[allow(clippy::unnecessary_wraps)]
 fn service_name_fn(_: &Lua, (): ()) -> LuaResult<String> {
     Ok(service_name())
 }
 
 fn unexpected(response: &Response) -> LuaError {
-    LuaError::RuntimeError(format!("unexpected response from fih: {response:?}"))
+    LuaError::RuntimeError(format!("unexpected response from blink: {response:?}"))
 }
 
-/// Builds the module table `require("fih")` hands back.
+/// Builds the module table `require("blink")` hands back.
 ///
 /// # Errors
 ///

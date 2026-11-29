@@ -32,7 +32,7 @@ pub type LuaKeybind = (u8, Modifiers, u32);
 
 /// A store failure, spelled the way the script called it.
 pub(super) fn store_error(call: &str, message: &str) -> mlua::Error {
-    mlua::Error::RuntimeError(format!("fih.state.{call}: {message}"))
+    mlua::Error::RuntimeError(format!("blink.state.{call}: {message}"))
 }
 
 /// A stored value as Lua sees it. Nothing stored is `nil`, which is how a
@@ -56,7 +56,7 @@ pub(super) fn from_lua_value(lua: &Lua, value: Value, call: &str) -> mlua::Resul
         .map_err(|err| store_error(call, &format!("value cannot be stored: {err}")))
 }
 
-/// Prepends `FIH_LUA_PATH`/`FIH_LUA_CPATH` (if set) onto `package.path`/
+/// Prepends `BLINK_LUA_PATH`/`BLINK_LUA_CPATH` (if set) onto `package.path`/
 /// `package.cpath`, so `require("sbar")` (or any module supplied via the Nix
 /// `extraLuaPackages` option) resolves. Each var is itself a `;`-separated
 /// list of Lua path templates - the same shape `package.path` already uses -
@@ -64,8 +64,8 @@ pub(super) fn from_lua_value(lua: &Lua, value: Value, call: &str) -> mlua::Resul
 /// no reformatting.
 fn extend_lua_search_paths(lua: &Lua) -> mlua::Result<()> {
     let package: Table = lua.globals().get("package")?;
-    prepend_env_path(&package, "path", "FIH_LUA_PATH")?;
-    prepend_env_path(&package, "cpath", "FIH_LUA_CPATH")?;
+    prepend_env_path(&package, "path", "BLINK_LUA_PATH")?;
+    prepend_env_path(&package, "cpath", "BLINK_LUA_CPATH")?;
     Ok(())
 }
 
@@ -94,9 +94,9 @@ pub(super) struct HandlerEntry {
 /// has to reach back into Lua globals to find a callback.
 #[derive(Default)]
 pub(super) struct Registry {
-    /// `fih.on` handlers, in registration order per event name.
+    /// `blink.on` handlers, in registration order per event name.
     pub(super) handlers: HashMap<String, Vec<HandlerEntry>>,
-    /// `fih.bind` handlers indexed by `id - 1`: a Lua function, or a command
+    /// `blink.bind` handlers indexed by `id - 1`: a Lua function, or a command
     /// string to run as-is.
     pub(super) binds: Vec<Value>,
     /// Chords parallel to `binds`, for publishing to the event-tap registry.
@@ -110,9 +110,9 @@ pub(super) type SharedRegistry = Rc<RefCell<Registry>>;
 /// Pending side effects produced by Lua callbacks, drained after each dispatch.
 #[derive(Default)]
 pub(super) struct Outbox {
-    /// Commands queued via `fih.run` / `fih.cmd`.
+    /// Commands queued via `blink.run` / `blink.cmd`.
     pub(super) commands: Vec<Command>,
-    /// Flash messages queued via `fih.flash` as `(message, duration_secs)`.
+    /// Flash messages queued via `blink.flash` as `(message, duration_secs)`.
     pub(super) flashes: Vec<(String, f32)>,
 }
 
@@ -129,11 +129,11 @@ pub struct LuaRuntime {
     lua: Lua,
     outbox: Rc<RefCell<Outbox>>,
     registry: SharedRegistry,
-    /// World access for the dispatches in flight, shared with the `fih.*`
+    /// World access for the dispatches in flight, shared with the `blink.*`
     /// functions that read through it. Outlives a reload: the caches behind it
     /// are keyed by batch and revision, not by interpreter.
     world: Rc<DispatchWorld>,
-    /// The `Config` a script declared via `fih.setup{...}`, if it called it.
+    /// The `Config` a script declared via `blink.setup{...}`, if it called it.
     /// `None` means the script left configuration to the TOML file.
     built_config: Option<Config>,
 }
@@ -141,8 +141,8 @@ pub struct LuaRuntime {
 /// How many finished coroutines mlua keeps around to run the next async
 /// callback with.
 ///
-/// Every world-access call a script makes (`fih.query*`, the window set,
-/// `fih.state`, `fih.exec`) is an async callback, and mlua runs each one
+/// Every world-access call a script makes (`blink.query*`, the window set,
+/// `blink.state`, `blink.exec`) is an async callback, and mlua runs each one
 /// on its own Lua thread. Left at mlua's default of zero, that thread is
 /// created and collected per call; these calls sit on the event path, where a
 /// single handler can make several. Recycling caps the churn at a fixed set of
@@ -158,7 +158,7 @@ impl LuaRuntime {
         Self::from_source(&source, world)
     }
 
-    /// Builds a runtime from Lua source, installing the `fih` API and
+    /// Builds a runtime from Lua source, installing the `blink` API and
     /// executing the script. Registered keybinds are collected for publishing.
     pub fn from_source(source: &str, world: &Rc<DispatchWorld>) -> mlua::Result<Self> {
         // SAFETY: the runtime is confined to the thread that built it, and
@@ -176,7 +176,7 @@ impl LuaRuntime {
         let config_cell: Rc<RefCell<Option<Config>>> = Rc::new(RefCell::new(None));
         api::install(&lua, &outbox, &registry, &config_cell, world)?;
         lua.load(source).exec()?;
-        // The cell is only written by `fih.setup`; take the built config out so
+        // The cell is only written by `blink.setup`; take the built config out so
         // the runtime owns it directly rather than keeping the shared cell alive.
         let built_config = config_cell.borrow_mut().take();
         Ok(Self {
@@ -198,14 +198,14 @@ impl LuaRuntime {
         self.registry.borrow().keybinds.clone()
     }
 
-    /// The `Config` the script declared via `fih.setup{...}`, or `None` if it
+    /// The `Config` the script declared via `blink.setup{...}`, or `None` if it
     /// never called it (in which case the TOML config remains authoritative).
     pub fn built_config(&self) -> Option<&Config> {
         self.built_config.as_ref()
     }
 
     /// Bitmask of [`LuaEvent`] kinds that have at least one registered
-    /// `fih.on` handler.
+    /// `blink.on` handler.
     ///
     /// [`LuaEvent`]: super::convert::LuaEvent
     pub(super) fn subscribed_event_mask(&self) -> u64 {
@@ -233,7 +233,7 @@ impl LuaRuntime {
             .unwrap_or_default()
     }
 
-    /// Runs one `fih.on` handler.
+    /// Runs one `blink.on` handler.
     ///
     /// `call_async`, so a handler that reads the world suspends here instead of
     /// holding the interpreter — which is what lets the next handler run rather
@@ -356,7 +356,7 @@ mod tests {
     use super::super::worker::{Shared, StoreRequest, WorldRequest};
     use super::super::world::WorldAccess;
     use super::*;
-    use crate::ecs::state::FihQueryState;
+    use crate::ecs::state::BlinkQueryState;
     use crate::events::Event;
 
     /// A competing writer, run just before a write lands.
@@ -405,7 +405,7 @@ mod tests {
         /// the request queue in turn rather than simply blocking on it.
         fn drive<T>(
             &self,
-            extract: &dyn Fn() -> Shared<FihQueryState>,
+            extract: &dyn Fn() -> Shared<BlinkQueryState>,
             future: impl Future<Output = T>,
         ) -> T {
             /// Ample for any dispatch here; only reached if one is wedged.
@@ -441,11 +441,11 @@ mod tests {
         }
 
         /// [`Self::drive`], but waiting between turns instead of spinning: for
-        /// a dispatch parked on `fih.exec`, which is waiting on a process
+        /// a dispatch parked on `blink.exec`, which is waiting on a process
         /// rather than on this thread.
         fn drive_patiently<T>(
             &self,
-            extract: &dyn Fn() -> Shared<FihQueryState>,
+            extract: &dyn Fn() -> Shared<BlinkQueryState>,
             future: impl Future<Output = T>,
         ) -> T {
             const TURNS: usize = 2_000;
@@ -503,7 +503,7 @@ mod tests {
     fn bind_registers_keybind_and_stores_handler() {
         let world = TestWorld::default();
         let runtime = world
-            .runtime(r#"fih.bind("alt - j", "window focus east")"#)
+            .runtime(r#"blink.bind("alt - j", "window focus east")"#)
             .unwrap();
         let binds = runtime.published_keybinds();
         assert_eq!(binds.len(), 1);
@@ -517,7 +517,7 @@ mod tests {
         let world = TestWorld::default();
         let runtime = world
             .runtime(
-                r#"fih.setup{
+                r#"blink.setup{
                 options = { sliver_width = 7 },
                 bindings = { ["window focus east"] = "alt - j" },
             }"#,
@@ -529,13 +529,13 @@ mod tests {
     }
 
     #[test]
-    fn require_fih_uses_embedded_api_without_a_native_module() {
+    fn require_blink_uses_embedded_api_without_a_native_module() {
         let world = TestWorld::default();
         let runtime = world
             .runtime(
                 r#"
-                local api = require("fih")
-                assert(api == fih)
+                local api = require("blink")
+                assert(api == blink)
                 api.setup { options = { sliver_width = 7 } }
                 api.bind("alt - j", "window focus east")
                 "#,
@@ -552,7 +552,7 @@ mod tests {
         let world = TestWorld::default();
         let runtime = world
             .runtime(
-                r#"fih.setup{
+                r#"blink.setup{
                 windows = { all = { title = ".*", width = "complement_focused" } },
             }"#,
             )
@@ -568,7 +568,7 @@ mod tests {
     fn no_setup_call_leaves_config_to_toml() {
         let world = TestWorld::default();
         let runtime = world
-            .runtime(r#"fih.bind("alt - b", "window balance")"#)
+            .runtime(r#"blink.bind("alt - b", "window balance")"#)
             .unwrap();
         assert!(runtime.built_config().is_none());
     }
@@ -577,7 +577,7 @@ mod tests {
     fn string_keybind_dispatch_queues_command() {
         let world = TestWorld::default();
         let runtime = world
-            .runtime(r#"fih.bind("alt - b", "window balance")"#)
+            .runtime(r#"blink.bind("alt - b", "window balance")"#)
             .unwrap();
         let extract = || Ok(Arc::new(test_state()));
         world.drive(&extract, runtime.dispatch_bind(1));
@@ -595,7 +595,7 @@ mod tests {
     fn function_keybind_can_run_commands() {
         let world = TestWorld::default();
         let runtime = world
-            .runtime(r#"fih.bind("alt - j", function(state) fih.run("window focus east") end)"#)
+            .runtime(r#"blink.bind("alt - j", function(state) blink.run("window focus east") end)"#)
             .unwrap();
         let extract = || Ok(Arc::new(test_state()));
         world.drive(&extract, runtime.dispatch_bind(1));
@@ -606,7 +606,7 @@ mod tests {
     fn event_handler_receives_event_and_queues_command() {
         let world = TestWorld::default();
         let runtime = world
-            .runtime(r#"fih.on("space_changed", function(e) fih.run("window balance") end)"#)
+            .runtime(r#"blink.on("space_changed", function(e) blink.run("window balance") end)"#)
             .unwrap();
         let (name, table) = convert::event_to_lua(runtime.lua(), &Event::SpaceChanged).unwrap();
         let extract = || Ok(Arc::new(test_state()));
@@ -623,27 +623,27 @@ mod tests {
     fn invalid_command_string_is_reported_not_panicking() {
         let world = TestWorld::default();
         // A bad command string surfaces as a Lua runtime error at bind time.
-        let result = world.runtime(r#"fih.run("definitely not a command")"#);
+        let result = world.runtime(r#"blink.run("definitely not a command")"#);
         assert!(result.is_err());
     }
 
     /// A canned state document to answer queries with.
-    fn test_state() -> FihQueryState {
-        use crate::ecs::state::{FihActiveState, FihVirtualWorkspaceState, FihWindowState};
+    fn test_state() -> BlinkQueryState {
+        use crate::ecs::state::{BlinkActiveState, BlinkVirtualWorkspaceState, BlinkWindowState};
 
-        FihQueryState {
+        BlinkQueryState {
             version: 1,
             timestamp: 0,
-            active: FihActiveState {
+            active: BlinkActiveState {
                 focused_window_id: Some(7),
                 focused_app_name: Some("Test App".to_string()),
-                ..FihActiveState::default()
+                ..BlinkActiveState::default()
             },
-            virtual_workspaces: vec![FihVirtualWorkspaceState {
+            virtual_workspaces: vec![BlinkVirtualWorkspaceState {
                 number: 1,
                 native_workspace_id: 10,
                 active: true,
-                windows: vec![FihWindowState {
+                windows: vec![BlinkWindowState {
                     window_id: 7,
                     bundle_id: "com.example.app".to_string(),
                     app_name: "Test App".to_string(),
@@ -666,11 +666,11 @@ mod tests {
         let runtime = world
             .runtime(
                 r#"
-            fih.bind("alt - q", function()
-              local active = fih.query_active()
-              fih.flash(active.focused_app_name)
-              fih.flash(tostring(#fih.query_workspaces()))
-              fih.flash(fih.query("active"))
+            blink.bind("alt - q", function()
+              local active = blink.query_active()
+              blink.flash(active.focused_app_name)
+              blink.flash(tostring(#blink.query_workspaces()))
+              blink.flash(blink.query("active"))
             end)
             "#,
             )
@@ -690,7 +690,7 @@ mod tests {
         assert_eq!(flashes[1], "1");
         assert!(
             flashes[2].starts_with('{') && flashes[2].contains("\"focused_app_name\":\"Test App\""),
-            "fih.query should return raw JSON, got {}",
+            "blink.query should return raw JSON, got {}",
             flashes[2]
         );
     }
@@ -701,10 +701,10 @@ mod tests {
         let runtime = world
             .runtime(
                 r#"
-            fih.bind("alt - q", function()
-              local window = fih.query_workspaces()[1].windows[1]
-              fih.flash(window.role)
-              fih.flash(window.subrole)
+            blink.bind("alt - q", function()
+              local window = blink.query_workspaces()[1].windows[1]
+              blink.flash(window.role)
+              blink.flash(window.subrole)
             end)
             "#,
             )
@@ -728,11 +728,11 @@ mod tests {
         let runtime = world
             .runtime(
                 r#"
-            fih.bind("alt - q", function()
-              fih.query_active()
-              fih.query_on_screen()
+            blink.bind("alt - q", function()
+              blink.query_active()
+              blink.query_on_screen()
             end)
-            fih.bind("alt - w", function() fih.flash("no query here") end)
+            blink.bind("alt - w", function() blink.flash("no query here") end)
             "#,
             )
             .unwrap();
@@ -756,7 +756,7 @@ mod tests {
     #[test]
     fn query_outside_a_callback_explains_itself() {
         let world = TestWorld::default();
-        let Err(error) = world.runtime("fih.query_state()") else {
+        let Err(error) = world.runtime("blink.query_state()") else {
             panic!("there is no world to query at script top level");
         };
         let error = error.to_string();
@@ -770,7 +770,7 @@ mod tests {
             .runtime(
                 r#"
             escaped = nil
-            fih.bind("alt - q", function() escaped = fih.query_state end)
+            blink.bind("alt - q", function() escaped = blink.query_state end)
             "#,
             )
             .unwrap();
@@ -785,14 +785,14 @@ mod tests {
     #[test]
     fn a_window_set_outside_a_callback_explains_itself() {
         let world = TestWorld::default();
-        // Same contract as `fih.query`: there is no world to read at script
+        // Same contract as `blink.query`: there is no world to read at script
         // top level, so say so rather than answering from nothing.
         let runtime = world.runtime("").unwrap();
         let error = runtime
             .lua()
             // The set has to actually be *used*: it is lazy, so merely
             // being handed one costs nothing and cannot fail.
-            .load("return fih.windows(function(ws) return ws:focus(1) end)")
+            .load("return blink.windows(function(ws) return ws:focus(1) end)")
             .exec()
             .expect_err("there is no window set at script top level")
             .to_string();
@@ -807,13 +807,13 @@ mod tests {
         let world = TestWorld::default();
         let runtime = world.runtime("").unwrap();
         let extract = || Ok(Arc::new(test_state()));
-        // Driven as a dispatch, because `fih.query` is async now: at top
+        // Driven as a dispatch, because `blink.query` is async now: at top
         // level there is no coroutine to suspend in.
         let error = world
             .drive(&extract, async {
                 runtime
                     .lua()
-                    .load(r#"return fih.query("windows")"#)
+                    .load(r#"return blink.query("windows")"#)
                     .exec_async()
                     .await
             })
@@ -831,9 +831,9 @@ mod tests {
         let runtime = world
             .runtime(
                 r#"
-            fih.bind("alt - b", function()
-              fih.run("window balance")
-              fih.flash("done", 3.0)
+            blink.bind("alt - b", function()
+              blink.run("window balance")
+              blink.flash("done", 3.0)
             end)
             "#,
             )
@@ -850,7 +850,9 @@ mod tests {
     /// Runs `source` as a keybind handler against `world`'s store.
     fn run_with_store(source: &str, world: &TestWorld) {
         let runtime = world
-            .runtime(&format!(r#"fih.bind("alt - z", function() {source} end)"#))
+            .runtime(&format!(
+                r#"blink.bind("alt - z", function() {source} end)"#
+            ))
             .expect("script should load");
         let extract = || Ok(Arc::new(test_state()));
         world.drive(&extract, runtime.dispatch_bind(1));
@@ -861,10 +863,10 @@ mod tests {
         let world = TestWorld::default();
         run_with_store(
             r#"
-            fih.state.set("string", "hello")
-            fih.state.set("number", 42)
-            fih.state.set("bool", true)
-            fih.state.set("table", { a = 1, nested = { "x", "y" } })
+            blink.state.set("string", "hello")
+            blink.state.set("number", 42)
+            blink.state.set("bool", true)
+            blink.state.set("table", { a = 1, nested = { "x", "y" } })
             "#,
             &world,
         );
@@ -894,9 +896,9 @@ mod tests {
         let world = TestWorld::default();
         run_with_store(
             r#"
-            fih.state.set("pad", { id = 7, name = "term" })
-            local pad = fih.state.get("pad")
-            fih.state.set("echo", pad.id .. "/" .. pad.name)
+            blink.state.set("pad", { id = 7, name = "term" })
+            local pad = blink.state.get("pad")
+            blink.state.set("echo", pad.id .. "/" .. pad.name)
             "#,
             &world,
         );
@@ -911,9 +913,9 @@ mod tests {
         let world = TestWorld::default();
         run_with_store(
             r#"
-            fih.state.set("gone", 1)
-            fih.state.set("gone", nil)
-            fih.state.set("was_nil", fih.state.get("gone") == nil)
+            blink.state.set("gone", 1)
+            blink.state.set("gone", nil)
+            blink.state.set("was_nil", blink.state.get("gone") == nil)
             "#,
             &world,
         );
@@ -929,9 +931,9 @@ mod tests {
         let world = TestWorld::default();
         run_with_store(
             r#"
-            fih.state.mutate("count", function(n) return (n or 0) + 1 end)
-            fih.state.mutate("count", function(n) return n + 1 end)
-            fih.state.set("returned", fih.state.mutate("count", function(n) return n + 1 end))
+            blink.state.mutate("count", function(n) return (n or 0) + 1 end)
+            blink.state.mutate("count", function(n) return n + 1 end)
+            blink.state.set("returned", blink.state.mutate("count", function(n) return n + 1 end))
             "#,
             &world,
         );
@@ -950,15 +952,15 @@ mod tests {
         let world = TestWorld::default();
         run_with_store(
             r#"
-            fih.state.set("pad", 1)
-            fih.state.mutate("pad", function() return nil end)
+            blink.state.set("pad", 1)
+            blink.state.mutate("pad", function() return nil end)
             "#,
             &world,
         );
         assert_eq!(world.get("pad"), None);
     }
 
-    /// `fih.exec` suspends the handler instead of holding the interpreter,
+    /// `blink.exec` suspends the handler instead of holding the interpreter,
     /// so a slow child process does not stall every other handler.
     ///
     /// Uses `drive_patiently` rather than `drive`, which spins a fixed number
@@ -968,8 +970,8 @@ mod tests {
         let world = TestWorld::default();
         let runtime = world
             .runtime(
-                r#"fih.bind("alt - z", function()
-                       local result = fih.exec("/bin/echo", {"hello"})
+                r#"blink.bind("alt - z", function()
+                       local result = blink.exec("/bin/echo", {"hello"})
                        code, out = result.code, result.stdout
                    end)"#,
             )
@@ -994,9 +996,9 @@ mod tests {
         let world = TestWorld::default();
         let runtime = world
             .runtime(
-                r#"fih.bind("alt - z", function()
+                r#"blink.bind("alt - z", function()
                        local ok, err = pcall(function()
-                           fih.exec("/nonexistent/fih-test-binary")
+                           blink.exec("/nonexistent/blink-test-binary")
                        end)
                        succeeded, message = ok, tostring(err)
                    end)"#,
@@ -1037,7 +1039,7 @@ mod tests {
         }));
 
         run_with_store(
-            r#"fih.state.mutate("count", function(n) return n + 1 end)"#,
+            r#"blink.state.mutate("count", function(n) return n + 1 end)"#,
             &world,
         );
 
@@ -1057,8 +1059,8 @@ mod tests {
             .runtime(
                 r#"
             errored = false
-            fih.bind("alt - z", function()
-              local ok = pcall(function() fih.state.set("fn", function() end) end)
+            blink.bind("alt - z", function()
+              local ok = pcall(function() blink.state.set("fn", function() end) end)
               errored = not ok
             end)
             "#,
@@ -1079,11 +1081,11 @@ mod tests {
         let world = TestWorld::default();
         // There is no world outside a callback, so there is nothing to read
         // from or write to, and it says so rather than inventing a value.
-        let Err(error) = world.runtime(r#"fih.state.get("anything")"#) else {
+        let Err(error) = world.runtime(r#"blink.state.get("anything")"#) else {
             panic!("top-level access should fail");
         };
         assert!(
-            error.to_string().contains("fih.state is only available"),
+            error.to_string().contains("blink.state is only available"),
             "unexpected error: {error}"
         );
     }
@@ -1104,30 +1106,30 @@ mod tests {
         let world = TestWorld::default();
         // Unique var name so this doesn't race other tests' env state.
         // SAFETY: no other test reads or writes this variable.
-        unsafe { std::env::set_var("FIH_LUA_PATH", "/tmp/fih-test/?.lua") };
+        unsafe { std::env::set_var("BLINK_LUA_PATH", "/tmp/blink-test/?.lua") };
         let runtime = world.runtime("").unwrap();
         let package: Table = runtime.lua().globals().get("package").unwrap();
         let path: String = package.get("path").unwrap();
         // SAFETY: no other test reads or writes this variable.
-        unsafe { std::env::remove_var("FIH_LUA_PATH") };
+        unsafe { std::env::remove_var("BLINK_LUA_PATH") };
         assert!(
-            path.starts_with("/tmp/fih-test/?.lua;"),
+            path.starts_with("/tmp/blink-test/?.lua;"),
             "expected the extra path to be prepended, got {path}"
         );
     }
 
     #[test]
-    fn fih_config_has_resolved_defaults_before_setup() {
+    fn blink_config_has_resolved_defaults_before_setup() {
         let world = TestWorld::default();
         let runtime = world
             .runtime(
                 r"
-                ffm = fih.config.options.focus_follows_mouse
-                sliver = fih.config.options.sliver_width
-                presets_len = #fih.config.options.preset_column_widths
-                pad_top = fih.config.padding.top
-                ws_count = fih.config.default_workspaces
-                menu_enabled = fih.config.decorations.menu.enabled
+                ffm = blink.config.options.focus_follows_mouse
+                sliver = blink.config.options.sliver_width
+                presets_len = #blink.config.options.preset_column_widths
+                pad_top = blink.config.padding.top
+                ws_count = blink.config.default_workspaces
+                menu_enabled = blink.config.decorations.menu.enabled
                 ",
             )
             .expect("script should load");
@@ -1142,12 +1144,12 @@ mod tests {
     }
 
     #[test]
-    fn fih_setup_updates_fih_config_and_merges_defaults() {
+    fn blink_setup_updates_blink_config_and_merges_defaults() {
         let world = TestWorld::default();
         let runtime = world
             .runtime(
                 r#"
-                fih.setup {
+                blink.setup {
                   default_workspaces = 4,
                   options = {
                     focus_follows_mouse = false,
@@ -1158,18 +1160,18 @@ mod tests {
                   decorations = { menu = { enabled = false } },
                 }
 
-                ffm = fih.config.options.focus_follows_mouse
-                sliver = fih.config.options.sliver_width
-                presets_len = #fih.config.options.preset_column_widths
-                custom = fih.config.options.custom_tag
-                pad_top = fih.config.padding.top
-                pad_bottom = fih.config.padding.bottom
-                ws_count = fih.config.default_workspaces
-                menu_enabled = fih.config.decorations.menu.enabled
+                ffm = blink.config.options.focus_follows_mouse
+                sliver = blink.config.options.sliver_width
+                presets_len = #blink.config.options.preset_column_widths
+                custom = blink.config.options.custom_tag
+                pad_top = blink.config.padding.top
+                pad_bottom = blink.config.padding.bottom
+                ws_count = blink.config.default_workspaces
+                menu_enabled = blink.config.decorations.menu.enabled
 
-                fih.bind("alt - x", function()
-                  if not fih.config.options.focus_follows_mouse and fih.config.padding.top == 12 then
-                    fih.run("window balance")
+                blink.bind("alt - x", function()
+                  if not blink.config.options.focus_follows_mouse and blink.config.padding.top == 12 then
+                    blink.run("window balance")
                   end
                 end)
                 "#,

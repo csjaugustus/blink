@@ -27,7 +27,7 @@ pub const STATE_FILE_NAME: &str = "state.json";
 const SUPPORTED_STATE_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Resource)]
-pub struct FihState {
+pub struct BlinkState {
     pub version: u32,
     pub timestamp: u64,
     pub active_display_id: Option<CGDirectDisplayID>,
@@ -95,11 +95,12 @@ pub struct SavedWindow {
     pub subrole: String,
 }
 
-// These wire-format types live in the shared `fih_shared_types` crate;
+// These wire-format types live in the shared `blink_shared_types` crate;
 // aliased here to the names the rest of the daemon already uses.
 pub use crate::types::state::{
-    ActiveState as FihActiveState, Frame, QueryState as FihQueryState, StateEvent, StateQueryKind,
-    VirtualWorkspaceState as FihVirtualWorkspaceState, WindowState as FihWindowState,
+    ActiveState as BlinkActiveState, Frame, QueryState as BlinkQueryState, StateEvent,
+    StateQueryKind, VirtualWorkspaceState as BlinkVirtualWorkspaceState,
+    WindowState as BlinkWindowState,
 };
 
 /// Resolves which display a window frame is on and whether more than a sliver of
@@ -161,7 +162,7 @@ impl SavedWindow {
     }
 }
 
-impl FihState {
+impl BlinkState {
     #[allow(clippy::too_many_lines)]
     pub fn extract(
         workspaces: &Query<(Option<&ChildOf>, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
@@ -318,7 +319,7 @@ impl FihState {
     }
 
     pub fn default_state_file_path() -> PathBuf {
-        xdg::BaseDirectories::with_prefix("fih")
+        xdg::BaseDirectories::with_prefix("blink")
             .get_state_file(STATE_FILE_NAME)
             .expect("XDG state directory should be available")
     }
@@ -440,8 +441,8 @@ impl QueryStateParams<'_, '_> {
     /// # Errors
     ///
     /// Returns an error if the window manager cannot enumerate a workspace.
-    pub fn extract(&self) -> crate::errors::Result<FihQueryState> {
-        FihQueryState::extract(
+    pub fn extract(&self) -> crate::errors::Result<BlinkQueryState> {
+        BlinkQueryState::extract(
             &self.workspaces,
             &self.displays,
             &self.windows,
@@ -640,9 +641,9 @@ pub trait QueryState: std::marker::Sized {
 
 /// Builds the query/subscribe state document from the ECS world.
 ///
-/// A free function rather than an inherent method because [`FihQueryState`]
+/// A free function rather than an inherent method because [`BlinkQueryState`]
 /// belongs to the shared protocol crate, which knows nothing about the ECS.
-impl QueryState for FihQueryState {
+impl QueryState for BlinkQueryState {
     #[allow(clippy::too_many_lines)]
     fn extract(
         workspaces: &Query<(
@@ -669,9 +670,9 @@ impl QueryState for FihQueryState {
 
         let mut virtual_workspaces = Vec::new();
         let mut workspace_max_numbers: HashMap<WorkspaceId, u32> = HashMap::new();
-        let mut active = FihActiveState {
+        let mut active = BlinkActiveState {
             display_id: active_display.map(|(display_id, _)| display_id),
-            ..FihActiveState::default()
+            ..BlinkActiveState::default()
         };
 
         for (child, strip, active_workspace, selected_workspace) in workspaces {
@@ -708,7 +709,7 @@ impl QueryState for FihQueryState {
                     let visibility = frame
                         .and_then(|frame| window_visibility(frame, displays, sliver_width))
                         .map(|(display_id, visible)| (display_id, visible && !hidden));
-                    Some(FihWindowState {
+                    Some(BlinkWindowState {
                         window_id: window.id(),
                         bundle_id,
                         app_name,
@@ -748,7 +749,7 @@ impl QueryState for FihQueryState {
                 active.focused_window_title = Some(window.title.clone());
             }
 
-            virtual_workspaces.push(FihVirtualWorkspaceState {
+            virtual_workspaces.push(BlinkVirtualWorkspaceState {
                 number,
                 native_workspace_id: strip.id(),
                 active: active_workspace,
@@ -770,7 +771,7 @@ impl QueryState for FihQueryState {
         for (workspace_id, max_number) in workspace_max_numbers {
             for number in 1..=max_number {
                 if !present_numbers.contains(&(workspace_id, number)) {
-                    virtual_workspaces.push(FihVirtualWorkspaceState {
+                    virtual_workspaces.push(BlinkVirtualWorkspaceState {
                         number,
                         native_workspace_id: workspace_id,
                         active: false,
@@ -783,7 +784,7 @@ impl QueryState for FihQueryState {
         virtual_workspaces
             .sort_by_key(|workspace| (workspace.native_workspace_id, workspace.number));
 
-        Ok(FihQueryState {
+        Ok(BlinkQueryState {
             version: 1,
             timestamp: now_timestamp(),
             active,
@@ -805,8 +806,8 @@ pub fn periodic_state_save(
     windows: Windows,
     apps: Query<&Application>,
 ) {
-    let state = FihState::extract(&workspaces, &displays, &windows, &apps);
-    let path = FihState::default_state_file_path();
+    let state = BlinkState::extract(&workspaces, &displays, &windows, &apps);
+    let path = BlinkState::default_state_file_path();
     if let Err(e) = state.save_to_file(&path) {
         warn!("Failed to save state: {e}");
     } else {
@@ -823,8 +824,8 @@ pub fn cleanup_on_exit(
 ) {
     if exit_events.read().next().is_some() {
         info!("Exiting, saving state...");
-        let state = FihState::extract(&workspaces, &displays, &windows, &apps);
-        let path = FihState::default_state_file_path();
+        let state = BlinkState::extract(&workspaces, &displays, &windows, &apps);
+        let path = BlinkState::default_state_file_path();
         if let Err(e) = state.save_to_file(&path) {
             error!("Failed to save state on exit: {e}");
         }

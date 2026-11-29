@@ -38,11 +38,12 @@ use crate::{platform::CFStringRef, util::AXUIWrapper};
 
 pub mod decorations;
 pub mod padding;
+pub mod point_mode;
 pub mod snippet;
 pub mod swipe;
 
 /// A `LazyLock` that determines the path to the application's configuration file.
-/// It checks the `FIH_CONFIG` environment variable first, then standard XDG locations and user home directory.
+/// It checks the `BLINK_CONFIG` environment variable first, then standard XDG locations and user home directory.
 /// If no configuration file is found, a minimal one is created in the user's
 /// XDG configuration directory so a fresh app installation can start with the
 /// built-in defaults.
@@ -70,13 +71,13 @@ pub static CONFIGURATION_FILE: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
     }))
 });
 
-const DEFAULT_CONFIGURATION: &str = "# fih configuration\n\n[options]\n\n[bindings]\n";
+const DEFAULT_CONFIGURATION: &str = "# blink configuration\n\n[options]\n\n[bindings]\n";
 
 /// What a first launch writes to the configuration file: the documented
 /// example, so a fresh install starts with working shortcuts and floating
 /// rules for the apps that should not tile. A missing file (e.g. under Lua)
 /// still means [`DEFAULT_CONFIGURATION`].
-const STARTER_CONFIGURATION: &str = include_str!("../fih.example.toml");
+const STARTER_CONFIGURATION: &str = include_str!("../blink.example.toml");
 
 fn default_configuration_file() -> std::io::Result<PathBuf> {
     let config_home = env::var_os("XDG_CONFIG_HOME")
@@ -89,7 +90,7 @@ fn default_configuration_file() -> std::io::Result<PathBuf> {
             )
         })?;
 
-    Ok(config_home.join("fih").join("fih.toml"))
+    Ok(config_home.join("blink").join("blink.toml"))
 }
 
 fn create_default_configuration_file() -> std::io::Result<PathBuf> {
@@ -119,27 +120,29 @@ fn create_configuration_file_at(path: &Path) -> std::io::Result<bool> {
 /// Finds the first existing configuration file from supported locations.
 /// Unlike [`CONFIGURATION_FILE`], this does not panic when no file is found.
 pub fn discover_configuration_file() -> Option<PathBuf> {
-    if let Ok(path_str) = env::var("FIH_CONFIG") {
+    if let Ok(path_str) = env::var("BLINK_CONFIG") {
         let path = PathBuf::from(path_str);
         if path.exists() {
             return Some(path);
         }
         warn!(
-            "{}: $FIH_CONFIG is set to {}, but the file does not exist. Falling back to default locations.",
+            "{}: $BLINK_CONFIG is set to {}, but the file does not exist. Falling back to default locations.",
             function_name!(),
             path.display()
         );
     }
 
     let standard_paths = [
-        env::var("HOME").ok().map(|h| PathBuf::from(h).join(".fih")),
         env::var("HOME")
             .ok()
-            .map(|h| PathBuf::from(h).join(".fih.toml")),
+            .map(|h| PathBuf::from(h).join(".blink")),
+        env::var("HOME")
+            .ok()
+            .map(|h| PathBuf::from(h).join(".blink.toml")),
     ];
 
-    let xdg_dirs = xdg::BaseDirectories::with_prefix("fih");
-    let xdg_config_paths = xdg_dirs.find_config_files("fih.toml");
+    let xdg_dirs = xdg::BaseDirectories::with_prefix("blink");
+    let xdg_config_paths = xdg_dirs.find_config_files("blink.toml");
 
     standard_paths
         .into_iter()
@@ -152,23 +155,23 @@ pub fn discover_configuration_file() -> Option<PathBuf> {
 /// file watcher always has a concrete path to observe for hot reloading.
 #[cfg(feature = "lua")]
 const DEFAULT_LUA_SCRIPT: &str = "\
--- fih Lua configuration (hot-reloaded on save).
+-- blink Lua configuration (hot-reloaded on save).
 --
 -- Hook into window-manager events:
---   fih.on(\"window_focused\", function(e) fih.log(\"focused \" .. e.window_id) end)
+--   blink.on(\"window_focused\", function(e) blink.log(\"focused \" .. e.window_id) end)
 --
 -- Bind keys to commands (chord syntax matches [bindings]):
---   fih.bind(\"alt - b\", \"window balance\")
+--   blink.bind(\"alt - b\", \"window balance\")
 --
 -- ...or to a function. Handlers are given the whole layout as a value they can
 -- transform; nothing moves until you return one, so computing a layout and
 -- discarding it costs nothing. See CONFIGURATION.md.
---   fih.bind(\"alt - j\", function(ws)
+--   blink.bind(\"alt - j\", function(ws)
 --     return ws:focus(ws:east(ws:focused()))
 --   end)
 ";
 
-/// Returns the default location for the Lua init script (`<config>/fih/init.lua`).
+/// Returns the default location for the Lua init script (`<config>/blink/init.lua`).
 #[cfg(feature = "lua")]
 fn default_lua_file() -> std::io::Result<PathBuf> {
     let config_home = env::var_os("XDG_CONFIG_HOME")
@@ -181,20 +184,20 @@ fn default_lua_file() -> std::io::Result<PathBuf> {
             )
         })?;
 
-    Ok(config_home.join("fih").join("init.lua"))
+    Ok(config_home.join("blink").join("init.lua"))
 }
 
 /// Finds the first existing Lua init script from supported locations, mirroring
-/// [`discover_configuration_file`]. Honors `$FIH_LUA` first.
+/// [`discover_configuration_file`]. Honors `$BLINK_LUA` first.
 #[cfg(feature = "lua")]
 pub fn discover_lua_file() -> Option<PathBuf> {
-    if let Ok(path_str) = env::var("FIH_LUA") {
+    if let Ok(path_str) = env::var("BLINK_LUA") {
         let path = PathBuf::from(path_str);
         if path.exists() {
             return Some(path);
         }
         warn!(
-            "{}: $FIH_LUA is set to {}, but the file does not exist. Falling back to default locations.",
+            "{}: $BLINK_LUA is set to {}, but the file does not exist. Falling back to default locations.",
             function_name!(),
             path.display()
         );
@@ -202,9 +205,9 @@ pub fn discover_lua_file() -> Option<PathBuf> {
 
     let standard_paths = [env::var("HOME")
         .ok()
-        .map(|h| PathBuf::from(h).join(".fih.lua"))];
+        .map(|h| PathBuf::from(h).join(".blink.lua"))];
 
-    let xdg_dirs = xdg::BaseDirectories::with_prefix("fih");
+    let xdg_dirs = xdg::BaseDirectories::with_prefix("blink");
     let xdg_paths = xdg_dirs.find_config_files("init.lua");
 
     standard_paths
@@ -217,7 +220,7 @@ pub fn discover_lua_file() -> Option<PathBuf> {
 /// Returns the path to the Lua init script, creating a default one at the XDG
 /// location if none exists.
 ///
-/// Returns `Ok(None)` instead if a `fih.toml` already exists: planting a
+/// Returns `Ok(None)` instead if a `blink.toml` already exists: planting a
 /// script beside an existing TOML would silently override it (see
 /// [`CONFIGURATION_FILE`]).
 #[cfg(feature = "lua")]
@@ -963,6 +966,52 @@ impl Config {
             .and_then(|decorations| decorations.minimap.clone())
     }
 
+    /// The modifier tapped alone to toggle point mode.
+    pub fn point_mode_trigger(&self) -> point_mode::PointTrigger {
+        self.inner()
+            .point_mode
+            .as_ref()
+            .map(point_mode::PointModeOptions::trigger)
+            .unwrap_or_default()
+    }
+
+    /// How quickly point mode's trigger has to be released to count as a tap.
+    pub fn point_mode_tap_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.inner().point_mode.as_ref().map_or_else(
+            || point_mode::PointModeOptions::default().tap_timeout_ms(),
+            point_mode::PointModeOptions::tap_timeout_ms,
+        ))
+    }
+
+    /// How far one nudge moves the pointer, in points.
+    pub fn point_mode_nudge(&self) -> i32 {
+        self.inner().point_mode.as_ref().map_or_else(
+            || point_mode::PointModeOptions::default().nudge(),
+            point_mode::PointModeOptions::nudge,
+        )
+    }
+
+    /// Whether point mode draws its grid.
+    pub fn point_mode_show_grid(&self) -> bool {
+        self.inner()
+            .point_mode
+            .as_ref()
+            .is_none_or(point_mode::PointModeOptions::show_grid)
+    }
+
+    /// Point mode's keys, with their keycodes.
+    pub fn point_mode_keys(&self) -> point_mode::PointKeys {
+        let keys = self.inner().point_mode_keys.clone();
+        if keys.is_empty() {
+            // A config built without parsing (`Config::default()`) never
+            // resolved them; the layout-independent table still does.
+            point_mode::PointKeys::resolve(None, |name| keycode_for_key_name(name, &[]))
+                .unwrap_or_default()
+        } else {
+            keys
+        }
+    }
+
     /// Whether navigating the strip briefly shows the minimap.
     pub fn minimap_enabled(&self) -> bool {
         self.minimap()
@@ -1111,7 +1160,7 @@ impl Config {
             .and_then(|decorations| decorations.menu.as_ref())
             .and_then(|menubar| menubar.descriptor.as_ref())
             .and_then(|descriptor_options| descriptor_options.symbol.clone())
-            .unwrap_or(String::from(crate::menubar::FIH_MARK_SYMBOL))
+            .unwrap_or(String::from(crate::menubar::BLINK_MARK_SYMBOL))
     }
     pub fn menubar_indicator_style(&self) -> IndicatorStyle {
         self.inner()
@@ -1262,6 +1311,10 @@ struct InnerConfig {
     padding: Option<padding::PaddingOptions>,
     restore: Option<RestoreOptions>,
     columns: Option<ColumnsOptions>,
+    point_mode: Option<point_mode::PointModeOptions>,
+    /// Point mode's keys, resolved to keycodes on load.
+    #[serde(skip)]
+    point_mode_keys: point_mode::PointKeys,
 }
 
 /// How many columns of the screen width a workspace is laid out in until one
@@ -1299,8 +1352,9 @@ impl InnerConfig {
     ///
     /// `Ok(InnerConfig)` if the parsing is successful, otherwise `Err(Error)` with an error message.
     fn parse_config(input: &str) -> Result<InnerConfig> {
-        let config: InnerConfig = toml::from_str(input)?;
+        let mut config: InnerConfig = toml::from_str(input)?;
         if !config.needs_virtual_keys() {
+            config.resolve_point_mode(&[])?;
             return Ok(config);
         }
 
@@ -1340,11 +1394,21 @@ impl InnerConfig {
             }
         }
 
+        config.resolve_point_mode(virtual_keys)?;
         Ok(config)
     }
 
+    /// Resolves point mode's keys against the keyboard layout.
+    fn resolve_point_mode(&mut self, virtual_keys: &[(String, u8)]) -> Result<()> {
+        self.point_mode_keys = point_mode::PointKeys::resolve(self.point_mode.as_ref(), |name| {
+            keycode_for_key_name(name, virtual_keys)
+        })?;
+        Ok(())
+    }
+
     fn needs_virtual_keys(&self) -> bool {
-        !self.bindings.is_empty()
+        self.point_mode.is_some()
+            || !self.bindings.is_empty()
             || self.windows.as_ref().is_some_and(|windows| {
                 windows
                     .values()
@@ -1650,7 +1714,7 @@ pub struct WindowParams {
     /// Per-window override for the active window border corner radius.
     pub border_radius: Option<f64>,
     /// Keyboard shortcuts that should be passed through to this app instead of
-    /// being intercepted by fih. Uses the same `"modifier+modifier-key"`
+    /// being intercepted by blink. Uses the same `"modifier+modifier-key"`
     /// format as `[bindings]` (e.g. `"ctrl+alt-h"`).
     #[serde(default)]
     bindings_passthrough: Vec<String>,
@@ -1764,10 +1828,10 @@ pub(crate) fn format_modifiers(modifiers: Modifiers) -> String {
     parts.join(" + ")
 }
 
-/// Builds a [`Config`] from the Lua table passed to `fih.setup{...}`,
+/// Builds a [`Config`] from the Lua table passed to `blink.setup{...}`,
 /// reusing the same serde `Deserialize` that parses the TOML file. Keybindings
 /// are not read here — they go through the Lua keybind pipeline via
-/// `fih.bind` — so any `bindings` field is cleared.
+/// `blink.bind` — so any `bindings` field is cleared.
 ///
 /// # Errors
 ///
@@ -1778,7 +1842,7 @@ pub(crate) fn config_from_lua(lua: &mlua::Lua, value: mlua::Value) -> mlua::Resu
 
     if !value.is_table() {
         return Err(mlua::Error::RuntimeError(
-            "fih.setup: expected a table".to_string(),
+            "blink.setup: expected a table".to_string(),
         ));
     }
 
@@ -1801,11 +1865,19 @@ pub(crate) fn config_from_lua(lua: &mlua::Lua, value: mlua::Value) -> mlua::Resu
                 for chord in &params.bindings_passthrough {
                     match resolve_keybinding_str(chord, virtual_keys) {
                         Ok(pair) => params.parsed_passthrough.push(pair),
-                        Err(err) => error!("fih.setup passthrough: {err}"),
+                        Err(err) => error!("blink.setup passthrough: {err}"),
                     }
                 }
             }
         }
+    }
+
+    // Point mode's keys, against the same primed keymap. Without a
+    // `point_mode` table the defaults resolve later, layout-independently.
+    if inner.point_mode.is_some() {
+        inner
+            .resolve_point_mode(virtual_keymap())
+            .map_err(|err| mlua::Error::RuntimeError(format!("blink.setup: {err}")))?;
     }
 
     Ok(Config {
@@ -1816,7 +1888,7 @@ pub(crate) fn config_from_lua(lua: &mlua::Lua, value: mlua::Value) -> mlua::Resu
 /// Resolves a keybinding chord string like `"ctrl+alt-h"` into a `(keycode, Modifiers)`
 /// pair, generating the layout-aware virtual keymap on demand.
 ///
-/// This is the entry point used by the Lua runtime's `fih.bind`, so scripted
+/// This is the entry point used by the Lua runtime's `blink.bind`, so scripted
 /// keybinds accept the exact same chord syntax as the TOML `[bindings]` table.
 #[cfg(feature = "lua")]
 pub(crate) fn resolve_chord(input: &str) -> Result<(u8, Modifiers)> {
@@ -1831,7 +1903,7 @@ pub(crate) fn resolve_chord(input: &str) -> Result<(u8, Modifiers)> {
 /// The layout-aware virtual keymap, computed once.
 ///
 /// `generate_virtual_keymap` goes through Carbon/TIS, which is main-thread/
-/// GUI-session sensitive, but `fih.bind` runs on the Lua worker thread. So
+/// GUI-session sensitive, but `blink.bind` runs on the Lua worker thread. So
 /// the daemon primes this from the main thread at startup; the worker only
 /// ever reads what was left behind.
 #[cfg(feature = "lua")]
@@ -2673,7 +2745,7 @@ fn test_menubar_enabled_is_independent_of_workspace_indicator() {
 #[test]
 fn test_first_launch_creates_parseable_config_without_overwriting_it() {
     let unique = format!(
-        "fih-first-launch-{}-{}",
+        "blink-first-launch-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2681,7 +2753,7 @@ fn test_first_launch_creates_parseable_config_without_overwriting_it() {
             .as_nanos()
     );
     let directory = std::env::temp_dir().join(unique);
-    let path = directory.join("fih.toml");
+    let path = directory.join("blink.toml");
 
     assert!(create_configuration_file_at(&path).unwrap());
     // Bindings resolve through the keyboard layout, which is main-thread
@@ -2992,8 +3064,8 @@ mod lua_setup_tests {
     use super::*;
     use mlua::Lua;
 
-    /// Runs a `fih.setup`-style table (as a Lua chunk that returns it) through
-    /// the same `config_from_lua` path `fih.setup` uses.
+    /// Runs a `blink.setup`-style table (as a Lua chunk that returns it) through
+    /// the same `config_from_lua` path `blink.setup` uses.
     fn config_from_source(source: &str) -> Config {
         let lua = Lua::new();
         let value: mlua::Value = lua.load(source).eval().expect("lua chunk should evaluate");

@@ -4,7 +4,7 @@
 //! enums are the whole protocol and the wire encoding is generated from them.
 //!
 //! Values travel as `MessagePack` with named struct fields. JSON is still what
-//! `fih query` prints to a terminal, but it is not what the two processes
+//! `blink query` prints to a terminal, but it is not what the two processes
 //! speak to each other.
 
 use async_mach_ports::Result;
@@ -18,11 +18,11 @@ pub use async_mach_ports::{Codec, Error, RecvPort, SendPort};
 /// Matches the launchd job's `Label` and its `MachServices` key, which is what
 /// lets a service-started daemon check in with a port launchd already holds
 /// rather than registering one of its own.
-pub const SERVICE_NAME: &str = "com.github.csjaugustus.fih";
+pub const SERVICE_NAME: &str = "com.github.csjaugustus.blink";
 
 /// The environment variable that overrides [`SERVICE_NAME`], so a development
 /// build can run beside an installed one.
-pub const SERVICE_ENV: &str = "FIH_MACH_SERVICE";
+pub const SERVICE_ENV: &str = "BLINK_MACH_SERVICE";
 
 /// The service name to use, honouring [`SERVICE_ENV`].
 #[must_use]
@@ -95,7 +95,7 @@ pub enum Request {
     Command(Command),
     /// Read part of the state document.
     Query(StateQueryKind),
-    /// Read the window set — the same layout tree a `fih.windows` handler is
+    /// Read the window set — the same layout tree a `blink.windows` handler is
     /// given inside the daemon, so a client script transforms an identical tree.
     WindowSet,
     /// Replay a transform's recorded operations against the live world.

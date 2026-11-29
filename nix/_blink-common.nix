@@ -1,10 +1,10 @@
-# Shared option schema and Lua-wrapping helpers for the fih Home Manager and
+# Shared option schema and Lua-wrapping helpers for the blink Home Manager and
 # nix-darwin modules, which otherwise duplicate this verbatim and differ only in
 # their platform-specific `config` block.
 #
 # Underscore-prefixed so flake.nix's `imports = [ (import-tree ./nix) ]` skips
 # it: this is a plain module fragment imported by home.nix / darwin.nix, not a
-# flake-parts module. Applied as `import ./_fih-common.nix { inherit self; }`.
+# flake-parts module. Applied as `import ./_blink-common.nix { inherit self; }`.
 { self }:
 {
   config,
@@ -13,7 +13,7 @@
   ...
 }:
 let
-  cfg = config.services.fih;
+  cfg = config.services.blink;
   tomlFormat = pkgs.formats.toml { };
 
   luaPackages = cfg.lua.pkgs;
@@ -48,40 +48,40 @@ let
       ])
     ]
   );
-  wrapFih =
+  wrapBlink =
     package:
     pkgs.symlinkJoin {
-      name = "fih-with-lua-wrapped";
+      name = "blink-with-lua-wrapped";
       paths = [ package ];
       nativeBuildInputs = [ pkgs.makeWrapper ];
       passthru = package.passthru;
       postBuild = ''
-        wrapProgram $out/bin/fih ${lib.escapeShellArgs makeWrapperArgs}
+        wrapProgram $out/bin/blink ${lib.escapeShellArgs makeWrapperArgs}
       '';
       inherit (cfg.package) meta;
     };
 in
 {
-  options.services.fih = {
+  options.services.blink = {
     enable = lib.mkEnableOption ''
-      Install fih and configure the launchd agent.
+      Install blink and configure the launchd agent.
 
       The first time this is enabled after installing/updating, macOS will prompt you
       to grant accessibilty permissions item in System Settings.
 
       After granting permissions you may have to manually restart the service:
-      `launchctl start com.github.csjaugustus.fih`
+      `launchctl start com.github.csjaugustus.blink`
 
       You can verify the service is running correctly from your terminal.
-      Run: `launchctl list | grep fih`
+      Run: `launchctl list | grep blink`
 
-      In case of failure, check the logs with `cat /tmp/fih.err.log`.
+      In case of failure, check the logs with `cat /tmp/blink.err.log`.
     '';
 
     package = lib.mkOption {
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      description = "The fih package to use.";
+      description = "The blink package to use.";
     };
 
     extraPackages = lib.mkOption {
@@ -89,8 +89,8 @@ in
       default = [ ];
       example = lib.literalExpression "[ pkgs.sketchybar ]";
       description = ''
-        Extra packages to add to the PATH when fih is run. This is
-        useful for adding dependencies that fih's Lua scripts may
+        Extra packages to add to the PATH when blink is run. This is
+        useful for adding dependencies that blink's Lua scripts may
         require, such as `sketchybar` for `require("sbar")`.
       '';
     };
@@ -100,7 +100,7 @@ in
       readOnly = true;
       default =
         if cfg.luaConfig.enable then
-          wrapFih (
+          wrapBlink (
             cfg.package.override {
               enableLua = true;
               lua = cfg.lua;
@@ -109,7 +109,7 @@ in
         else
           cfg.package.override { enableLua = false; };
       description = ''
-        The final fih package that will be installed and run. This is
+        The final blink package that will be installed and run. This is
         the result of `package.override { enableLua = ...; lua = ...; }`
         (see `luaConfig.enable` and `lua`), so it may differ from
         `package` if those options are set.
@@ -119,11 +119,11 @@ in
     lua = lib.mkOption {
       type = lib.types.package;
       default = cfg.package.luaModule.lua;
-      defaultText = lib.literalExpression "config.services.fih.package.luaModule.lua";
+      defaultText = lib.literalExpression "config.services.blink.package.luaModule.lua";
       description = ''
         The Lua interpreter `extraLuaPackages` are resolved against.
-        Defaults to whichever interpreter `services.fih.package`'s
-        loadable Lua module was built for (see `fih.luaModule.override`
+        Defaults to whichever interpreter `services.blink.package`'s
+        loadable Lua module was built for (see `blink.luaModule.override`
         in `nix/package.nix`), so overriding `package` alone keeps this in
         sync; override this directly if you need `extraLuaPackages` to
         resolve against a different interpreter than `package` was built
@@ -136,11 +136,11 @@ in
         type = lib.types.bool;
         default = true;
         description = ''
-          Whether `services.fih.package` is built with the embedded Lua
-          scripting runtime (`init.lua`, `fih.on`/`fih.bind`,
-          `fih.setup`) compiled in — the `lua` Cargo feature. Disable for
+          Whether `services.blink.package` is built with the embedded Lua
+          scripting runtime (`init.lua`, `blink.on`/`blink.bind`,
+          `blink.setup`) compiled in — the `lua` Cargo feature. Disable for
           a build with no Lua dependency at all. Only takes effect when
-          `package` is left at its default (an overrideable `fih.override
+          `package` is left at its default (an overrideable `blink.override
           { enableLua = ...; }` derivation); implies `extraLuaPackages` and
           `config` are ignored when `false`.
         '';
@@ -151,9 +151,9 @@ in
       type = lib.types.nullOr lib.types.attrs;
       default = null;
       description = ''
-        fih configuration, rendered to a `fih.toml`. Ignored for the
-        options a `config` (`init.lua`) `fih.setup{...}` call declares,
-        which take precedence — see the fih configuration guide.
+        blink configuration, rendered to a `blink.toml`. Ignored for the
+        options a `config` (`init.lua`) `blink.setup{...}` call declares,
+        which take precedence — see the blink configuration guide.
       '';
       example = {
         options = {
@@ -174,22 +174,22 @@ in
       type = with lib.types; nullOr (either lines path);
       default = null;
       example = ''
-        fih.setup {
+        blink.setup {
           options = { focus_follows_mouse = true },
           bindings = { ["window focus east"] = "alt - l" },
         }
       '';
       description = ''
-        Contents of fih's `init.lua` — either a block of Lua source or a
-        path to a file — written to `$XDG_CONFIG_HOME/fih/init.lua` (or
-        `~/.fih.lua` when XDG is disabled). Mirrors Home Manager's
+        Contents of blink's `init.lua` — either a block of Lua source or a
+        path to a file — written to `$XDG_CONFIG_HOME/blink/init.lua` (or
+        `~/.blink.lua` when XDG is disabled). Mirrors Home Manager's
         `services.sketchybar.config`.
 
         Requires `luaConfig.enable = true`. When the script calls
-        `fih.setup{...}` it becomes the authoritative configuration and the
-        TOML `settings` are ignored; otherwise the two coexist (see the fih
+        `blink.setup{...}` it becomes the authoritative configuration and the
+        TOML `settings` are ignored; otherwise the two coexist (see the blink
         configuration guide). Unlike sketchybar's config it is not marked
-        executable — fih loads it, it is not run as a shell script.
+        executable — blink loads it, it is not run as a shell script.
       '';
     };
 
@@ -199,9 +199,9 @@ in
       defaultText = lib.literalExpression "luaPs: [ ]";
       example = lib.literalExpression "luaPs: [ (luaPs.callPackage ./sbarlua.nix { }) ]";
       description = ''
-        Extra Lua packages made available to fih's embedded Lua runtime
+        Extra Lua packages made available to blink's embedded Lua runtime
         via `require(...)` (e.g. `require("sbar")` to call SketchyBar's
-        Lua bridge directly from an `init.lua` `fih.on(...)` handler).
+        Lua bridge directly from an `init.lua` `blink.on(...)` handler).
         This option accepts a function that takes a Lua package set and
         returns the packages to expose; it is deliberately the same shape
         as Home Manager's `programs.sketchybar.extraLuaPackages`, so the
@@ -229,8 +229,8 @@ in
     settingsFile = lib.mkOption {
       type = with lib.types; nullOr path;
       readOnly = true;
-      default = if cfg.settings == null then null else tomlFormat.generate "fih.toml" cfg.settings;
-      description = "The generated `fih.toml` file (from `settings`), or `null`.";
+      default = if cfg.settings == null then null else tomlFormat.generate "blink.toml" cfg.settings;
+      description = "The generated `blink.toml` file (from `settings`), or `null`.";
     };
   };
 }

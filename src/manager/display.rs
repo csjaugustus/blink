@@ -175,6 +175,11 @@ impl Display {
         }
     }
 
+    /// The whole display, menu bar included.
+    pub fn frame(&self) -> IRect {
+        self.bounds
+    }
+
     pub fn bounds(&self) -> IRect {
         let mut bounds = self.bounds;
         bounds.min.y += self.menubar_height();

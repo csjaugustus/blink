@@ -1,45 +1,45 @@
-//! The `fih` Lua API, in both the shapes it is used in.
+//! The `blink` Lua API, in both the shapes it is used in.
 //!
-//! [`install`] puts the typed, host-agnostic API onto a table — `fih.run`,
-//! `fih.window.*`, `fih.workspace.*`, `fih.mouse.*` — built on a
+//! [`install`] puts the typed, host-agnostic API onto a table — `blink.run`,
+//! `blink.window.*`, `blink.workspace.*`, `blink.mouse.*` — built on a
 //! caller-supplied dispatcher. The daemon's embedded runtime (`src/lua`) hands
 //! it one that queues the [`Command`] onto the command bus; [`client`] hands it
 //! one that writes the command to a running daemon's Unix socket, and adds the
 //! client-only `query_*` / `subscribe` helpers on top.
 //!
 //! With the `module` feature the crate additionally builds as a loadable Lua C
-//! extension (`fih.so`) exposing that client table:
+//! extension (`blink.so`) exposing that client table:
 //!
 //! ```lua
-//! local fih = require("fih")
+//! local blink = require("blink")
 //!
-//! fih.window.focus({ direction = "east" })   -- directional
-//! fih.window.focus({ number = 3 })           -- by column number
-//! fih.window.balance()
-//! fih.workspace.select({ number = 2 })       -- switch virtual workspace
-//! fih.workspace.move_window({ number = 2, follow = false })
-//! fih.workspace.add()                        -- create + switch to a new virtual workspace
-//! fih.quit()
+//! blink.window.focus({ direction = "east" })   -- directional
+//! blink.window.focus({ number = 3 })           -- by column number
+//! blink.window.balance()
+//! blink.workspace.select({ number = 2 })       -- switch virtual workspace
+//! blink.workspace.move_window({ number = 2, follow = false })
+//! blink.workspace.add()                        -- create + switch to a new virtual workspace
+//! blink.quit()
 //!
-//! for _, window in ipairs(fih.query_on_screen()) do  -- actually visible
+//! for _, window in ipairs(blink.query_on_screen()) do  -- actually visible
 //!   print(window.app_name, window.title)
 //! end
 //!
-//! fih.state.set("pads.term", 4213)          -- outlives reloads and restarts
-//! fih.state.mutate("count", function(n) return (n or 0) + 1 end)
+//! blink.state.set("pads.term", 4213)          -- outlives reloads and restarts
+//! blink.state.mutate("count", function(n) return (n or 0) + 1 end)
 //!
-//! fih.subscribe("window_focused", function(evt)  -- blocking; run in a helper process
+//! blink.subscribe("window_focused", function(evt)  -- blocking; run in a helper process
 //!   print(evt.title)
 //! end)
 //!
-//! fih.subscribe(nil, function(evt) ... end)  -- nil event = every event
-//! fih.subscribe({ "window_focused", "window_title_changed" }, function(evt) ... end)
+//! blink.subscribe(nil, function(evt) ... end)  -- nil event = every event
+//! blink.subscribe({ "window_focused", "window_title_changed" }, function(evt) ... end)
 //! ```
 //!
 //! Every verb builds a real [`Command`]: option tables are deserialized into
 //! the actual enums with mlua's serde support, so `"east"` becomes
 //! [`Direction::East`] and an unknown value fails at the call site. Only the
-//! host-specific extras differ (`fih.on` / `fih.bind` are embedded-only;
+//! host-specific extras differ (`blink.on` / `blink.bind` are embedded-only;
 //! `subscribe` and the socket-path helpers are client-only).
 
 #![allow(
@@ -60,50 +60,54 @@ use crate::types::commands::{
 /// Issues a [`Command`]. The only thing the two hosts differ by.
 pub type Dispatch = Rc<dyn Fn(&Lua, Command) -> Result<bool>>;
 
-/// Installs the shared API onto the `fih` table, building every verb on
+/// Installs the shared API onto the `blink` table, building every verb on
 /// `dispatch`.
 ///
 /// # Errors
 ///
 /// Returns an error if any Lua table/function creation or assignment fails.
-pub fn install(lua: &Lua, fih: &Table, dispatch: &Dispatch) -> Result<()> {
-    // fih.run(cmd) / fih.command(cmd) — the escape hatch: a command
+pub fn install(lua: &Lua, blink: &Table, dispatch: &Dispatch) -> Result<()> {
+    // blink.run(cmd) / blink.command(cmd) — the escape hatch: a command
     // string, an argv table, or a structured command table.
     let run = {
         let dispatch = Rc::clone(dispatch);
         lua.create_function(move |lua, command: Value| dispatch(lua, to_command(lua, &command)?))?
     };
-    fih.set("run", run.clone())?;
-    fih.set("command", run)?;
+    blink.set("run", run.clone())?;
+    blink.set("command", run)?;
 
-    fih.set("window", window_table(lua, dispatch)?)?;
-    fih.set("workspace", workspace_table(lua, dispatch)?)?;
+    blink.set("window", window_table(lua, dispatch)?)?;
+    blink.set("workspace", workspace_table(lua, dispatch)?)?;
 
     let mouse = lua.create_table()?;
     mouse.set(
         "next_display",
         verb(lua, dispatch, Command::Mouse(MouseMove::ToNextDisplay))?,
     )?;
-    fih.set("mouse", mouse)?;
+    mouse.set(
+        "point",
+        verb(lua, dispatch, Command::Mouse(MouseMove::Point))?,
+    )?;
+    blink.set("mouse", mouse)?;
 
-    fih.set("showmenu", verb(lua, dispatch, Command::MenuBar(true))?)?;
-    fih.set("hidemenu", verb(lua, dispatch, Command::MenuBar(false))?)?;
-    fih.set("strip_show", verb(lua, dispatch, Command::StripShow)?)?;
+    blink.set("showmenu", verb(lua, dispatch, Command::MenuBar(true))?)?;
+    blink.set("hidemenu", verb(lua, dispatch, Command::MenuBar(false))?)?;
+    blink.set("strip_show", verb(lua, dispatch, Command::StripShow)?)?;
 
-    fih.set("quit", verb(lua, dispatch, Command::Quit)?)?;
-    fih.set("restart", verb(lua, dispatch, Command::Restart)?)?;
-    fih.set("print_state", verb(lua, dispatch, Command::PrintState)?)?;
+    blink.set("quit", verb(lua, dispatch, Command::Quit)?)?;
+    blink.set("restart", verb(lua, dispatch, Command::Restart)?)?;
+    blink.set("print_state", verb(lua, dispatch, Command::PrintState)?)?;
 
-    // fih.match{ app = …, bundle = …, title = …, role = …, subrole = …, floating = …, managed = … }
+    // blink.match{ app = …, bundle = …, title = …, role = …, subrole = …, floating = …, managed = … }
     // builds a predicate over window records, for `ws:find`/`ws:filter`.
     // `app`, `bundle` and `title` are regexes, compiled here so a bad pattern
     // errors at the call site rather than silently matching nothing.
-    fih.set("match", lua.create_function(matcher)?)?;
+    blink.set("match", lua.create_function(matcher)?)?;
 
     Ok(())
 }
 
-/// One `fih.match{…}` call: compiles the spec into a Lua predicate.
+/// One `blink.match{…}` call: compiles the spec into a Lua predicate.
 ///
 /// # Errors
 ///
@@ -115,7 +119,7 @@ pub fn matcher(lua: &Lua, spec: Table) -> Result<Function> {
         };
         Regex::new(&pattern)
             .map(Some)
-            .map_err(|err| mlua::Error::RuntimeError(format!("fih.match: {field}: {err}")))
+            .map_err(|err| mlua::Error::RuntimeError(format!("blink.match: {field}: {err}")))
     };
     let (app, bundle, title) = (pattern("app")?, pattern("bundle")?, pattern("title")?);
     let role: Option<String> = spec.get("role")?;
@@ -130,7 +134,7 @@ pub fn matcher(lua: &Lua, spec: Table) -> Result<Function> {
             "app" | "bundle" | "title" | "role" | "subrole" | "floating" | "managed"
         ) {
             return Err(mlua::Error::RuntimeError(format!(
-                "fih.match: unknown field '{key}'"
+                "blink.match: unknown field '{key}'"
             )));
         }
     }
@@ -169,7 +173,7 @@ pub fn matcher(lua: &Lua, spec: Table) -> Result<Function> {
     })
 }
 
-/// Builds the `fih.window` sub-table.
+/// Builds the `blink.window` sub-table.
 fn window_table(lua: &Lua, dispatch: &Dispatch) -> Result<Table> {
     let window = lua.create_table()?;
 
@@ -219,7 +223,7 @@ fn window_table(lua: &Lua, dispatch: &Dispatch) -> Result<Table> {
     Ok(window)
 }
 
-/// Builds the `fih.workspace` sub-table.
+/// Builds the `blink.workspace` sub-table.
 fn workspace_table(lua: &Lua, dispatch: &Dispatch) -> Result<Table> {
     let workspace = lua.create_table()?;
 
@@ -281,7 +285,7 @@ fn verb(lua: &Lua, dispatch: &Dispatch, command: Command) -> Result<Function> {
 }
 
 /// A verb taking `{ direction = "east" }` or `{ number = 3 }` (or the bare
-/// value), e.g. `fih.window.focus{ number = 3 }`.
+/// value), e.g. `blink.window.focus{ number = 3 }`.
 fn directional(
     lua: &Lua,
     dispatch: &Dispatch,
@@ -308,7 +312,7 @@ fn follower(
     })
 }
 
-/// `fih.window.resize{ direction = "grow" }`, defaulting to growing.
+/// `blink.window.resize{ direction = "grow" }`, defaulting to growing.
 fn resize(lua: &Lua, dispatch: &Dispatch) -> Result<Function> {
     let dispatch = Rc::clone(dispatch);
     lua.create_function(move |lua, opts: Value| {
@@ -317,7 +321,7 @@ fn resize(lua: &Lua, dispatch: &Dispatch) -> Result<Function> {
     })
 }
 
-/// `fih.window.vertical_resize{ direction = "grow" }`, the height sibling of
+/// `blink.window.vertical_resize{ direction = "grow" }`, the height sibling of
 /// [`resize`], also defaulting to growing.
 fn vertical_resize(lua: &Lua, dispatch: &Dispatch) -> Result<Function> {
     let dispatch = Rc::clone(dispatch);
@@ -365,7 +369,7 @@ impl Opts {
     }
 }
 
-/// `fih.window.resize` options: `{ direction = "grow" }` or a bare
+/// `blink.window.resize` options: `{ direction = "grow" }` or a bare
 /// `"shrink"`, defaulting to growing.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -384,7 +388,7 @@ impl ResizeOpts {
     }
 }
 
-/// Converts a `fih.run` argument into a [`Command`]: a command string, an
+/// Converts a `blink.run` argument into a [`Command`]: a command string, an
 /// argv table, or a structured table deserialized straight into the enums.
 fn to_command(lua: &Lua, value: &Value) -> Result<Command> {
     let parse = |argv: &[String]| {
@@ -433,12 +437,12 @@ fn scalar_token(value: &Value) -> Result<String> {
     }
 }
 
-/// The loadable-module entry point: `require("fih")` calls `luaopen_fih`,
+/// The loadable-module entry point: `require("blink")` calls `luaopen_blink`,
 /// which returns the client table. Only compiled for the `module` feature —
 /// the daemon depends on this crate as a plain library.
 #[cfg(feature = "module")]
 #[mlua::lua_module]
-fn fih(lua: &Lua) -> Result<Table> {
+fn blink(lua: &Lua) -> Result<Table> {
     super::client::module(lua, env!("CARGO_PKG_VERSION"))
 }
 
@@ -452,8 +456,8 @@ mod tests {
     fn run(source: &str) -> mlua::Result<Vec<Command>> {
         let lua = Lua::new();
         let issued = Rc::new(RefCell::new(Vec::new()));
-        let fih = lua.create_table()?;
-        lua.globals().set("fih", fih.clone())?;
+        let blink = lua.create_table()?;
+        lua.globals().set("blink", blink.clone())?;
 
         let recorder = {
             let issued = Rc::clone(&issued);
@@ -462,7 +466,7 @@ mod tests {
                 Ok(true)
             }
         };
-        install(&lua, &fih, &(Rc::new(recorder) as Dispatch))?;
+        install(&lua, &blink, &(Rc::new(recorder) as Dispatch))?;
         lua.load(source).exec()?;
 
         let commands = issued.borrow().clone();
@@ -476,12 +480,12 @@ mod tests {
     #[test]
     fn typed_verbs_build_typed_commands() {
         let commands = run(r#"
-            fih.window.focus({ direction = "east" })
-            fih.window.focus({ number = 3 })
-            fih.window.balance()
-            fih.showmenu()
-            fih.hidemenu()
-            fih.workspace.move_window({ number = 2, follow = false })
+            blink.window.focus({ direction = "east" })
+            blink.window.focus({ number = 3 })
+            blink.window.balance()
+            blink.showmenu()
+            blink.hidemenu()
+            blink.workspace.move_window({ number = 2, follow = false })
         "#)
         .unwrap();
 
@@ -501,9 +505,9 @@ mod tests {
     #[test]
     fn run_accepts_strings_argv_and_command_tables() {
         let commands = run(r#"
-            fih.run("window focus east")
-            fih.run({ "window", "focus", 3 })
-            fih.run({ window = { focus = "east" } })
+            blink.run("window focus east")
+            blink.run({ "window", "focus", 3 })
+            blink.run({ window = { focus = "east" } })
         "#)
         .unwrap();
 
@@ -519,21 +523,21 @@ mod tests {
 
     #[test]
     fn bad_arguments_fail_at_the_call_site() {
-        assert!(run(r#"fih.window.focus({ direction = "sideways" })"#).is_err());
-        assert!(run("fih.window.focus({})").is_err());
-        assert!(run(r#"fih.window.resize({ direction = "wider" })"#).is_err());
-        assert!(run(r#"fih.window.vertical_resize({ direction = "taller" })"#).is_err());
-        assert!(run(r#"fih.run("not a command")"#).is_err());
+        assert!(run(r#"blink.window.focus({ direction = "sideways" })"#).is_err());
+        assert!(run("blink.window.focus({})").is_err());
+        assert!(run(r#"blink.window.resize({ direction = "wider" })"#).is_err());
+        assert!(run(r#"blink.window.vertical_resize({ direction = "taller" })"#).is_err());
+        assert!(run(r#"blink.run("not a command")"#).is_err());
     }
 
     #[test]
     fn defaults_match_the_documented_behaviour() {
         let commands = run(r#"
-            fih.window.resize()
-            fih.window.vertical_resize()
-            fih.window.vertical_resize("shrink")
-            fih.window.next_display()
-            fih.window.next_display({ follow = false })
+            blink.window.resize()
+            blink.window.vertical_resize()
+            blink.window.vertical_resize("shrink")
+            blink.window.next_display()
+            blink.window.next_display({ follow = false })
         "#)
         .unwrap();
 

@@ -71,7 +71,7 @@ pub enum Event {
     /// The frontmost application has switched.
     ApplicationFrontSwitched { psn: ProcessSerialNumber },
     /// An application has become the active (frontmost) application. Carries
-    /// the pid for subscribers; fih's own focus handling uses
+    /// the pid for subscribers; blink's own focus handling uses
     /// [`Event::ApplicationFrontSwitched`] instead.
     ApplicationActivated { pid: i32 },
     /// An application has stopped being the active application.
@@ -137,6 +137,11 @@ pub enum Event {
         point: CGPoint,
         modifiers: Modifiers,
     },
+    /// A key typed while point mode holds the keyboard. The event tap
+    /// swallows it, so no app sees it.
+    PointKey { keycode: u8 },
+    /// A key point mode took went back up.
+    PointKeyUp { keycode: u8 },
 
     /// A swipe gesture has been detected.
     Swipe {
@@ -209,7 +214,7 @@ pub enum Event {
     /// A command has been issued to the window manager.
     Command { command: Command },
 
-    /// A fih key binding was pressed; the command it maps to follows. Lets
+    /// A blink key binding was pressed; the command it maps to follows. Lets
     /// mouse-follows-focus tell keyboard navigation from focus changes the
     /// pointer, the menu or other apps caused.
     KeybindPressed,
@@ -221,7 +226,7 @@ pub enum Event {
     },
 
     /// A client has asked for the window set: the same layout value a
-    /// `fih.windows` handler is given inside the daemon.
+    /// `blink.windows` handler is given inside the daemon.
     WindowSetQuery { respond_to: Reply },
 
     /// A client has subscribed to state events. Carries the channel they are

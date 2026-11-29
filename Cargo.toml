@@ -1,38 +1,38 @@
 [package]
-name = "fih"
+name = "blink"
 version = "0.1.11"
 edition = "2024"
 rust-version = "1.95.0"
 description = "speedmaxxed sliding, tiling window manager for macOS, optimized for single monitor use"
-homepage = "https://github.com/csjaugustus/fih"
-repository = "https://github.com/csjaugustus/fih"
+homepage = "https://github.com/csjaugustus/blink"
+repository = "https://github.com/csjaugustus/blink"
 readme = "README.md"
 license = "MIT"
 categories = ["os::macos-apis"]
 keywords = ["macos", "windowmanager", "window", "manager"]
 
 [lib]
-name = "fih"
+name = "blink"
 path = "src/lib.rs"
 crate-type = ["rlib", "cdylib"]
 
 [[bin]]
-name = "fih"
+name = "blink"
 path = "src/main.rs"
 
 [lints.clippy]
 pedantic = "warn"
 
-# `lua` builds in the `init.lua` scripting runtime (`fih.on`/
-# `fih.bind`). On by default alongside `vendored`. Exactly one ABI feature
+# `lua` builds in the `init.lua` scripting runtime (`blink.on`/
+# `blink.bind`). On by default alongside `vendored`. Exactly one ABI feature
 # must be picked alongside `lua` (or `module`) — `luajit` is the one to pick
 # unless you have a reason not to: handlers run on the event path, and its
 # tracing JIT is worth roughly an order of magnitude there over the reference
 # interpreter. The `lua5x` features remain for scripts needing 5.2+ semantics
 # LuaJIT lacks.
 #
-# To build the loadable Lua module (`libfih.dylib` / `fih.so` for
-# `require("fih")` in external Lua interpreters):
+# To build the loadable Lua module (`libblink.dylib` / `blink.so` for
+# `require("blink")` in external Lua interpreters):
 #   cargo build --release --lib --no-default-features --features module,lua54
 [features]
 default = ["lua", "vendored"]

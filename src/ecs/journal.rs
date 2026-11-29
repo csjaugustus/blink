@@ -1,11 +1,11 @@
-//! A local journal of times fih's idea of where windows are and what is on
-//! screen disagree, for `fih doctor` to summarise.
+//! A local journal of times blink's idea of where windows are and what is on
+//! screen disagree, for `blink doctor` to summarise.
 //!
 //! Every few seconds the arrangement is checked for three kinds of anomaly:
 //!
 //! - `parked-visible`: a window of a workspace that is not on screen is in
 //!   view, over the one that is;
-//! - `misplaced`: a window of the workspace on screen is not where fih put it;
+//! - `misplaced`: a window of the workspace on screen is not where blink put it;
 //! - `stranded`: a managed window is in no workspace at all.
 //!
 //! An anomaly is written down once it has lasted a whole check, and again when
@@ -43,7 +43,7 @@ use crate::platform::WinID;
 pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(3);
 /// The journal is rotated once it grows past this.
 const MAX_JOURNAL_BYTES: u64 = 4 * 1024 * 1024;
-/// How far a window may be from where fih put it before it is misplaced.
+/// How far a window may be from where blink put it before it is misplaced.
 const MISPLACED_POINTS: i32 = 4;
 const JOURNAL_FILE_NAME: &str = "journal.jsonl";
 
@@ -59,7 +59,7 @@ impl AnomalyKind {
     pub(crate) fn describe(self) -> &'static str {
         match self {
             Self::ParkedVisible => "window of a hidden workspace in view",
-            Self::Misplaced => "window not where fih put it",
+            Self::Misplaced => "window not where blink put it",
             Self::Stranded => "managed window in no workspace",
         }
     }
@@ -153,7 +153,7 @@ pub(crate) fn journal_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    xdg::BaseDirectories::with_prefix("fih").get_state_file(JOURNAL_FILE_NAME)
+    xdg::BaseDirectories::with_prefix("blink").get_state_file(JOURNAL_FILE_NAME)
 }
 
 /// Appends `entries` to the journal at `path`, first rotating it to `.1` if it
@@ -261,7 +261,7 @@ pub(crate) fn journal_arrangement(
     }
 }
 
-/// What `fih doctor` prints: the anomalies of the last `hours`, by kind, with
+/// What `blink doctor` prints: the anomalies of the last `hours`, by kind, with
 /// the apps they happened to most.
 pub(crate) fn summarize(entries: &[Entry], now: u64, hours: u64) -> String {
     use std::fmt::Write as _;
@@ -324,7 +324,7 @@ pub(crate) fn summarize(entries: &[Entry], now: u64, hours: u64) -> String {
     out
 }
 
-/// Reads the journal (and its rotated predecessor) for `fih doctor`.
+/// Reads the journal (and its rotated predecessor) for `blink doctor`.
 pub(crate) fn read_journal(path: &Path) -> Vec<Entry> {
     let rotated = path.with_extension("jsonl.1");
     [rotated.as_path(), path]
@@ -338,7 +338,7 @@ pub(crate) fn read_journal(path: &Path) -> Vec<Entry> {
         .collect()
 }
 
-/// `fih doctor`: prints a summary of the journal's last `hours`.
+/// `blink doctor`: prints a summary of the journal's last `hours`.
 pub(crate) fn doctor(hours: u64) {
     let Some(path) = journal_path() else {
         println!("No state directory to read the journal from.");
@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn journal_lines_round_trip() {
-        let dir = std::env::temp_dir().join(format!("fih-journal-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("blink-journal-{}", std::process::id()));
         let path = dir.join("journal.jsonl");
         let _ = std::fs::remove_dir_all(&dir);
         let entry = Entry {

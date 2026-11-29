@@ -206,6 +206,7 @@ pub struct FrameActivity<'w, 's> {
     scrolling: Query<'w, 's, (), With<Scrolling>>,
     flash_messages: Query<'w, 's, (), With<FlashMessage>>,
     minimap: Option<Res<'w, crate::minimap::MinimapState>>,
+    point_glide: Option<Res<'w, crate::point_mode::PointGlide>>,
 }
 
 impl FrameActivity<'_, '_> {
@@ -221,6 +222,10 @@ impl FrameActivity<'_, '_> {
                 .minimap
                 .as_ref()
                 .is_some_and(|minimap| minimap.animating())
+            || self
+                .point_glide
+                .as_ref()
+                .is_some_and(|glide| glide.gliding())
     }
 }
 

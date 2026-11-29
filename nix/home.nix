@@ -1,6 +1,6 @@
 { self, ... }:
 {
-  flake.homeModules.fih =
+  flake.homeModules.blink =
     {
       config,
       lib,
@@ -8,30 +8,30 @@
       ...
     }:
     let
-      cfg = config.services.fih;
+      cfg = config.services.blink;
     in
     {
-      imports = [ (import ./_fih-common.nix { inherit self; }) ];
+      imports = [ (import ./_blink-common.nix { inherit self; }) ];
 
       config = lib.mkIf cfg.enable {
         assertions = [
-          (lib.hm.assertions.assertPlatform "services.fih" pkgs lib.platforms.darwin)
+          (lib.hm.assertions.assertPlatform "services.blink" pkgs lib.platforms.darwin)
           {
             assertion = cfg.config == null || cfg.luaConfig.enable;
-            message = "services.fih.config (init.lua) requires services.fih.luaConfig.enable = true.";
+            message = "services.blink.config (init.lua) requires services.blink.luaConfig.enable = true.";
           }
         ];
         home.packages = [ cfg.finalPackage ];
-        launchd.agents.fih = {
+        launchd.agents.blink = {
           enable = true;
           config = {
-            Label = "com.github.csjaugustus.fih";
+            Label = "com.github.csjaugustus.blink";
             # The Mach service clients look up. launchd creates and holds the
-            # port, so `fih send-cmd`/`query`/`subscribe` and the Lua module
+            # port, so `blink send-cmd`/`query`/`subscribe` and the Lua module
             # keep working across a daemon restart rather than racing it to
             # register the name.
             MachServices = {
-              "com.github.csjaugustus.fih" = true;
+              "com.github.csjaugustus.blink" = true;
             };
             KeepAlive = {
               Crashed = true;
@@ -45,27 +45,27 @@
                 if config.xdg.enable then config.xdg.configHome else "${config.home.homeDirectory}/.config";
             };
             RunAtLoad = true;
-            StandardOutPath = "/tmp/fih.log";
-            StandardErrorPath = "/tmp/fih.err.log";
+            StandardOutPath = "/tmp/blink.log";
+            StandardErrorPath = "/tmp/blink.err.log";
             Program = lib.getExe cfg.finalPackage;
           };
         };
 
-        # TOML config (fih.toml). The fih.setup{...} in `config` (init.lua)
+        # TOML config (blink.toml). The blink.setup{...} in `config` (init.lua)
         # takes precedence over the options declared here.
-        xdg.configFile."fih/fih.toml" = lib.mkIf (config.xdg.enable && cfg.settings != null) {
+        xdg.configFile."blink/blink.toml" = lib.mkIf (config.xdg.enable && cfg.settings != null) {
           source = cfg.settingsFile;
         };
-        home.file.".fih.toml" = lib.mkIf (!config.xdg.enable && cfg.settings != null) {
+        home.file.".blink.toml" = lib.mkIf (!config.xdg.enable && cfg.settings != null) {
           source = cfg.settingsFile;
         };
 
-        # Lua config (init.lua), following fih's discovery order:
-        # $XDG_CONFIG_HOME/fih/init.lua, else ~/.fih.lua.
-        xdg.configFile."fih/init.lua" = lib.mkIf (config.xdg.enable && cfg.config != null) {
+        # Lua config (init.lua), following blink's discovery order:
+        # $XDG_CONFIG_HOME/blink/init.lua, else ~/.blink.lua.
+        xdg.configFile."blink/init.lua" = lib.mkIf (config.xdg.enable && cfg.config != null) {
           source = cfg.configFile;
         };
-        home.file.".fih.lua" = lib.mkIf (!config.xdg.enable && cfg.config != null) {
+        home.file.".blink.lua" = lib.mkIf (!config.xdg.enable && cfg.config != null) {
           source = cfg.configFile;
         };
       };

@@ -10,7 +10,7 @@
 //!
 //! Only a quick relaunch recalls: the app quit at most [`RELAUNCH`] before it
 //! started again, and its windows open within [`RECALL`] of that. An app you
-//! open later opens where you are. fih's own restarts are left to session
+//! open later opens where you are. blink's own restarts are left to session
 //! restore. Placements are recorded only once an app's windows have stayed
 //! put for [`SETTLE`], so an app closing its windows one by one as it quits
 //! never overwrites what it had.

@@ -3,7 +3,7 @@
 <plist version="1.0">
   <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.github.csjaugustus.fih</string>
+    <string>com.github.csjaugustus.blink</string>
     <key>CFBundleShortVersionString</key>
     <string>0.1.7</string>
     <key>CFBundlePackageType</key>

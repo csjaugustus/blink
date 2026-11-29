@@ -1,6 +1,6 @@
 //! Where requests from other processes come in.
 //!
-//! fih publishes a Mach service under a well-known name; the CLI, the
+//! blink publishes a Mach service under a well-known name; the CLI, the
 //! loadable Lua module and anything else that wants to drive the window manager
 //! connect to that name and send it a [`Request`]. Each one is turned into an
 //! [`Event`] for the world, and the ones that expect an answer carry a reply
@@ -37,10 +37,12 @@ impl CommandReader {
     ///
     /// # Errors
     ///
-    /// Returns an error if another fih daemon already owns the name.
+    /// Returns an error if another blink daemon already owns the name.
     pub fn start(self) -> Result<()> {
         let receiver = wire::bind::<Request>(&service_name()).inspect_err(|_| {
-            error!("can not register a Mach port - maybe another fih instance is already running?");
+            error!(
+                "can not register a Mach port - maybe another blink instance is already running?"
+            );
         })?;
 
         thread::spawn(move || {
@@ -164,7 +166,7 @@ fn answer(
                 Ok(response) => {
                     if let Err(err) = reply.send(&response) {
                         // A client that stopped waiting is normal — an
-                        // interrupted `fih query` does exactly this.
+                        // interrupted `blink query` does exactly this.
                         warn!("answering {what}: {err}");
                     }
                 }

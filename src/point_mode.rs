@@ -1,0 +1,855 @@
+//! Point mode: drive the pointer from the keyboard. The display is cut into a
+//! grid with one cell per key of the keyboard's three letter rows
+//! (`qwertyuiop`, `asdfghjkl;`, `zxcvbnm,./`). A key jumps the pointer to its
+//! cell's middle, the arrow keys nudge it within that cell, Space clicks and
+//! leaves, and Escape un-picks the cell (or, with none picked, leaves). While it is on, a thin soft outline breathes round
+//! the display's edges, and the grid's letters show (unless turned off).
+//!
+//! The event tap hands point mode every key while it is on
+//! ([`crate::platform::input::set_point_capture`]); this module holds the
+//! pure model, the system that runs it, and the `AppKit` indicator.
+
+use bevy::ecs::message::MessageReader;
+use bevy::ecs::query::Has;
+use bevy::ecs::resource::Resource;
+use bevy::ecs::system::{NonSendMut, Query, Res, ResMut};
+use bevy::math::{DVec2, IRect, IVec2};
+use bevy::time::Time;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{
+    NSBezierPath, NSFont, NSFontWeightSemibold, NSPanel, NSScreenSaverWindowLevel, NSView,
+    NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{CGDirectDisplayID, CGPath};
+use objc2_foundation::{
+    NSAttributedString, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString,
+};
+use objc2_quartz_core::{
+    CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction, CAShapeLayer, CATransaction,
+    kCAMediaTimingFunctionEaseInEaseOut,
+};
+use tracing::debug;
+
+use crate::commands::{Command, MouseMove};
+use crate::config::Config;
+use crate::config::point_mode::PointKeys;
+use crate::ecs::ActiveDisplayMarker;
+use crate::events::Event;
+use crate::manager::{Display, Origin, WindowManager, origin_from};
+use crate::minimap::hex;
+use crate::platform::input::set_point_capture;
+
+const KEYCODE_SPACE: u8 = 0x31;
+const KEYCODE_ESCAPE: u8 = 0x35;
+const KEYCODE_LEFT: u8 = 0x7B;
+const KEYCODE_RIGHT: u8 = 0x7C;
+const KEYCODE_DOWN: u8 = 0x7D;
+const KEYCODE_UP: u8 = 0x7E;
+
+// ── Model ───────────────────────────────────────────────────────────────
+
+/// Cell `index` (row by row) of `frame` cut into `rows` × `cols`. Cells tile
+/// `frame` exactly, the rounding spread across them.
+pub(crate) fn cell_rect(frame: IRect, rows: usize, cols: usize, index: usize) -> IRect {
+    let count = |n: usize| i64::try_from(n.max(1)).unwrap_or(i64::MAX);
+    let edge = |min: i32, span: i32, at: usize, of: usize| {
+        let at = i64::try_from(at).unwrap_or(i64::MAX);
+        min + i32::try_from(i64::from(span) * at / count(of)).unwrap_or(span)
+    };
+    let (row, col) = (index / cols.max(1), index % cols.max(1));
+    IRect::new(
+        edge(frame.min.x, frame.width(), col, cols),
+        edge(frame.min.y, frame.height(), row, rows),
+        edge(frame.min.x, frame.width(), col + 1, cols),
+        edge(frame.min.y, frame.height(), row + 1, rows),
+    )
+}
+
+/// The middle of cell `index` of the grid `keys` lays over `frame`.
+pub(crate) fn zone_center(frame: IRect, keys: &PointKeys, index: usize) -> Origin {
+    cell_rect(frame, keys.rows(), keys.cols, index).center()
+}
+
+/// `point` moved by `delta`, kept on `frame`.
+pub(crate) fn nudge(point: Origin, delta: IVec2, frame: IRect) -> Origin {
+    (point + delta).clamp(frame.min, frame.max - IVec2::ONE)
+}
+
+/// What a key does in point mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointAction {
+    /// Jump to a cell's middle.
+    Zone(usize),
+    /// Move by one step in a direction (each component -1, 0 or 1).
+    Nudge(IVec2),
+    /// Click where the pointer is, and leave.
+    Click,
+    /// Back out: un-pick the picked cell, or leave if none is picked.
+    Exit,
+    /// Not one of point mode's keys; swallowed all the same.
+    Ignore,
+}
+
+pub(crate) fn action_for(keys: &PointKeys, keycode: u8) -> PointAction {
+    match keycode {
+        KEYCODE_SPACE => return PointAction::Click,
+        KEYCODE_ESCAPE => return PointAction::Exit,
+        _ => (),
+    }
+    if let Some(zone) = keys.cells.iter().position(|(_, code)| *code == keycode) {
+        return PointAction::Zone(zone);
+    }
+    match keycode {
+        KEYCODE_LEFT => PointAction::Nudge(IVec2::NEG_X),
+        KEYCODE_RIGHT => PointAction::Nudge(IVec2::X),
+        KEYCODE_UP => PointAction::Nudge(IVec2::NEG_Y),
+        KEYCODE_DOWN => PointAction::Nudge(IVec2::Y),
+        _ => PointAction::Ignore,
+    }
+}
+
+/// Point mode while it is on, on one display.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivePoint {
+    pub display: CGDirectDisplayID,
+    /// The whole display, menu bar included, in screen coordinates.
+    pub frame: IRect,
+    /// The grid's keys.
+    pub keys: PointKeys,
+    /// Whether the grid is drawn.
+    pub show_grid: bool,
+    /// The cell last jumped to. While one is picked, the arrow keys keep the
+    /// pointer inside it.
+    pub selected: Option<usize>,
+}
+
+impl ActivePoint {
+    /// Where the arrow keys may take the pointer: the picked cell, or else
+    /// the whole display.
+    pub fn bounds(&self) -> IRect {
+        self.selected.map_or(self.frame, |index| {
+            cell_rect(self.frame, self.keys.rows(), self.keys.cols, index)
+        })
+    }
+}
+
+#[derive(Debug, Default, Resource)]
+pub struct PointMode {
+    pub active: Option<ActivePoint>,
+}
+
+/// A held nudge key does one nudge at once, then, after this long, starts the
+/// pointer gliding.
+const HOLD_DELAY: f64 = 0.15;
+/// Gliding starts at this speed, in points a second...
+const GLIDE_START: f64 = 250.0;
+/// ... and gathers pace to this one over `GLIDE_RAMP` seconds.
+const GLIDE_MAX: f64 = 1600.0;
+const GLIDE_RAMP: f64 = 1.2;
+
+/// How fast a nudge key held for `held_for` seconds moves the pointer, in
+/// points a second. Eases in, so short holds stay easy to aim.
+pub(crate) fn glide_speed(held_for: f64) -> f64 {
+    if held_for < HOLD_DELAY {
+        return 0.0;
+    }
+    let ramp = ((held_for - HOLD_DELAY) / GLIDE_RAMP).clamp(0.0, 1.0);
+    GLIDE_START + (GLIDE_MAX - GLIDE_START) * ramp * ramp
+}
+
+/// A nudge key that is down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Held {
+    keycode: u8,
+    direction: IVec2,
+    /// When it went down, in seconds of app time.
+    since: f64,
+}
+
+/// The nudge keys being held, and the fraction of a point the glide still
+/// owes the pointer.
+#[derive(Debug, Default, Resource)]
+pub struct PointGlide {
+    held: Vec<Held>,
+    carry: DVec2,
+}
+
+impl PointGlide {
+    /// Whether the pointer is (or is about to start) gliding, so frames have
+    /// to keep coming.
+    pub fn gliding(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// The pointer's velocity at `now`, in points a second. A direction held
+    /// on both hands counts once, as the longer-held key.
+    fn velocity(&self, now: f64) -> DVec2 {
+        let mut directions: Vec<(IVec2, f64)> = Vec::new();
+        for held in &self.held {
+            match directions.iter_mut().find(|(d, _)| *d == held.direction) {
+                Some((_, since)) => *since = since.min(held.since),
+                None => directions.push((held.direction, held.since)),
+            }
+        }
+        directions
+            .into_iter()
+            .map(|(direction, since)| direction.as_dvec2() * glide_speed(now - since))
+            .sum()
+    }
+
+    /// The whole points to move the pointer by over the `dt` seconds up to
+    /// `now`; the fraction left over is kept for the next frame.
+    fn step(&mut self, now: f64, dt: f64) -> IVec2 {
+        let travel = self.velocity(now) * dt + self.carry;
+        let whole = travel.trunc();
+        self.carry = travel - whole;
+        whole.as_ivec2()
+    }
+}
+
+// ── System ──────────────────────────────────────────────────────────────
+
+/// Turns point mode on and off and follows its keys. One system, so the
+/// command that starts it and the keys typed right after are taken in the
+/// order they came.
+pub(crate) fn drive_point_mode(
+    mut messages: MessageReader<Event>,
+    mut mode: ResMut<PointMode>,
+    mut glide: ResMut<PointGlide>,
+    displays: Query<(&Display, Has<ActiveDisplayMarker>)>,
+    window_manager: Res<WindowManager>,
+    config: Res<Config>,
+    time: Res<Time>,
+) {
+    let leave = |mode: &mut PointMode, glide: &mut PointGlide| {
+        mode.active = None;
+        *glide = PointGlide::default();
+        set_point_capture(false);
+    };
+    for event in messages.read() {
+        match event {
+            Event::Command {
+                command: Command::Mouse(MouseMove::Point),
+            } => {
+                // Starts it; already on, it stays on (only Space and Escape
+                // end it).
+                if mode.active.is_none() {
+                    mode.active = start(&displays, &window_manager, &config);
+                }
+                // Nowhere to point: give the keyboard straight back.
+                set_point_capture(mode.active.is_some());
+            }
+            Event::PointKey { keycode } => {
+                let Some(active) = mode.active.clone() else {
+                    // Point mode is over; whatever still holds the keyboard
+                    // has to let go.
+                    set_point_capture(false);
+                    continue;
+                };
+                let cursor = window_manager.cursor_position().map(origin_from);
+                match action_for(&active.keys, *keycode) {
+                    PointAction::Zone(zone) => {
+                        window_manager.warp_mouse(zone_center(active.frame, &active.keys, zone));
+                        if let Some(active) = mode.active.as_mut() {
+                            active.selected = Some(zone);
+                        }
+                    }
+                    PointAction::Nudge(direction) => {
+                        let bounds = active.bounds();
+                        let from = cursor.unwrap_or_else(|| bounds.center());
+                        let step = direction * config.point_mode_nudge();
+                        window_manager.warp_mouse(nudge(from, step, bounds));
+                        // Held on, it glides; see `glide_pointer`.
+                        if !glide.held.iter().any(|held| held.keycode == *keycode) {
+                            glide.held.push(Held {
+                                keycode: *keycode,
+                                direction,
+                                since: time.elapsed_secs_f64(),
+                            });
+                        }
+                    }
+                    PointAction::Click => {
+                        leave(&mut mode, &mut glide);
+                        if let Some(cursor) = cursor {
+                            debug!("point mode: click at {cursor}");
+                            window_manager.left_click(cursor);
+                        }
+                    }
+                    PointAction::Exit if active.selected.is_some() => {
+                        // Back to the whole grid, the pointer where it is.
+                        // The tap let go of the keyboard on Escape; take it
+                        // back.
+                        if let Some(active) = mode.active.as_mut() {
+                            active.selected = None;
+                        }
+                        *glide = PointGlide::default();
+                        set_point_capture(true);
+                    }
+                    PointAction::Exit => leave(&mut mode, &mut glide),
+                    PointAction::Ignore => (),
+                }
+            }
+            Event::PointKeyUp { keycode } => {
+                glide.held.retain(|held| held.keycode != *keycode);
+                if glide.held.is_empty() {
+                    glide.carry = DVec2::ZERO;
+                }
+            }
+            // The screen changed under it, or the user went for the mouse.
+            Event::MouseDown { .. }
+            | Event::SpaceChanged
+            | Event::DisplayAdded { .. }
+            | Event::DisplayRemoved { .. }
+            | Event::DisplayMoved { .. }
+            | Event::DisplayResized { .. }
+            | Event::DisplayChanged
+            | Event::MissionControlShowAllWindows
+            | Event::MissionControlShowFrontWindows
+            | Event::MissionControlShowDesktop
+                if mode.active.is_some() =>
+            {
+                leave(&mut mode, &mut glide);
+            }
+            _ => (),
+        }
+    }
+}
+
+/// Glides the pointer while nudge keys are held, faster the longer they are.
+pub(crate) fn glide_pointer(
+    mode: Res<PointMode>,
+    mut glide: ResMut<PointGlide>,
+    window_manager: Res<WindowManager>,
+    time: Res<Time>,
+) {
+    let Some(active) = &mode.active else {
+        *glide = PointGlide::default();
+        return;
+    };
+    let delta = glide.step(time.elapsed_secs_f64(), time.delta_secs_f64());
+    if delta == IVec2::ZERO {
+        return;
+    }
+    let Some(cursor) = window_manager.cursor_position().map(origin_from) else {
+        return;
+    };
+    window_manager.warp_mouse(nudge(cursor, delta, active.bounds()));
+}
+
+/// Point mode on the display with the cursor, or failing that the active one.
+fn start(
+    displays: &Query<(&Display, Has<ActiveDisplayMarker>)>,
+    window_manager: &WindowManager,
+    config: &Config,
+) -> Option<ActivePoint> {
+    let cursor = window_manager.cursor_position().map(origin_from);
+    let (display, _) = cursor
+        .and_then(|cursor| {
+            displays
+                .iter()
+                .find(|(display, _)| display.frame().contains(cursor))
+        })
+        .or_else(|| displays.iter().find(|(_, active)| *active))?;
+    let keys = config.point_mode_keys();
+    if keys.is_empty() {
+        return None;
+    }
+    Some(ActivePoint {
+        display: display.id(),
+        frame: display.frame(),
+        keys,
+        show_grid: config.point_mode_show_grid(),
+        selected: None,
+    })
+}
+
+/// Shows or hides the indicator to match point mode.
+pub(crate) fn update_point_indicator(
+    mode: Res<PointMode>,
+    manager: Option<NonSendMut<PointIndicatorManager>>,
+) {
+    let Some(mut manager) = manager else {
+        return;
+    };
+    match &mode.active {
+        Some(active) => manager.show(active),
+        None => manager.hide(),
+    }
+}
+
+// ── AppKit ──────────────────────────────────────────────────────────────
+
+/// The outline round the display's edges, from the edge in: (width,
+/// opacity). A thin line over a faint wider one, so it reads as a soft glow.
+const GLOW_BANDS: [(f64, f32); 2] = [(1.5, 1.0), (6.0, 0.22)];
+/// How dark the display goes while point mode is on.
+const DIM: f64 = 0.22;
+/// Matches the rounded corners of a Mac's screen.
+const CORNER_RADIUS: f64 = 12.0;
+/// A cool, quiet blue.
+const GLOW_COLOR: u32 = 0x0064_A8FF;
+/// One slow breath of the outline, in seconds, between these opacities.
+const BREATH: f64 = 2.2;
+const BREATH_LOW: f64 = 0.45;
+const BREATH_HIGH: f64 = 0.85;
+
+fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
+    crate::minimap::hex(rgb, alpha).CGColor()
+}
+
+fn number(value: f64) -> Retained<NSNumber> {
+    NSNumber::numberWithDouble(value)
+}
+
+/// An animation of `key_path` from `from` to `to` over `duration`.
+fn animate(key_path: &str, from: f64, to: f64, duration: f64) -> Retained<CABasicAnimation> {
+    let animation = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(key_path)));
+    let (from, to) = (number(from), number(to));
+    unsafe {
+        animation.setFromValue(Some(&*from as &AnyObject));
+        animation.setToValue(Some(&*to as &AnyObject));
+    }
+    animation.setDuration(duration);
+    animation
+}
+
+/// The grid's look: hairline lines, letters on small dark pills so they read
+/// over anything, and the picked cell lit in the outline's blue.
+const LINE_ALPHA: f64 = 0.08;
+const LABEL_SIZE: f64 = 13.0;
+const LABEL_ALPHA: f64 = 0.85;
+/// Labels other than the picked one, once a cell is picked.
+const LABEL_DIM_ALPHA: f64 = 0.4;
+const PILL_ALPHA: f64 = 0.55;
+const PICKED_FILL_ALPHA: f64 = 0.10;
+const PICKED_STROKE_ALPHA: f64 = 0.7;
+
+struct Label {
+    text: Retained<NSAttributedString>,
+    /// The cell, in the view's coordinates.
+    cell: NSRect,
+    picked: bool,
+}
+
+struct GridViewIvars {
+    lines: Vec<NSRect>,
+    labels: Vec<Label>,
+    picked: Option<NSRect>,
+}
+
+define_class!(
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "BlinkPointGridView"]
+    #[ivars = GridViewIvars]
+    struct GridView;
+
+    impl GridView {
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty_rect: NSRect) {
+            let ivars = self.ivars();
+            if let Some(cell) = ivars.picked {
+                hex(GLOW_COLOR, PICKED_FILL_ALPHA).setFill();
+                NSBezierPath::fillRect(cell);
+                hex(GLOW_COLOR, PICKED_STROKE_ALPHA).setStroke();
+                let path = NSBezierPath::bezierPathWithRect(cell);
+                path.setLineWidth(1.0);
+                path.stroke();
+            }
+            hex(0x00FF_FFFF, LINE_ALPHA).setFill();
+            for line in &ivars.lines {
+                NSBezierPath::fillRect(*line);
+            }
+            for label in &ivars.labels {
+                let size: NSSize = unsafe { msg_send![&*label.text, size] };
+                let pad = NSSize::new(6.0, 2.0);
+                let pill = NSRect::new(
+                    NSPoint::new(
+                        label.cell.origin.x + (label.cell.size.width - size.width) / 2.0
+                            - pad.width,
+                        label.cell.origin.y + (label.cell.size.height - size.height) / 2.0
+                            - pad.height,
+                    ),
+                    NSSize::new(size.width + 2.0 * pad.width, size.height + 2.0 * pad.height),
+                );
+                let radius = pill.size.height / 2.0;
+                let fill = if label.picked {
+                    hex(GLOW_COLOR, 0.85)
+                } else {
+                    hex(crate::minimap::HUD_FILL, PILL_ALPHA)
+                };
+                fill.setFill();
+                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(pill, radius, radius)
+                    .fill();
+                let origin = NSPoint::new(pill.origin.x + pad.width, pill.origin.y + pad.height);
+                let _: () = unsafe { msg_send![&*label.text, drawAtPoint: origin] };
+            }
+        }
+    }
+);
+
+impl GridView {
+    fn new(mtm: MainThreadMarker, frame: NSRect, ivars: GridViewIvars) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(ivars);
+        unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+}
+
+fn label(text: &str, alpha: f64) -> Retained<NSAttributedString> {
+    let font =
+        NSFont::monospacedSystemFontOfSize_weight(LABEL_SIZE, unsafe { NSFontWeightSemibold });
+    let color = hex(crate::minimap::HUD_TEXT, alpha);
+    let keys = [
+        &*NSString::from_str("NSFont"),
+        &*NSString::from_str("NSColor"),
+    ];
+    let objects = [&*font as &AnyObject, &*color as &AnyObject];
+    let attributes = NSDictionary::from_slices(&keys, &objects);
+    unsafe {
+        msg_send![
+            NSAttributedString::alloc(),
+            initWithString: &*NSString::from_str(text),
+            attributes: &*attributes
+        ]
+    }
+}
+
+/// The grid over `active`'s display, in a view of `size`.
+fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retained<GridView> {
+    let frame = active.frame;
+    // From screen coordinates (y down) to the view's (y up).
+    let local = |rect: IRect| {
+        NSRect::new(
+            NSPoint::new(
+                f64::from(rect.min.x - frame.min.x),
+                f64::from(frame.max.y - rect.max.y),
+            ),
+            NSSize::new(f64::from(rect.width()), f64::from(rect.height())),
+        )
+    };
+    let (rows, cols) = (active.keys.rows(), active.keys.cols);
+    let hairline = 1.0;
+    let mut lines = Vec::new();
+    for row in 1..rows {
+        let y = local(cell_rect(frame, rows, cols, row * cols));
+        lines.push(NSRect::new(
+            NSPoint::new(0.0, y.origin.y + y.size.height - hairline / 2.0),
+            NSSize::new(size.width, hairline),
+        ));
+    }
+    for col in 1..cols {
+        let x = local(cell_rect(frame, rows, cols, col)).origin.x;
+        lines.push(NSRect::new(
+            NSPoint::new(x - hairline / 2.0, 0.0),
+            NSSize::new(hairline, size.height),
+        ));
+    }
+    let labels = active
+        .keys
+        .cells
+        .iter()
+        .enumerate()
+        .map(|(index, (letter, _))| {
+            let picked = active.selected == Some(index);
+            let alpha = match active.selected {
+                Some(_) if !picked => LABEL_DIM_ALPHA,
+                _ => LABEL_ALPHA,
+            };
+            Label {
+                text: label(&letter.to_ascii_uppercase().to_string(), alpha),
+                cell: local(cell_rect(frame, rows, cols, index)),
+                picked,
+            }
+        })
+        .collect();
+    let picked = active
+        .selected
+        .map(|index| local(cell_rect(frame, rows, cols, index)));
+    GridView::new(
+        mtm,
+        NSRect::new(NSPoint::new(0.0, 0.0), size),
+        GridViewIvars {
+            lines,
+            labels,
+            picked,
+        },
+    )
+}
+
+/// Owns the panel that draws the outline and the grid.
+pub struct PointIndicatorManager {
+    mtm: MainThreadMarker,
+    panel: Option<Retained<NSPanel>>,
+    /// The grid drawn now, swapped for a new one when a cell is picked.
+    grid: Option<Retained<GridView>>,
+    /// What is shown, if anything.
+    shown: Option<ActivePoint>,
+}
+
+impl PointIndicatorManager {
+    pub fn new(mtm: MainThreadMarker) -> Self {
+        Self {
+            mtm,
+            panel: None,
+            grid: None,
+            shown: None,
+        }
+    }
+
+    fn show(&mut self, active: &ActivePoint) {
+        if self.shown.as_ref() == Some(active) {
+            return;
+        }
+        // On screen at once: no implicit fades as layers and views go in.
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.draw(active);
+        CATransaction::commit();
+    }
+
+    fn draw(&mut self, active: &ActivePoint) {
+        let display = active.frame;
+        let size = NSSize::new(f64::from(display.width()), f64::from(display.height()));
+        let mtm = self.mtm;
+        let same_display = self
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.frame == display);
+        if !same_display {
+            // From screen coordinates (y down) to Cocoa's (y up).
+            let screen_height = crate::overlay::primary_screen_height(mtm);
+            let frame = NSRect::new(
+                NSPoint::new(
+                    f64::from(display.min.x),
+                    screen_height - f64::from(display.max.y),
+                ),
+                size,
+            );
+            let panel = self.panel.get_or_insert_with(|| {
+                let panel = crate::minimap::make_panel(mtm, frame);
+                // Over the menu bar, the Dock and native fullscreen apps.
+                panel.setLevel(NSScreenSaverWindowLevel);
+                panel.setCollectionBehavior(
+                    NSWindowCollectionBehavior::Transient
+                        | NSWindowCollectionBehavior::IgnoresCycle
+                        | NSWindowCollectionBehavior::CanJoinAllSpaces
+                        | NSWindowCollectionBehavior::Stationary
+                        | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                );
+                panel.setIgnoresMouseEvents(true);
+                // No zoom or fade as it comes up.
+                panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
+                panel
+            });
+            // A fresh outline each time it comes up: sized to the display,
+            // its animations starting from the beginning.
+            let container = NSView::initWithFrame(
+                NSView::alloc(mtm),
+                NSRect::new(NSPoint::new(0.0, 0.0), size),
+            );
+            container.setWantsLayer(true);
+            if let Some(outline) = glow_view(mtm, size) {
+                container.addSubview(&outline);
+            }
+            panel.setContentView(Some(&container));
+            panel.setFrame_display(frame, true);
+            panel.orderFrontRegardless();
+            self.grid = None;
+        }
+        // Only the grid changes when a cell is picked; the outline keeps
+        // breathing undisturbed.
+        if let Some(old) = self.grid.take() {
+            old.removeFromSuperview();
+        }
+        if active.show_grid
+            && let Some(container) = self.panel.as_ref().and_then(|panel| panel.contentView())
+        {
+            let grid = grid_view(mtm, active, size);
+            container.addSubview(&grid);
+            self.grid = Some(grid);
+        }
+        self.shown = Some(active.clone());
+    }
+
+    fn hide(&mut self) {
+        if self.shown.take().is_some()
+            && let Some(panel) = &self.panel
+        {
+            panel.orderOut(None::<&AnyObject>);
+            // Drop the views, and with them the running animations.
+            panel.setContentView(None);
+            self.grid = None;
+        }
+    }
+}
+
+/// The dim, and the soft outline round the edges, of a display of `size`.
+fn glow_view(mtm: MainThreadMarker, size: NSSize) -> Option<Retained<NSView>> {
+    let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size.width, size.height));
+    let view = NSView::initWithFrame(NSView::alloc(mtm), bounds);
+    view.setWantsLayer(true);
+    let root = view.layer()?;
+
+    // Steady, under the outline's breathing.
+    let dim = CALayer::layer();
+    dim.setFrame(bounds);
+    dim.setBackgroundColor(Some(&cg_color(0x0000_0000, DIM)));
+    root.addSublayer(&dim);
+
+    let outline = CALayer::layer();
+    outline.setFrame(bounds);
+    let edge = unsafe {
+        CGPath::with_rounded_rect(bounds, CORNER_RADIUS, CORNER_RADIUS, std::ptr::null())
+    };
+    for (width, opacity) in GLOW_BANDS {
+        let band = CAShapeLayer::layer();
+        band.setFrame(bounds);
+        band.setPath(Some(&edge));
+        band.setFillColor(None);
+        band.setStrokeColor(Some(&cg_color(GLOW_COLOR, 1.0)));
+        // Half the stroke falls off the screen.
+        band.setLineWidth(2.0 * width);
+        band.setOpacity(opacity);
+        outline.addSublayer(&band);
+    }
+    let breath = animate("opacity", BREATH_HIGH, BREATH_LOW, BREATH);
+    breath.setAutoreverses(true);
+    breath.setRepeatCount(f32::INFINITY);
+    breath.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe {
+        kCAMediaTimingFunctionEaseInEaseOut
+    })));
+    outline.addAnimation_forKey(&breath, Some(&NSString::from_str("breath")));
+    root.addSublayer(&outline);
+
+    Some(view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME: IRect = IRect {
+        min: Origin::new(0, 0),
+        max: Origin::new(1200, 900),
+    };
+
+    fn keys() -> PointKeys {
+        // Three rows of ten, keycodes standing in as cell numbers.
+        PointKeys {
+            cols: 10,
+            cells: (0..30).map(|code| ('x', code)).collect(),
+        }
+    }
+
+    #[test]
+    fn cells_are_three_rows_of_ten() {
+        let keys = keys();
+        // 1200 × 900: cells 120 wide, 300 tall.
+        assert_eq!(zone_center(FRAME, &keys, 0), Origin::new(60, 150));
+        assert_eq!(zone_center(FRAME, &keys, 9), Origin::new(1140, 150));
+        assert_eq!(zone_center(FRAME, &keys, 15), Origin::new(660, 450));
+        assert_eq!(zone_center(FRAME, &keys, 29), Origin::new(1140, 750));
+    }
+
+    #[test]
+    fn cells_tile_a_display_away_from_the_origin() {
+        let frame = IRect::new(-1920, -1080, 0, 0);
+        let keys = keys();
+        assert_eq!(cell_rect(frame, 3, 10, 0).min, frame.min);
+        assert_eq!(cell_rect(frame, 3, 10, 29).max, frame.max);
+        assert_eq!(
+            zone_center(frame, &keys, 0),
+            Origin::new(-1920 + 96, -1080 + 180)
+        );
+        for index in 1..10 {
+            assert_eq!(
+                cell_rect(frame, 3, 10, index - 1).max.x,
+                cell_rect(frame, 3, 10, index).min.x
+            );
+        }
+    }
+
+    #[test]
+    fn nudges_stay_on_the_display() {
+        assert_eq!(
+            nudge(Origin::new(10, 10), IVec2::new(-40, 0), FRAME),
+            Origin::new(0, 10)
+        );
+        assert_eq!(
+            nudge(Origin::new(1190, 890), IVec2::new(40, 40), FRAME),
+            Origin::new(1199, 899)
+        );
+        assert_eq!(
+            nudge(Origin::new(500, 500), IVec2::new(0, -40), FRAME),
+            Origin::new(500, 460)
+        );
+    }
+
+    #[test]
+    fn a_held_key_waits_then_eases_up_to_a_cap() {
+        assert_eq!(glide_speed(0.0), 0.0);
+        assert_eq!(glide_speed(HOLD_DELAY - 0.01), 0.0);
+        assert_eq!(glide_speed(HOLD_DELAY), GLIDE_START);
+        let mut last = GLIDE_START;
+        for tenth in 1..=12 {
+            let speed = glide_speed(HOLD_DELAY + f64::from(tenth) / 10.0);
+            assert!(speed > last, "keeps speeding up");
+            last = speed;
+        }
+        assert_eq!(glide_speed(HOLD_DELAY + GLIDE_RAMP), GLIDE_MAX);
+        assert_eq!(glide_speed(60.0), GLIDE_MAX, "capped");
+    }
+
+    #[test]
+    fn gliding_keeps_the_fractions_and_counts_a_direction_once() {
+        let mut glide = PointGlide::default();
+        let left = |keycode| Held {
+            keycode,
+            direction: IVec2::NEG_X,
+            since: 0.0,
+        };
+        glide.held = vec![left(1), left(2)];
+        // At the start speed, this frame owes half a point: nothing yet,
+        // then a whole point the frame after.
+        let now = HOLD_DELAY;
+        assert_eq!(glide.step(now, 0.5 / GLIDE_START), IVec2::ZERO);
+        assert_eq!(glide.step(now, 0.5 / GLIDE_START), IVec2::NEG_X);
+        // Left and up at once: diagonal.
+        glide.held.push(Held {
+            keycode: 3,
+            direction: IVec2::NEG_Y,
+            since: 0.0,
+        });
+        glide.carry = DVec2::ZERO;
+        assert_eq!(glide.step(now, 0.1), IVec2::new(-25, -25));
+    }
+
+    #[test]
+    fn keys_map_to_their_actions() {
+        let keys = keys();
+        assert_eq!(action_for(&keys, 3), PointAction::Zone(3));
+        assert_eq!(action_for(&keys, 29), PointAction::Zone(29));
+        assert_eq!(
+            action_for(&keys, KEYCODE_LEFT),
+            PointAction::Nudge(IVec2::NEG_X)
+        );
+        assert_eq!(
+            action_for(&keys, KEYCODE_RIGHT),
+            PointAction::Nudge(IVec2::X)
+        );
+        assert_eq!(
+            action_for(&keys, KEYCODE_UP),
+            PointAction::Nudge(IVec2::NEG_Y)
+        );
+        assert_eq!(
+            action_for(&keys, KEYCODE_DOWN),
+            PointAction::Nudge(IVec2::Y)
+        );
+        assert_eq!(action_for(&keys, KEYCODE_SPACE), PointAction::Click);
+        assert_eq!(action_for(&keys, KEYCODE_ESCAPE), PointAction::Exit);
+        assert_eq!(action_for(&keys, 40), PointAction::Ignore);
+    }
+}

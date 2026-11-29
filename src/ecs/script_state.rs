@@ -1,15 +1,15 @@
 //! The script-owned key-value store, as the daemon holds it.
 //!
-//! [`ScriptState`] is the data; this is where it lives while fih runs and how
+//! [`ScriptState`] is the data; this is where it lives while blink runs and how
 //! it gets to disk. Both the embedded Lua runtime and a socket client write
 //! through this single-authority resource; the Lua worker caches a copy and
 //! checks [`ScriptStateStore::revision_handle`] to know when to re-read.
 //!
-//! Kept separate from [`FihState`] (which is rebuilt from the world on every
+//! Kept separate from [`BlinkState`] (which is rebuilt from the world on every
 //! save) since script state has neither that property nor a reason to be
 //! removed once session restore finishes.
 //!
-//! [`FihState`]: super::state::FihState
+//! [`BlinkState`]: super::state::BlinkState
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -166,14 +166,14 @@ impl ScriptStateStore {
 
     #[must_use]
     pub fn default_file_path() -> PathBuf {
-        xdg::BaseDirectories::with_prefix("fih")
+        xdg::BaseDirectories::with_prefix("blink")
             .get_state_file(SCRIPT_STATE_FILE_NAME)
             .expect("XDG state directory should be available")
     }
 }
 
 /// Answers the script-state requests a socket client made — the client half
-/// of `fih.state`, backed by the same store a script writes through.
+/// of `blink.state`, backed by the same store a script writes through.
 pub fn script_state_handler(
     mut messages: MessageReader<Event>,
     store: Option<ResMut<ScriptStateStore>>,
@@ -381,7 +381,7 @@ mod tests {
 
     fn unique_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "fih-script-state-{name}-{}-{}.json",
+            "blink-script-state-{name}-{}-{}.json",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

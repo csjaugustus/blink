@@ -5,7 +5,7 @@
 //! belongs on their own, Electron apps when screen parameters change for
 //! instance, and it then sits over the workspace you are looking at. Such a
 //! window is parked again. An app that keeps putting it back wins after
-//! [`MAX_REPARKS`] tries within [`REPARK_SPAN`]: fih stops fighting it until
+//! [`MAX_REPARKS`] tries within [`REPARK_SPAN`]: blink stops fighting it until
 //! the window has been left alone for that long.
 //!
 //! Inspired by spaceman's parking drift handling.

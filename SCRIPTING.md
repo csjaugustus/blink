@@ -1,6 +1,6 @@
 # Lua Scripting Guide
 
-fih embeds a Lua runtime, letting a script declare the entire configuration via `fih.setup{...}`, hook into window-manager events (`fih.on`), bind keys to Lua callbacks or command strings (`fih.bind`), query state, persist data across reloads, and programmatically manipulate window sets.
+blink embeds a Lua runtime, letting a script declare the entire configuration via `blink.setup{...}`, hook into window-manager events (`blink.on`), bind keys to Lua callbacks or command strings (`blink.bind`), query state, persist data across reloads, and programmatically manipulate window sets.
 
 ---
 
@@ -8,40 +8,40 @@ fih embeds a Lua runtime, letting a script declare the entire configuration via 
 
 ### Script Locations
 
-By default, fih looks for a Lua script in the following locations (in order):
+By default, blink looks for a Lua script in the following locations (in order):
 
-1. `$FIH_LUA` (environment variable)
-2. `$HOME/.fih.lua`
-3. `$XDG_CONFIG_HOME/fih/init.lua`
+1. `$BLINK_LUA` (environment variable)
+2. `$HOME/.blink.lua`
+3. `$XDG_CONFIG_HOME/blink/init.lua`
 
 ### TOML Replacement
 
-**A script replaces the TOML.** When any of those files exist, the TOML path is switched off completely: no `fih.toml` is read, created, or watched, and anything the script does not set takes its built-in default. Two authoritative configs cannot coexist, so a leftover TOML never quietly overrides the script. Conversely, no `init.lua` is created for you when a `fih.toml` already exists — TOML setups keep working untouched until you write a script yourself.
+**A script replaces the TOML.** When any of those files exist, the TOML path is switched off completely: no `blink.toml` is read, created, or watched, and anything the script does not set takes its built-in default. Two authoritative configs cannot coexist, so a leftover TOML never quietly overrides the script. Conversely, no `init.lua` is created for you when a `blink.toml` already exists — TOML setups keep working untouched until you write a script yourself.
 
 Like the TOML config, the script is automatically reloaded when the file is saved.
 
-fih provides the `fih` table as a global in `init.lua`. You can also write
-`local fih = require("fih")` there; it returns the same embedded API and
-does not need a separate `fih.so` file. The loadable `fih.so` client module
-is only for Lua scripts run outside fih. Installing the fih executable
+blink provides the `blink` table as a global in `init.lua`. You can also write
+`local blink = require("blink")` there; it returns the same embedded API and
+does not need a separate `blink.so` file. The loadable `blink.so` client module
+is only for Lua scripts run outside blink. Installing the blink executable
 with `cargo install` does not install that separate module.
 
 ```lua
-fih.on("window_focused", function(event, ws)
-  fih.run("window balance")
+blink.on("window_focused", function(event, ws)
+  blink.run("window balance")
 end)
 
-fih.bind("alt - j", "window focus east")
+blink.bind("alt - j", "window focus east")
 ```
 
 ---
 
-## 2. Configuration from Lua (`fih.setup`)
+## 2. Configuration from Lua (`blink.setup`)
 
-`fih.setup{...}` declares the whole configuration from Lua, so `init.lua` can replace `fih.toml` entirely. The table mirrors the TOML sections one-for-one — `options`, `padding`, `swipe`, `decorations`, `restore`, `windows`, and top-level `default_workspaces`.
+`blink.setup{...}` declares the whole configuration from Lua, so `init.lua` can replace `blink.toml` entirely. The table mirrors the TOML sections one-for-one — `options`, `padding`, `swipe`, `decorations`, `restore`, `windows`, and top-level `default_workspaces`.
 
 ```lua
-fih.setup {
+blink.setup {
   default_workspaces = 3,
   options = {
     focus_follows_mouse = true,
@@ -66,11 +66,11 @@ fih.setup {
 
 Two equivalent ways to bind keys, both accepting the exact chord syntax of the TOML `[bindings]` table:
 
-- `fih.bind(chord, handler)` — the handler is a command string **or a Lua function** (function handlers receive a state snapshot; only `fih.bind` supports them).
-- a `bindings` sub-table inside `setup`, keyed by command with the chord as the value — a shorthand that desugars onto the same path as `fih.bind`:
+- `blink.bind(chord, handler)` — the handler is a command string **or a Lua function** (function handlers receive a state snapshot; only `blink.bind` supports them).
+- a `bindings` sub-table inside `setup`, keyed by command with the chord as the value — a shorthand that desugars onto the same path as `blink.bind`:
 
 ```lua
-fih.setup {
+blink.setup {
   bindings = {
     ["window focus east"] = "alt - l",
     ["quit"] = "ctrl + alt - q",
@@ -78,45 +78,45 @@ fih.setup {
 }
 ```
 
-### Reading the Active Configuration (`fih.config`)
+### Reading the Active Configuration (`blink.config`)
 
-The active configuration is exposed on `fih.config`, mirroring the `fih.setup` schema (`fih.config.options`, `fih.config.padding`, `fih.config.swipe`, `fih.config.decorations`, `fih.config.restore`, `fih.config.windows`, and `fih.config.default_workspaces`).
+The active configuration is exposed on `blink.config`, mirroring the `blink.setup` schema (`blink.config.options`, `blink.config.padding`, `blink.config.swipe`, `blink.config.decorations`, `blink.config.restore`, `blink.config.windows`, and `blink.config.default_workspaces`).
 
-- **Pre-populated with defaults:** Even before (or without) calling `fih.setup`, `fih.config` is populated with fih's built-in defaults (e.g., `fih.config.options.sliver_width == 5`, `fih.config.options.preset_column_widths`, etc.).
-- **Merged on `fih.setup`:** Calling `fih.setup{...}` merges your configuration table over the resolved defaults (and preserves any extra custom keys you include in the table).
-- **Read-only snapshot semantics:** `fih.config` is a plain Lua table for inspection by snippets and callbacks. Mutating fields on `fih.config` directly does **not** change the running window manager's settings unless you pass the modified table back to `fih.setup(fih.config)`.
+- **Pre-populated with defaults:** Even before (or without) calling `blink.setup`, `blink.config` is populated with blink's built-in defaults (e.g., `blink.config.options.sliver_width == 5`, `blink.config.options.preset_column_widths`, etc.).
+- **Merged on `blink.setup`:** Calling `blink.setup{...}` merges your configuration table over the resolved defaults (and preserves any extra custom keys you include in the table).
+- **Read-only snapshot semantics:** `blink.config` is a plain Lua table for inspection by snippets and callbacks. Mutating fields on `blink.config` directly does **not** change the running window manager's settings unless you pass the modified table back to `blink.setup(blink.config)`.
 
 ```lua
-fih.bind("alt - i", function()
-  local widths = fih.config.options.preset_column_widths
-  fih.flash("Configured sliver width: " .. tostring(fih.config.options.sliver_width))
+blink.bind("alt - i", function()
+  local widths = blink.config.options.preset_column_widths
+  blink.flash("Configured sliver width: " .. tostring(blink.config.options.sliver_width))
 end)
 ```
 
 ### Precedence & Reloading
 
-An `init.lua` disables the TOML entirely, whether or not it calls `fih.setup`. With `setup`, that table is the configuration; without it, the built-in defaults are used — never a `fih.toml` sitting next to the script. To keep using TOML, do not create a script.
+An `init.lua` disables the TOML entirely, whether or not it calls `blink.setup`. With `setup`, that table is the configuration; without it, the built-in defaults are used — never a `blink.toml` sitting next to the script. To keep using TOML, do not create a script.
 
 Editing and saving `init.lua` hot-reloads the whole configuration (including menubar and passthrough updates), just like editing the TOML file.
 
 **Notes:**
 - Float-valued options (`animation_speed`, border `width`/`opacity`, window `width`, …) should be written with a decimal point (`12.0`, not `12`).
-- A reload that *removes* a previous `fih.setup` call keeps the last config it produced rather than reverting to TOML.
-- With Nix modules, set `services.fih.config` to this `init.lua` (Lua source or a path). See [`nix/README.md`](nix/README.md).
+- A reload that *removes* a previous `blink.setup` call keeps the last config it produced rather than reverting to TOML.
+- With Nix modules, set `services.blink.config` to this `init.lua` (Lua source or a path). See [`nix/README.md`](nix/README.md).
 
 
 ---
 
-## 3. Event Handling (`fih.on`)
+## 3. Event Handling (`blink.on`)
 
-`fih.on` registers callback functions that execute when window-manager events occur.
+`blink.on` registers callback functions that execute when window-manager events occur.
 
 ### Registration Syntax
 
-`fih.on` accepts 2 or 3 arguments:
+`blink.on` accepts 2 or 3 arguments:
 
 ```lua
-fih.on(event_name, [filter,] handler)
+blink.on(event_name, [filter,] handler)
 ```
 
 - `event_name` (string): The event to listen for.
@@ -125,20 +125,20 @@ fih.on(event_name, [filter,] handler)
 
 ```lua
 -- Unfiltered handler:
-fih.on("window_focused", function(event, ws)
-  fih.log("Focused window: " .. tostring(event.window_id))
+blink.on("window_focused", function(event, ws)
+  blink.log("Focused window: " .. tostring(event.window_id))
 end)
 
 -- Filtered handler with table spec:
-fih.on("window_spawned", { bundle = "libreoffice" }, function(event, ws)
+blink.on("window_spawned", { bundle = "libreoffice" }, function(event, ws)
   if event.frame.width < 400 or event.frame.height < 400 then
     return ws:float(event.window_id)
   end
 end)
 
--- Filtered handler with fih.match:
-fih.on("window_spawned", fih.match{ app = "Ghostty" }, function(event, ws)
-  fih.log("Spawned Ghostty window")
+-- Filtered handler with blink.match:
+blink.on("window_spawned", blink.match{ app = "Ghostty" }, function(event, ws)
+  blink.log("Spawned Ghostty window")
 end)
 ```
 
@@ -146,7 +146,7 @@ end)
 
 | Event Name | Description | Event Payload Fields |
 | --- | --- | --- |
-| `window_spawned` | A window was fully spawned and initialized in fih | `type`, `window_id`, `pid`, `app_name`, `bundle_id`, `title`, `role`, `subrole`, `frame` (`{x, y, width, height}`), `floating`, `managed` |
+| `window_spawned` | A window was fully spawned and initialized in blink | `type`, `window_id`, `pid`, `app_name`, `bundle_id`, `title`, `role`, `subrole`, `frame` (`{x, y, width, height}`), `floating`, `managed` |
 | `window_focused` | A window gained focus | `type`, `window_id` |
 | `window_destroyed` | A window was closed / destroyed | `type`, `window_id` |
 | `window_moved` | A window was moved | `type`, `window_id` |
@@ -166,62 +166,62 @@ end)
 
 ## 4. Querying State
 
-Inside a `fih.on` handler or a `fih.bind` callback, the script can read the same state documents `fih query …` returns — no round trip, no `io.popen`:
+Inside a `blink.on` handler or a `blink.bind` callback, the script can read the same state documents `blink query …` returns — no round trip, no `io.popen`:
 
 ```lua
-fih.on("window_focused", function(event, ws)
-  for _, window in ipairs(fih.query_on_screen()) do  -- actually visible
-    fih.log(window.app_name .. ": " .. window.title)
+blink.on("window_focused", function(event, ws)
+  for _, window in ipairs(blink.query_on_screen()) do  -- actually visible
+    blink.log(window.app_name .. ": " .. window.title)
   end
 
-  local active = fih.query_active()
-  fih.flash("workspace " .. tostring(active.virtual_workspace_number))
+  local active = blink.query_active()
+  blink.flash("workspace " .. tostring(active.virtual_workspace_number))
 end)
 ```
 
 | Function | Returns |
 | --- | --- |
-| `fih.query(kind)` | the raw JSON string, `kind` defaulting to `"state"` |
-| `fih.query_json(kind)` | the same document, decoded into a table |
-| `fih.query_state()` | the complete state document |
-| `fih.query_active()` | the active display, workspace and focused window |
-| `fih.query_workspaces()` | the virtual workspace rows |
-| `fih.query_on_screen()` | the windows currently visible |
+| `blink.query(kind)` | the raw JSON string, `kind` defaulting to `"state"` |
+| `blink.query_json(kind)` | the same document, decoded into a table |
+| `blink.query_state()` | the complete state document |
+| `blink.query_active()` | the active display, workspace and focused window |
+| `blink.query_workspaces()` | the virtual workspace rows |
+| `blink.query_on_screen()` | the windows currently visible |
 
-These are spelled exactly as in the loadable client module (`require("fih")`, implemented in [`src/lua/client.rs`](src/lua/client.rs)), so a helper that reads state works unchanged in either host. The payloads are documented in [`QUERY_AND_SUBSCRIBE_FORMAT.md`](QUERY_AND_SUBSCRIBE_FORMAT.md).
+These are spelled exactly as in the loadable client module (`require("blink")`, implemented in [`src/lua/client.rs`](src/lua/client.rs)), so a helper that reads state works unchanged in either host. The payloads are documented in [`QUERY_AND_SUBSCRIBE_FORMAT.md`](QUERY_AND_SUBSCRIBE_FORMAT.md).
 
-To build the standalone loadable `fih.so` shared library for an external Lua interpreter (e.g. Lua 5.4 or LuaJIT):
+To build the standalone loadable `blink.so` shared library for an external Lua interpreter (e.g. Lua 5.4 or LuaJIT):
 
 ```sh
 cargo build --release --lib --no-default-features --features module,lua54
-ln -sf target/release/libfih.dylib fih.so
+ln -sf target/release/libblink.dylib blink.so
 ```
 
 State is gathered on demand and at most once per callback, so handlers that never query cost nothing extra. Outside a callback there is no window-manager state to read, so calling one of these at script top level raises an error; call them inside a handler or keybinding callback.
 
 ---
 
-## 5. Persistent State (`fih.state`)
+## 5. Persistent State (`blink.state`)
 
-A handler that wants to remember something — which window is the scratchpad, what was focused a moment ago, how many times something has happened — cannot keep it in a Lua global. Saving `init.lua` rebuilds the interpreter, and every global goes with it. `fih.state` is the store that survives reloads and daemon restarts.
+A handler that wants to remember something — which window is the scratchpad, what was focused a moment ago, how many times something has happened — cannot keep it in a Lua global. Saving `init.lua` rebuilds the interpreter, and every global goes with it. `blink.state` is the store that survives reloads and daemon restarts.
 
 ```lua
-fih.state.set("pads.term", 4213)     -- any JSON-shaped value
-fih.state.get("pads.term")           -- 4213, or nil
-fih.state.set("pads.term", nil)      -- nil removes the key
+blink.state.set("pads.term", 4213)     -- any JSON-shaped value
+blink.state.get("pads.term")           -- 4213, or nil
+blink.state.set("pads.term", nil)      -- nil removes the key
 
-fih.state.mutate("count", function(n) return (n or 0) + 1 end)
+blink.state.mutate("count", function(n) return (n or 0) + 1 end)
 ```
 
 | Function | Description |
 | --- | --- |
-| `fih.state.get(key)` | Returns the stored value, or `nil` |
-| `fih.state.set(key, value)` | Stores a value; passing `nil` removes the key |
-| `fih.state.mutate(key, fn)` | Passes the current value to `fn` and atomically stores what it returns |
+| `blink.state.get(key)` | Returns the stored value, or `nil` |
+| `blink.state.set(key, value)` | Stores a value; passing `nil` removes the key |
+| `blink.state.mutate(key, fn)` | Passes the current value to `fn` and atomically stores what it returns |
 
 Reach for `mutate` whenever the new value depends on the old one. It reads, runs your function, and stores the result only if the value is still what it read; if something else modified it first, `mutate` re-runs your function against the new value.
 
-Keys are plain strings; values can be strings, numbers, booleans, or JSON-shaped tables. The store is saved in `$XDG_STATE_HOME/fih/script-state.json`.
+Keys are plain strings; values can be strings, numbers, booleans, or JSON-shaped tables. The store is saved in `$XDG_STATE_HOME/blink/script-state.json`.
 
 ---
 
@@ -230,16 +230,16 @@ Keys are plain strings; values can be strings, numbers, booleans, or JSON-shaped
 Handlers are given a **window set** (`ws`): the whole layout — displays, workspaces, columns, and the windows in them — as a value you can transform. It is modeled on xmonad's `StackSet`, and it is *pure*: every operation returns a **new** window set rather than changing the one you were given, and nothing touches a real window until you **return** it.
 
 ```lua
-fih.bind("alt - h",       function(ws) return ws:focus(ws:west(ws:focused())) end)
-fih.bind("alt - shift-h", function(ws) return ws:swap(ws:focused(), ws:west(ws:focused())) end)
-fih.bind("alt - 3",       function(ws) return ws:view(3) end)
-fih.bind("alt - shift-3", function(ws) return ws:shift(ws:focused(), 3) end)
+blink.bind("alt - h",       function(ws) return ws:focus(ws:west(ws:focused())) end)
+blink.bind("alt - shift-h", function(ws) return ws:swap(ws:focused(), ws:west(ws:focused())) end)
+blink.bind("alt - 3",       function(ws) return ws:view(3) end)
+blink.bind("alt - shift-3", function(ws) return ws:shift(ws:focused(), 3) end)
 ```
 
 Because the window set is pure:
 
 ```lua
-fih.bind("alt - b", function(ws)
+blink.bind("alt - b", function(ws)
   local tidied = ws:width(ws:focused(), 0.6)   -- computed, not applied
   if #ws:columns() < 3 then
     return                                     -- returning nothing changes nothing
@@ -250,7 +250,7 @@ end)
 
 A handler that raises partway through changes nothing either, because it never returned anything. You can branch, compute candidate layouts, and return the chosen one.
 
-`fih.windows(fn)` is the same contract for use partway through a handler: it hands `fn` the window set and commits what it gives back.
+`blink.windows(fn)` is the same contract for use partway through a handler: it hands `fn` the window set and commits what it gives back.
 
 ### Reading Layout State
 
@@ -271,7 +271,7 @@ A handler that raises partway through changes nothing either, because it never r
 
 A window record contains `id`, `app_name`, `bundle_id`, `title`, `role`, `subrole`, `frame`, `floating`, `managed`, `visible` and `focused`.
 
-`fih.match{ app = …, bundle = …, title = …, role = …, subrole = …, floating = …, managed = … }` builds a compiled predicate; `app`, `bundle` and `title` are regular expressions, while `role` and `subrole` match exact strings.
+`blink.match{ app = …, bundle = …, title = …, role = …, subrole = …, floating = …, managed = … }` builds a compiled predicate; `app`, `bundle` and `title` are regular expressions, while `role` and `subrole` match exact strings.
 
 ### Transforming Layout State
 
@@ -346,7 +346,7 @@ function scratchpad.toggle(name)
 end
 
 -- Place a pad window the first time we see it
-fih.on("window_spawned", { bundle = "org.libreoffice.script" }, function(event, ws)
+blink.on("window_spawned", { bundle = "org.libreoffice.script" }, function(event, ws)
   if event.frame.width < 400 or event.frame.height < 400 then
     return ws:float(event.window_id)
   end

@@ -88,7 +88,7 @@ impl MenuBarVisibility {
 pub struct MenuBarPreferenceFile(PathBuf);
 
 pub fn load_menu_bar_preference(app: &mut bevy::app::App) {
-    if let Some(path) = xdg::BaseDirectories::with_prefix("fih").get_state_file("menu-bar.json") {
+    if let Some(path) = xdg::BaseDirectories::with_prefix("blink").get_state_file("menu-bar.json") {
         app.insert_resource(MenuBarVisibility::load(&path))
             .insert_resource(MenuBarPreferenceFile(path));
     }
@@ -152,7 +152,7 @@ struct MenuActionTargetIvars {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "FihMenuActionTarget"]
+    #[name = "BlinkMenuActionTarget"]
     #[ivars = MenuActionTargetIvars]
     #[derive(Debug)]
     struct MenuActionTarget;
@@ -215,15 +215,15 @@ define_class!(
             handle_accessibility_setup_action(AccessibilitySetupAction::ResetAndRetry);
         }
 
-        #[unsafe(method(quitFih:))]
-        fn quit_fih(&self, _: &NSMenuItem) {
+        #[unsafe(method(quitBlink:))]
+        fn quit_blink(&self, _: &NSMenuItem) {
             self.send_command(Command::Quit);
         }
 
     }
 );
 
-/// The file fih takes its configuration from: the TOML file, or the Lua
+/// The file blink takes its configuration from: the TOML file, or the Lua
 /// script when one is in charge.
 fn config_file() -> Option<PathBuf> {
     let toml = crate::config::CONFIGURATION_FILE.clone();
@@ -265,7 +265,7 @@ define_class!(
     /// small drawing of the screen split into that many columns.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "FihColumnPicker"]
+    #[name = "BlinkColumnPicker"]
     #[ivars = ColumnPickerIvars]
     struct ColumnPicker;
 
@@ -430,7 +430,7 @@ define_class!(
     /// since the menu bar image it is rendered into is a template.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "FihWorkspaceBadge"]
+    #[name = "BlinkWorkspaceBadge"]
     #[ivars = WorkspaceBadgeIvars]
     struct WorkspaceBadge;
 
@@ -512,12 +512,12 @@ impl WorkspaceBadge {
         this
     }
 }
-/// The `symbol` that selects the built-in fih mark; any other value names an
+/// The `symbol` that selects the built-in blink mark; any other value names an
 /// SF Symbol.
-pub(crate) const FIH_MARK_SYMBOL: &str = "fih";
-/// The fih mark, black on transparent: drawn as a template image, so only its
+pub(crate) const BLINK_MARK_SYMBOL: &str = "blink";
+/// The blink mark, black on transparent: drawn as a template image, so only its
 /// alpha matters and `AppKit` tints it for the menu bar.
-const FIH_MARK: &[u8] = include_bytes!("../assets/menubar-icon.png");
+const BLINK_MARK: &[u8] = include_bytes!("../assets/menubar-icon.png");
 
 pub struct MenuBarManager {
     mtm: MainThreadMarker,
@@ -596,10 +596,10 @@ impl MenuBarManager {
         let pane = permission_pane_name();
         self.menu.removeAllItems();
 
-        let status = self.add_item(&format!("fih — {pane} Required"), None);
+        let status = self.add_item(&format!("blink — {pane} Required"), None);
         status.setEnabled(false);
 
-        let hint = self.add_item("Grant access; fih will start automatically", None);
+        let hint = self.add_item("Grant access; blink will start automatically", None);
         hint.setEnabled(false);
 
         self.menu.addItem(&NSMenuItem::separatorItem(self.mtm));
@@ -617,7 +617,7 @@ impl MenuBarManager {
         );
 
         self.menu.addItem(&NSMenuItem::separatorItem(self.mtm));
-        self.add_item("Quit fih", Some(sel!(quitFih:)));
+        self.add_item("Quit blink", Some(sel!(quitBlink:)));
     }
 
     pub fn update(
@@ -661,7 +661,7 @@ impl MenuBarManager {
     ) {
         self.menu.removeAllItems();
 
-        let status = self.add_item("fih — Running", None);
+        let status = self.add_item("blink — Running", None);
         status.setEnabled(false);
         self.menu.addItem(&NSMenuItem::separatorItem(self.mtm));
 
@@ -707,7 +707,7 @@ impl MenuBarManager {
         self.add_item("Reset Widths", Some(sel!(resetWidths:)));
 
         self.menu.addItem(&NSMenuItem::separatorItem(self.mtm));
-        self.add_item("Quit fih", Some(sel!(quitFih:)));
+        self.add_item("Quit blink", Some(sel!(quitBlink:)));
         self.menu_workspaces = Some((
             virtual_index,
             workspaces.to_vec(),
@@ -977,7 +977,7 @@ impl MenuBarManager {
         // A button starts out at `NSNoImage`, which draws its (empty) title and
         // nothing else: the item goes blank without this.
         button.setImagePosition(NSCellImagePosition::ImageOnly);
-        button.setToolTip(Some(&NSString::from_str("fih window manager")));
+        button.setToolTip(Some(&NSString::from_str("blink window manager")));
         self.status_item.setLength(NSVariableStatusItemLength);
         true
     }
@@ -1101,8 +1101,8 @@ impl MenuBarManager {
 
     fn build_descriptor_symbol(&self, config: &Config) -> Option<Retained<NSImageView>> {
         let symbol = config.menubar_descriptor_symbol();
-        let image = if symbol == FIH_MARK_SYMBOL {
-            NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(FIH_MARK))
+        let image = if symbol == BLINK_MARK_SYMBOL {
+            NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(BLINK_MARK))
         } else {
             NSImage::imageWithSystemSymbolName_accessibilityDescription(
                 &NSString::from_str(&symbol),
@@ -1378,7 +1378,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "fih-menu-preference-{}-{stamp}.json",
+            "blink-menu-preference-{}-{stamp}.json",
             std::process::id()
         ));
         let hidden_path = path.clone();
@@ -1427,7 +1427,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("fih-menu-fallback-{stamp}.json"));
+        let path = std::env::temp_dir().join(format!("blink-menu-fallback-{stamp}.json"));
         assert!(!MenuBarVisibility::load(&path).enabled(&config));
         MenuBarVisibility {
             enabled: Some(true),
@@ -1449,7 +1449,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("fih-menu-loaded-{stamp}.json"));
+        let path = std::env::temp_dir().join(format!("blink-menu-loaded-{stamp}.json"));
         let original = "{ \"enabled\": false }\n";
         std::fs::write(&path, original).unwrap();
         let mut harness = TestHarness::new();

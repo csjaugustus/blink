@@ -1,9 +1,9 @@
 //! Conversions between window-manager types and Lua values.
 //!
 //! [`LuaEvent`] mirrors the marshallable subset of [`Event`]; its serde tag
-//! doubles as the `fih.on` event name, so the registered name, the `type`
+//! doubles as the `blink.on` event name, so the registered name, the `type`
 //! field on the table a handler receives, and the payload shape cannot drift
-//! apart. [`LuaEvent::NAMES`] lists every emittable name, letting `fih.on`
+//! apart. [`LuaEvent::NAMES`] lists every emittable name, letting `blink.on`
 //! reject a typo at registration time.
 //!
 //! [`TryFrom<&Event>`] is exhaustive, so a new [`Event`] variant is a compile
@@ -20,7 +20,7 @@ use crate::events::Event;
 use crate::platform::{Modifiers, Pid, WinID, WorkspaceId};
 
 /// The subset of [`Event`] that can be handed to Lua, with the payload each
-/// carries. The serde tag doubles as the `fih.on` event name.
+/// carries. The serde tag doubles as the `blink.on` event name.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LuaEvent {
@@ -259,6 +259,8 @@ impl TryFrom<&Event> for LuaEvent {
             | Event::WindowCreated { .. }
             | Event::Command { .. }
             | Event::KeybindPressed
+            | Event::PointKey { .. }
+            | Event::PointKeyUp { .. }
             | Event::StateQuery { .. }
             | Event::WindowSetQuery { .. }
             | Event::StateSubscribe { .. }
@@ -268,7 +270,7 @@ impl TryFrom<&Event> for LuaEvent {
 }
 
 impl LuaEvent {
-    /// Every name a script can register for with `fih.on`. Checked against
+    /// Every name a script can register for with `blink.on`. Checked against
     /// the variants by `every_emitted_name_is_registrable` below, so the two
     /// cannot drift.
     pub const NAMES: &'static [&'static str] = &[
@@ -323,7 +325,7 @@ impl LuaEvent {
         Self::NAMES.contains(&name)
     }
 
-    /// The `fih.on` event name for this variant (matching its serde `type` tag).
+    /// The `blink.on` event name for this variant (matching its serde `type` tag).
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Exit => "exit",
@@ -385,7 +387,7 @@ impl LuaEvent {
 }
 
 /// Marshals an already-extracted [`LuaEvent`] into `(name, table)` for dispatch
-/// to `fih.on` callbacks.
+/// to `blink.on` callbacks.
 pub fn event_table(lua: &Lua, event: &LuaEvent) -> Option<(String, Table)> {
     let table = lua.to_value(event).ok()?.as_table().cloned()?;
     Some((event.name().to_owned(), table))
@@ -507,7 +509,7 @@ mod tests {
             assert_eq!(event.name(), name, "LuaEvent::name drifted from serde tag");
             assert!(
                 LuaEvent::is_known(&name),
-                "{name} is emitted but rejected by fih.on"
+                "{name} is emitted but rejected by blink.on"
             );
             assert_ne!(LuaEvent::bit_for_name(&name), 0);
         }

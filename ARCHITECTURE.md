@@ -1,19 +1,19 @@
-# fih Architecture
+# blink Architecture
 
-This document provides a high-level overview of fih's architecture for contributors. fih is a macOS window manager built using the **Bevy Game Engine** and its **Entity Component System (ECS)**.
+This document provides a high-level overview of blink's architecture for contributors. blink is a macOS window manager built using the **Bevy Game Engine** and its **Entity Component System (ECS)**.
 
 ## 1. High-Level Overview
 
-fih manages macOS windows as a **sliding strip** (inspired by Niri and PaperWM). The core design philosophy is **Data-Driven/ECS**: instead of managing windows as complex objects with internal state, we represent the "World" as a collection of simple data components (Windows, Displays, Workspaces) that are processed by systems.
+blink manages macOS windows as a **sliding strip** (inspired by Niri and PaperWM). The core design philosophy is **Data-Driven/ECS**: instead of managing windows as complex objects with internal state, we represent the "World" as a collection of simple data components (Windows, Displays, Workspaces) that are processed by systems.
 
-The primary problem fih solves is providing a predictable, stable, and ergonomic tiling experience on macOS. By using Bevy's ECS, we gain:
+The primary problem blink solves is providing a predictable, stable, and ergonomic tiling experience on macOS. By using Bevy's ECS, we gain:
 - **Declarative Logic:** Systems react to changes in window properties (e.g., `Changed<Position>`).
 - **High Performance:** Parallel system execution and efficient change detection.
 - **Modularity:** Functionality is divided into decoupled plugins and systems.
 
 ## 2. The Bevy Bridge
 
-Bevy is typically used for games, so fih implements a custom bridge to interact with the macOS Window Server.
+Bevy is typically used for games, so blink implements a custom bridge to interact with the macOS Window Server.
 
 ### Event Ingestion (macOS -> ECS)
 1.  **Platform Layer:** `src/platform/` uses `objc2` and AppKit to interface with macOS. It runs a native event loop or hooks into OS notifications.
@@ -26,7 +26,7 @@ Bevy is typically used for games, so fih implements a custom bridge to interact 
 2.  **Commit Systems:** In the `PostUpdate` phase, specialized systems like `commit_window_position` and `commit_window_size` identify windows that need updating.
 3.  **FFI Calls:** These systems call methods on the `Window` trait object (implemented by `WindowOS` in `src/manager/windows.rs`), which performs the actual accessibility API calls to move or resize the physical macOS window.
 
-**Note:** All AppKit/Accessibility calls must happen on the **Main Thread**. fih ensures this by using `NonSend` resources and executing critical synchronization systems on the main thread.
+**Note:** All AppKit/Accessibility calls must happen on the **Main Thread**. blink ensures this by using `NonSend` resources and executing critical synchronization systems on the main thread.
 
 ### The Lua Worker (optional `lua` feature)
 
@@ -34,7 +34,7 @@ The embedded scripting runtime is the one deliberate exception to "everything in
 
 - **Main → worker:** `dispatch_lua_events` and `command_lua_handler` extract plain data (`LuaEvent`, `StateSnapshot`) out of the world and send it over an unbounded channel. Neither ever blocks.
 - **Worker → main:** `drain_lua_outbox` non-blockingly drains queued `Command`s and flash messages onto the command bus, one frame behind.
-- **The query round-trip:** `fih.query*` still reads the *live* world. The worker sends a request carrying a reply channel and blocks on it; `serve_lua_queries` answers it from `QueryStateParams` in `PreUpdate` (before the pump) and again in `PostUpdate`. Shutdown drops the request queue, which unblocks any waiting handler with an error rather than a hang.
+- **The query round-trip:** `blink.query*` still reads the *live* world. The worker sends a request carrying a reply channel and blocks on it; `serve_lua_queries` answers it from `QueryStateParams` in `PreUpdate` (before the pump) and again in `PostUpdate`. Shutdown drops the request queue, which unblocks any waiting handler with an error rather than a hang.
 
 This is what keeps `src/lua/runtime.rs` free of any `bevy` import: it reaches the world only through an `extract` callback, which on the main thread is a direct query and on the worker is that round-trip.
 
@@ -78,7 +78,7 @@ This is what keeps `src/lua/runtime.rs` free of any `bevy` import: it reaches th
 ### Resources
 - **`WindowManager`:** A wrapper for the global window management state and OS bridge.
 - **`Config`:** The current user configuration.
-- **`FihState`**: The durable snapshot of managed layout, display, native workspace, and virtual workspace state used for recovery after restarts.
+- **`BlinkState`**: The durable snapshot of managed layout, display, native workspace, and virtual workspace state used for recovery after restarts.
 - **`SessionRestore`**: A short-lived startup resource that keeps loaded state and restore timing active until the startup grace period expires.
 - **`MissionControlActive`:** A flag indicating if macOS Mission Control is visible (disabling tiling).
 - **`FocusFollowsMouse`:** Tracks which window should gain focus based on mouse position.
@@ -94,11 +94,11 @@ This is what keeps `src/lua/runtime.rs` free of any `bevy` import: it reaches th
 ## 6. Session Restore
 
 `src/ecs/state.rs` extracts and persists the restart snapshot. The state file is
-written atomically to `fih/state.json` in the XDG state directory
-(`~/.local/state/fih/state.json` on a default macOS setup) and is loaded
+written atomically to `blink/state.json` in the XDG state directory
+(`~/.local/state/blink/state.json` on a default macOS setup) and is loaded
 during Bevy app setup.
 
-`src/ecs/restore.rs` owns startup restore. It keeps the loaded `FihState`
+`src/ecs/restore.rs` owns startup restore. It keeps the loaded `BlinkState`
 alive in `SessionRestore` for the configured grace period so applications have
 time to reopen their windows. As windows arrive, `restore_window_state` builds a
 restore plan from the saved state and the currently managed ECS windows.
@@ -131,7 +131,7 @@ graph TD
     E -->|PostUpdate| G(commit_window_position)
     G -->|FFI Call| A
     H[CommandReader] -->|Unix Socket| C
-    S[FihState file] -->|Startup load| R(session restore)
+    S[BlinkState file] -->|Startup load| R(session restore)
     R -->|Rebuild saved strips| E
     E -->|Periodic / exit save| S
 ```

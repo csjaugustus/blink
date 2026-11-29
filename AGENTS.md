@@ -1,10 +1,10 @@
-# Agent Instructions: fih macOS Window Manager (Bevy-based)
+# Agent Instructions: blink macOS Window Manager (Bevy-based)
 
 This is a private, personal project. This document provides project-specific guidance for AI agents working on it. It builds upon the core philosophy and technical architecture of the codebase.
 
 ## 1. Bevy ECS Architecture & Patterns (Bevy First)
 
-fih is built on Bevy and strictly follows Data-Driven Design (ECS). **Always prioritize Bevy ECS rules over conventional Rust patterns**:
+blink is built on Bevy and strictly follows Data-Driven Design (ECS). **Always prioritize Bevy ECS rules over conventional Rust patterns**:
 *   Avoid traditional Object-Oriented patterns, abstract trait hierarchies, or "god structs" holding internal state machines.
 *   Model state as small, queryable Components and compose functionality through Systems and Observers.
 *   **Marker Components:** Use markers extensively for filtering and state tracking (e.g., `ActiveWorkspaceMarker`, `FocusedMarker`, `FreshMarker`, `Unmanaged`). Most markers are found in `src/ecs.rs` or `src/ecs/mod.rs`.
@@ -26,12 +26,12 @@ fih is built on Bevy and strictly follows Data-Driven Design (ECS). **Always pri
 ## 3. Layout & Workspace Logic
 
 *   **LayoutStrip:** The core layout data structure is `LayoutStrip` (in `src/ecs/layout.rs`). It manages columns, stacks, and tabs.
-*   **Virtual Workspaces:** fih manages virtual workspaces that map to macOS "Spaces". See `src/ecs/workspace.rs` for how window movement and workspace switching are handled.
+*   **Virtual Workspaces:** blink manages virtual workspaces that map to macOS "Spaces". See `src/ecs/workspace.rs` for how window movement and workspace switching are handled.
 *   **Coordinate Systems:** Be aware of the difference between Bevy's coordinate system (often Y-up) and macOS/AppKit (Y-down). Use the `Position` and `Size` abstractions to handle conversions.
 
 ## 4. Coding Standards & Idioms
 
-*   **Clippy:** fih enforces strict Clippy lints. Run `cargo clippy` before finalizing changes.
+*   **Clippy:** blink enforces strict Clippy lints. Run `cargo clippy` before finalizing changes.
 *   **Formatting:** All code must be formatted using `cargo fmt`.
 *   **Tracing:** Use the `tracing` crate for logging. Use `#[instrument(level = Level::DEBUG, skip_all, fields(...))]` for complex systems.
 *   **Error Handling:** Use the project's `Result` type and `Error` enum in `src/errors.rs`. Avoid `unwrap()` in systems; log errors or use `inspect_err`.
@@ -89,7 +89,7 @@ Before concluding a task, creating a commit, or presenting work as complete, age
    ```sh
    cargo clippy --all-targets -- -D warnings
    ```
-   fih enforces strict lints. Fix all warnings; do not leave warnings unaddressed.
+   blink enforces strict lints. Fix all warnings; do not leave warnings unaddressed.
 
 3. **Run All Tests:**
    ```sh

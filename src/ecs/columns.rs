@@ -103,7 +103,7 @@ pub struct ColumnChoicesFile(PathBuf);
 
 /// Loads the saved column choices, for the real app only.
 pub fn load_column_choices(app: &mut bevy::app::App) {
-    if let Some(path) = xdg::BaseDirectories::with_prefix("fih").get_state_file("columns.json") {
+    if let Some(path) = xdg::BaseDirectories::with_prefix("blink").get_state_file("columns.json") {
         app.insert_resource(ColumnChoices::load(&path))
             .insert_resource(ColumnChoicesFile(path));
     }
