@@ -826,3 +826,56 @@ fn a_window_brought_out_of_parking_moves_in_step_with_its_neighbours() {
     assert_focused!(h.world(), 4);
     assert!(!parked(h.world()), "window 4 came in");
 }
+
+/// Moves the real mouse to `at`, as the user would.
+fn mouse_to(h: &mut TestHarness, at: Origin) {
+    h.mock_state.set_cursor_position(at);
+    h.world().write_message::<Event>(Event::MouseMoved {
+        point: crate::manager::origin_to(at),
+        modifiers: Modifiers::empty(),
+    });
+    h.advance(Duration::from_millis(20));
+}
+
+/// A window remembers where the pointer rested on it, not where it last
+/// passed on its way out: moved off it to rest on its neighbour, the
+/// pointer comes back to its resting spot, not to the edge it left by.
+#[test]
+fn a_window_remembers_where_the_pointer_rested_not_where_it_left() {
+    let mut h = TestHarness::new()
+        .with_config(memory_config())
+        .with_windows(2);
+    h.run(vec![
+        Event::Command {
+            command: Command::PrintState,
+        },
+        focus(Direction::East),
+    ]);
+    assert_focused!(h.world(), 1);
+    let right = frame_of(h.world(), 1);
+    let rest = right.min + Origin::new(60, 90);
+    mouse_to(&mut h, rest);
+    h.advance(Duration::from_millis(400));
+
+    // Off to the left without stopping, across window 1's edge, to rest on
+    // window 0.
+    for step in 1..=8 {
+        mouse_to(&mut h, rest - Origin::new(12 * step, 0));
+    }
+    assert!(
+        !right.contains(h.mock_state.cursor_position()),
+        "off it now"
+    );
+    h.advance(Duration::from_millis(400));
+
+    // Over to window 0, where the pointer already is, and back.
+    h.run(vec![focus(Direction::West), focus(Direction::East)]);
+    assert_focused!(h.world(), 1);
+    let frame = frame_of(h.world(), 1);
+    let cursor = h.mock_state.cursor_position();
+    assert_eq!(
+        cursor,
+        frame.min + Origin::new(60, 90),
+        "back where it rested on {frame:?}"
+    );
+}

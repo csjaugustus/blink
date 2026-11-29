@@ -119,6 +119,7 @@ impl Plugin for FocusEventsPlugin {
         app.init_resource::<FocusHistory>();
         app.init_resource::<KeyboardIntent>();
         app.init_resource::<LastPointer>();
+        app.init_resource::<PointerRest>();
         app.init_resource::<PointerRide>();
         app.add_message::<PageHapticRequest>();
         app.add_systems(
@@ -126,17 +127,26 @@ impl Plugin for FocusEventsPlugin {
             (
                 detect_focus_rejection.in_set(super::UpdateSet::Events),
                 fix_window_size_on_focus.in_set(super::UpdateSet::Focus),
-                note_keybinds
-                    .in_set(super::UpdateSet::Events)
-                    .run_if(bevy::ecs::schedule::common_conditions::on_message::<Event>),
                 remember_pointer
                     .in_set(super::UpdateSet::Input)
                     .run_if(bevy::ecs::schedule::common_conditions::on_message::<InputEvent>),
+                remember_resting_pointer
+                    .in_set(super::UpdateSet::Input)
+                    .after(remember_pointer)
+                    .run_if(|rest: Res<PointerRest>| rest.0.is_some()),
                 autocenter_window_on_focus
                     .in_set(super::UpdateSet::Layout)
                     .after(super::layout::layout_strip_changed)
                     .before(super::layout::reshuffle_layout_strip),
             ),
+        );
+        // Before the command a key binding sends moves focus, so the focus
+        // it moves (and the window it leaves) is known to be the keyboard's.
+        app.add_systems(
+            bevy::app::PreUpdate,
+            note_keybinds
+                .in_set(super::PreUpdateSet::Demux)
+                .run_if(bevy::ecs::schedule::common_conditions::on_message::<Event>),
         );
         app.add_systems(
             PostUpdate,
@@ -773,19 +783,22 @@ fn at_rest(entity: Entity, windows: &WindowMotion, strips: &StripMotion) -> bool
             .all(|(_, moving, scrolling)| !moving && !scrolling)
 }
 
-/// Remembers where the user puts the pointer on the focused window, as they
-/// move the mouse over it.
-#[allow(clippy::too_many_arguments)]
+/// Where the pointer came to a stop after the user last moved the mouse,
+/// and when: once it has stayed put for [`REST`], that is where it rests.
+#[derive(Clone, Copy, Debug, Default, Resource)]
+pub struct PointerRest(Option<(Origin, Duration)>);
+
+/// How long the pointer has to stay put to count as resting somewhere, as
+/// opposed to passing over on its way elsewhere (out of a window, say).
+const REST: Duration = Duration::from_millis(250);
+
+/// Notes each real move of the mouse as where the pointer may come to rest.
 fn remember_pointer(
     mut input: MessageReader<InputEvent>,
-    focused: Query<Entity, With<FocusedMarker>>,
-    windows: Windows,
-    motion: WindowMotion,
-    strips: StripMotion,
-    memories: Query<&PointerMemory>,
+    clock: Res<Time>,
     config: Res<Config>,
     mut last: ResMut<LastPointer>,
-    mut commands: Commands,
+    mut rest: ResMut<PointerRest>,
 ) {
     let Some(point) = input
         .read()
@@ -803,20 +816,50 @@ fn remember_pointer(
         return;
     }
     last.0 = Some(point);
-    if !config.mouse_follows_focus() {
-        return;
+    if config.mouse_follows_focus() {
+        rest.0 = Some((point, clock.elapsed()));
     }
-    let Ok(entity) = focused.single() else {
+}
+
+/// Once the pointer has rested on a window of the active strip for
+/// [`REST`], remembers the spot for that window (focused or not), provided
+/// the window sits still there.
+#[allow(clippy::too_many_arguments)]
+fn remember_resting_pointer(
+    mut rest: ResMut<PointerRest>,
+    clock: Res<Time>,
+    windows: Windows,
+    workspaces: MouseFocusStrips,
+    motion: WindowMotion,
+    strips: StripMotion,
+    memories: Query<&PointerMemory>,
+    window_manager: Res<WindowManager>,
+    mut commands: Commands,
+) {
+    let Some((point, since)) = rest.0 else {
         return;
     };
-    if !at_rest(entity, &motion, &strips) {
+    if clock.elapsed().saturating_sub(since) < REST {
         return;
     }
-    if let Some(memory) = windows
-        .frame(entity)
-        .and_then(|frame| PointerMemory::of(point, frame))
-        && memories.get(entity).ok() != Some(&memory)
-    {
+    rest.0 = None;
+    // Somewhere else by now (a warp of blink's own): not where it rested.
+    if window_manager.cursor_position().map(origin_from) != Some(point) {
+        return;
+    }
+    let Some((entity, memory)) = workspaces
+        .iter()
+        .filter(|(_, _, _, active, _, _)| *active)
+        .flat_map(|(strip, _, _, _, _, _)| strip.all_windows())
+        .find_map(|entity| {
+            let memory = PointerMemory::of(point, windows.frame(entity)?)?;
+            Some((entity, memory))
+        })
+    else {
+        return;
+    };
+    if at_rest(entity, &motion, &strips) && memories.get(entity).ok() != Some(&memory) {
+        debug!("remembering the pointer on {entity}: {memory:?}");
         commands.entity(entity).try_insert(memory);
     }
 }

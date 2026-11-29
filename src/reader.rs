@@ -76,6 +76,11 @@ impl CommandReader {
         match value {
             // Fire-and-forget: no reply is sent for this request.
             Request::Command(command) => {
+                // A command from `blink send-cmd` is almost always a hotkey
+                // of another tool's (skhd, Raycast, Alfred): the keyboard's
+                // doing, as a binding of blink's own would be, so the focus
+                // it moves brings the pointer along.
+                send(&events, Event::KeybindPressed);
                 send(&events, Event::Command { command });
             }
             Request::WindowSetApply(ops) => {
