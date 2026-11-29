@@ -12,6 +12,7 @@ const DEFAULT_NUDGE: i32 = 10;
 const DEFAULT_DIM: f64 = 0.0;
 const DEFAULT_TAP_TIMEOUT_MS: u64 = 300;
 const DEFAULT_HINT_CHARACTERS: &str = "asdfghjkl";
+const DEFAULT_GRID_KEYS: &str = "rtyfghvbn";
 
 /// The modifier whose tap on its own starts point mode.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -56,9 +57,9 @@ pub struct PointModeOptions {
     pub dim: Option<f64>,
     /// How far a tapped arrow key moves the pointer, in points. Default: 10.
     pub nudge: Option<i32>,
-    /// Whether a second letter picks a spot within the first one's cell (a
-    /// two-letter jump). Default: true.
-    pub subgrid: Option<bool>,
+    /// The recursive grid's keys, one per cell of its 3 × 3, row by row, as
+    /// Neru's `recursive_grid.keys`. Default: `rtyfghvbn`.
+    pub grid_keys: Option<String>,
     /// What shows first: `hints` or `grid`. Default: hints.
     pub overlay: Option<PointOverlay>,
     /// The letters hint labels are made of, as Neru's `hint_characters`.
@@ -83,8 +84,22 @@ impl PointModeOptions {
         self.show_grid.unwrap_or(true)
     }
 
-    pub fn subgrid(&self) -> bool {
-        self.subgrid.unwrap_or(true)
+    pub fn grid_keys(&self) -> Vec<char> {
+        let keys: Vec<char> = self
+            .grid_keys
+            .as_deref()
+            .unwrap_or(DEFAULT_GRID_KEYS)
+            .chars()
+            .map(|c| c.to_ascii_lowercase())
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        // Nine different keys, or the default.
+        let distinct = keys.iter().enumerate().all(|(i, c)| !keys[..i].contains(c));
+        if keys.len() == 9 && distinct {
+            keys
+        } else {
+            DEFAULT_GRID_KEYS.chars().collect()
+        }
     }
 
     pub fn overlay(&self) -> PointOverlay {
@@ -167,6 +182,7 @@ impl PointKeys {
     }
 
     /// Cells down.
+    #[cfg(test)]
     pub fn rows(&self) -> usize {
         self.cells.len().checked_div(self.cols).unwrap_or(0)
     }
@@ -242,7 +258,7 @@ mod tests {
         // Parsed against the layout-independent keymap: the live one goes
         // through TIS, which aborts off the main thread.
         let inner = crate::config::InnerConfig::parse_config_with_virtual_keys(
-            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\nsubgrid = false\noverlay = \"grid\"\n",
+            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\ngrid_keys = \"qweasdzxc\"\noverlay = \"grid\"\n",
             &[],
         )
         .unwrap();
@@ -258,7 +274,10 @@ mod tests {
         assert_eq!(config.point_mode_keys().cells.len(), 30);
         assert!(!config.point_mode_show_grid());
         assert_eq!(config.point_mode_dim(), 0.5);
-        assert!(!config.point_mode_subgrid());
+        assert_eq!(
+            config.point_mode_grid_keys(),
+            "qweasdzxc".chars().collect::<Vec<_>>()
+        );
         assert_eq!(config.point_mode_overlay(), PointOverlay::Grid);
 
         let bare = crate::config::Config::try_from("").unwrap();
@@ -269,7 +288,10 @@ mod tests {
         );
         assert_eq!(bare.point_mode_nudge(), 10);
         assert!(bare.point_mode_show_grid());
-        assert!(bare.point_mode_subgrid());
+        assert_eq!(
+            bare.point_mode_grid_keys(),
+            "rtyfghvbn".chars().collect::<Vec<_>>()
+        );
         assert_eq!(bare.point_mode_overlay(), PointOverlay::Hints);
         assert_eq!(bare.point_mode_dim(), DEFAULT_DIM);
     }

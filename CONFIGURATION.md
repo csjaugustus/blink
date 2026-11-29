@@ -275,22 +275,20 @@ of what is typed so far. A window with nothing to label (a game, a canvas)
 shows the grid instead. Moving focus to another window while hints show
 (⌃⌥-arrow, say) brings up that window's hints once it is in place.
 
-**Grid**: the display cut into one cell per key of the keyboard's three letter
-rows:
+**Grid**: a recursive grid, as in Neru. The display is cut 3 × 3, one cell
+per key of a 3 × 3 block of keys under the right hand (`grid_keys`):
 
 ```
-q w e r t y u i o p
-a s d f g h j k l ;
-z x c v b n m , . /
+r t y
+f g h
+v b n
 ```
 
-- Jumps take two letters. The first jumps the pointer to the middle of its
-  cell, and the cell splits into a finer grid of its own, one sub-cell per
-  key, cut as close to square as it goes. The second letter jumps to its
-  sub-cell, whose letter lights up turquoise until the pointer moves off that
-  spot. Escape after the first letter backs out of it; an arrow key fine-tunes
-  from there instead. Point mode stays on, so you can jump again. With
-  `subgrid = false`, every letter is a jump of its own to its cell's middle.
+A key narrows the grid to its cell, cut 3 × 3 again with the same keys, and
+takes the pointer to the cell's middle; a turquoise outline shows where the
+grid is. Three or four keys get the pointer onto anything; it stops narrowing
+once cells would be under 6 points. Backspace widens it back a step.
+
 - The arrow keys move the pointer anywhere on the display. A tap moves it
   `nudge` points (10 by default). Held, it glides, gently gathering speed up
   to a cap, and stops the moment you let go. Hold two at once to glide
@@ -315,11 +313,11 @@ Everything is optional; these are the defaults:
 [point_mode]
 trigger = "lcmd"          # or "rcmd", or "none" to use a binding instead
 tap_timeout_ms = 300      # release within this long for it to count as a tap
-rows = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"]  # any rows of equal length
+rows = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"]  # the keys point mode listens to
 show_grid = true          # false: no lines or letters, just the edge glow
 dim = 0.0                 # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
-subgrid = true            # false: one letter per jump, to its cell's middle
+grid_keys = "rtyfghvbn"   # the recursive grid's 3 x 3, row by row
 overlay = "hints"         # or "grid": which shows first
 hint_characters = "asdfghjkl"  # the letters hint labels are made of
 ```

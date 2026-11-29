@@ -48,15 +48,7 @@ hand on keyboard, no want touch mouse? tap left ⌘ alone
 
 first see little label on every button and link of window, type label, pointer go there. tab = grid instead (window with no label get grid by itself)
 
-screen edge glow a little, faint grey grid show, one letter per box, same as keyboard:
-
-```
-q w e r t y u i o p
-a s d f g h j k l ;
-z x c v b n m , . /
-```
-
-press letter, pointer jump to that box, letter light up till pointer move. arrow key move pointer anywhere, hold arrow go faster
+grid: screen cut in 3 x 3, one box per key of r t y / f g h / v b n. press key, pointer go middle of that box, box cut 3 x 3 again. few keys, pointer on anything. backspace = go back out. arrow key move pointer anywhere, hold arrow go faster
 
 space = click, ⌘ space = right click, esc = done
 

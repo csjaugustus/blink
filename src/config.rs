@@ -1018,13 +1018,12 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// Whether point mode jumps take a second letter, for a spot within the
-    /// first one's cell.
-    pub fn point_mode_subgrid(&self) -> bool {
-        self.inner()
-            .point_mode
-            .as_ref()
-            .is_none_or(point_mode::PointModeOptions::subgrid)
+    /// Point mode's recursive grid keys, one per cell, row by row.
+    pub fn point_mode_grid_keys(&self) -> Vec<char> {
+        self.inner().point_mode.as_ref().map_or_else(
+            || point_mode::PointModeOptions::default().grid_keys(),
+            point_mode::PointModeOptions::grid_keys,
+        )
     }
 
     /// Whether point mode draws its grid.
