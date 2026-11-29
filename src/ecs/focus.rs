@@ -119,7 +119,7 @@ impl Plugin for FocusEventsPlugin {
         app.init_resource::<FocusHistory>();
         app.init_resource::<KeyboardIntent>();
         app.init_resource::<LastPointer>();
-        app.init_resource::<PointerReturn>();
+        app.init_resource::<PointerRide>();
         app.add_message::<PageHapticRequest>();
         app.add_systems(
             Update,
@@ -152,10 +152,10 @@ impl Plugin for FocusEventsPlugin {
                     ),
                 clear_pending_focus_layout.in_set(super::PostUpdateSet::Bookkeeping),
                 mouse_follows_focus.in_set(super::PostUpdateSet::Ui),
-                finish_pointer_return
+                ride_pointer
                     .in_set(super::PostUpdateSet::Ui)
                     .after(mouse_follows_focus)
-                    .run_if(|pending: Res<PointerReturn>| pending.0.is_some()),
+                    .run_if(|ride: Res<PointerRide>| ride.0.is_some()),
                 recover_lost_focus
                     .in_set(super::PostUpdateSet::Bookkeeping)
                     .run_if(on_timer(Duration::from_millis(
@@ -548,11 +548,10 @@ fn mouse_follows_focus(
     window_manager: Res<WindowManager>,
     displays: Query<&Display>,
     workspaces: MouseFocusStrips,
-    restored: Query<&RestoreFocusMarker>,
     memories: Query<&PointerMemory>,
     keyboard: KeyboardNavigation,
     mut last: ResMut<LastPointer>,
-    mut pending: ResMut<PointerReturn>,
+    mut ride: ResMut<PointerRide>,
 ) {
     let entity = *focused;
     // Only focus moved from the keyboard brings the pointer along: closing a
@@ -590,67 +589,47 @@ fn mouse_follows_focus(
         && !pointer_on_window
         && !global_state.skip_reshuffle()
         && global_state.ffm_flag().is_none_or(|id| id != window.id())
-        && let Some(frame) = windows.moving_frame(entity)
-        && let Some((_, child, _, _, position, reposition)) = workspaces
+        && let Some(frame) = windows.frame(entity)
+        && let Some((_, child, _, _, _, _)) = workspaces
             .into_iter()
             .find(|(strip, _, _, _, _, _)| strip.contains(entity))
         && let Ok(display) = displays.get(child.parent())
     {
-        // Project the window's slot onto the strip destination when the window
-        // does not carry its own auto-center target (workspace restore or
-        // auto-center disabled), since the strip moves before its members are
-        // laid out on a following tick.
-        let frame = if (restored.iter().any(|marker| marker.entity == entity)
-            || !config.auto_center())
-            && let Some(layout) = windows.layout_position(entity)
-        {
-            let origin = layout.0 + reposition.map_or(position.0, |target| target.0);
-            IRect::from_corners(origin, origin + frame.size())
-        } else {
-            frame
-        };
-        // A window off screen is about to slide into view; aim at where it
-        // will be, not at the sliver showing now.
-        let frame = settle_into_view(frame, display.bounds());
-        let visible = display.bounds().intersect(frame);
-        if visible.size().length_squared() > 5000 {
-            // Back to where the pointer last was on this window, fitted to
-            // its size now; a window it has never been on gets its middle.
-            let origin = memories.get(entity).map_or_else(
-                |_| visible.center(),
-                |memory| land_on(memory.recall(frame), visible),
-            );
-            debug!("moving the pointer to {} {origin}", window.id());
-            window_manager.warp_mouse(origin);
-            last.0 = Some(origin);
-            // Aimed at where the window is headed; once it is there, put the
-            // pointer exactly in place (see `finish_pointer_return`).
-            pending.0 = Some(PendingReturn {
-                entity,
-                warped_to: origin,
-                frame: None,
-                since: keyboard.clock.elapsed(),
-            });
-        }
+        // To the window's spot where the window is now; from there the
+        // pointer rides along with it as it slides into place (see
+        // `ride_pointer`), rather than jumping ahead and correcting later.
+        let display = display.bounds();
+        let origin = ride_target(memories.get(entity).ok(), frame, display);
+        debug!("moving the pointer to {} {origin}", window.id());
+        window_manager.warp_mouse(origin);
+        last.0 = Some(origin);
+        ride.0 = Some(Ride {
+            entity,
+            display,
+            warped_to: origin,
+            frame: None,
+            since: keyboard.clock.elapsed(),
+        });
     }
 }
 
-/// Where `frame` comes to rest once the strip slides it into `viewport`: just
-/// far enough to be fully visible, flush with the edge it came in from, the
-/// way focusing a window off screen brings it into view. A window wider than
-/// the viewport lines up with its left edge.
-pub(crate) fn settle_into_view(frame: IRect, viewport: IRect) -> IRect {
-    let shift = if frame.width() >= viewport.width() || frame.min.x < viewport.min.x {
-        viewport.min.x - frame.min.x
-    } else if frame.max.x > viewport.max.x {
-        viewport.max.x - frame.max.x
-    } else {
-        0
+/// Where the pointer goes on a window now at `frame` on `display`: its
+/// remembered spot (see [`PointerMemory`]), or for a window it has never
+/// been on, the middle of the part on screen. While the window is (all but)
+/// off screen, the pointer waits at the display's edge, level with the spot,
+/// to be picked up as the window slides in.
+pub(crate) fn ride_target(memory: Option<&PointerMemory>, frame: IRect, display: IRect) -> Origin {
+    /// Less of the window than this on screen, either way, and it is not
+    /// there yet.
+    const ROOM: i32 = 40;
+    let visible = display.intersect(frame);
+    let on_screen = visible.width() > ROOM && visible.height() > ROOM;
+    let spot = match memory {
+        Some(memory) => memory.recall(frame),
+        None if on_screen => visible.center(),
+        None => frame.center(),
     };
-    IRect::from_corners(
-        frame.min + Origin::new(shift, 0),
-        frame.max + Origin::new(shift, 0),
-    )
+    land_on(spot, if on_screen { visible } else { display })
 }
 
 /// Where the pointer last rested on a window: its offset from the window's
@@ -871,75 +850,71 @@ fn remember_pointer_on_leaving(
     }
 }
 
-/// A pointer sent to a window that was still on its way.
+/// A pointer riding along with the window keyboard focus sent it to, as
+/// the window slides into place.
 #[derive(Clone, Copy, Debug)]
-pub struct PendingReturn {
+pub struct Ride {
     entity: Entity,
-    /// Where the pointer was sent.
+    /// The display the window is on.
+    display: IRect,
+    /// Where blink last put the pointer.
     warped_to: Origin,
-    /// The window's frame as last seen at rest: it has to hold still for
-    /// two frames running before the pointer is put in place.
+    /// The window's frame as last seen at rest: once it holds still for two
+    /// frames running, the ride is over.
     frame: Option<IRect>,
     since: Duration,
 }
 
 #[derive(Debug, Default, Resource)]
-pub struct PointerReturn(Option<PendingReturn>);
+pub struct PointerRide(Option<Ride>);
 
-/// How long a pointer return waits for its window to settle.
-const POINTER_RETURN_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a pointer rides along at most.
+const RIDE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Puts the pointer exactly where it belongs on the window keyboard focus
-/// sent it to, once that window has come to rest: the first warp could only
-/// aim at where the window was headed. Leaves it alone if the user has moved
-/// the mouse since, or focus has moved on.
+/// Keeps the pointer on its spot of the window keyboard focus sent it to,
+/// frame by frame, as the window slides (or the strip scrolls) into place,
+/// so it travels with the window instead of jumping ahead of it. Lets go
+/// once the window is still, the user moves the mouse, or focus moves on.
 #[allow(clippy::too_many_arguments)]
-fn finish_pointer_return(
-    mut pending: ResMut<PointerReturn>,
+fn ride_pointer(
+    mut ride: ResMut<PointerRide>,
     focused: Query<Entity, With<FocusedMarker>>,
     windows: Windows,
     motion: WindowMotion,
     strips: StripMotion,
     memories: Query<&PointerMemory>,
-    active_display: ActiveDisplay,
     window_manager: Res<WindowManager>,
     clock: Res<Time>,
     mut last: ResMut<LastPointer>,
 ) {
-    let Some(mut task) = pending.0 else {
+    let Some(mut current) = ride.0 else {
         return;
     };
     let cursor = window_manager.cursor_position().map(origin_from);
-    if clock.elapsed().saturating_sub(task.since) > POINTER_RETURN_TIMEOUT
-        || cursor != Some(task.warped_to)
-        || focused.single().ok() != Some(task.entity)
-    {
-        pending.0 = None;
-        return;
-    }
-    let frame = windows.frame(task.entity);
-    if !at_rest(task.entity, &motion, &strips) || frame.is_none() || frame != task.frame {
-        // Not still yet, or not for long enough.
-        task.frame = frame.filter(|_| at_rest(task.entity, &motion, &strips));
-        pending.0 = Some(task);
-        return;
-    }
-    pending.0 = None;
-    let Some(frame) = frame else {
+    let Some(frame) = windows.frame(current.entity) else {
+        ride.0 = None;
         return;
     };
-    let visible = active_display.bounds().intersect(frame);
-    if visible.is_empty() {
+    if clock.elapsed().saturating_sub(current.since) > RIDE_TIMEOUT
+        || cursor != Some(current.warped_to)
+        || focused.single().ok() != Some(current.entity)
+    {
+        ride.0 = None;
         return;
     }
-    let target = memories.get(task.entity).map_or_else(
-        |_| visible.center(),
-        |memory| land_on(memory.recall(frame), visible),
-    );
-    if Some(target) != cursor {
-        debug!("settling the pointer on {} at {target}", task.entity);
+    let target = ride_target(memories.get(current.entity).ok(), frame, current.display);
+    if target != current.warped_to {
+        trace!("riding the pointer on {} to {target}", current.entity);
         window_manager.warp_mouse(target);
         last.0 = Some(target);
+        current.warped_to = target;
+    }
+    let still = at_rest(current.entity, &motion, &strips);
+    if still && current.frame == Some(frame) {
+        ride.0 = None;
+    } else {
+        current.frame = still.then_some(frame);
+        ride.0 = Some(current);
     }
 }
 
@@ -1385,6 +1360,26 @@ mod pointer_memory_tests {
     }
 
     #[test]
+    fn the_pointer_rides_with_a_window_sliding_in() {
+        use super::ride_target;
+        let display = IRect::new(0, 0, 2000, 1000);
+        let memory = PointerMemory::of(Origin::new(100, 300), IRect::new(0, 0, 800, 1000));
+        let memory = memory.as_ref();
+        // Off screen to the right: waiting at the right edge, level with the
+        // spot.
+        let off = IRect::new(2400, 0, 3200, 1000);
+        assert_eq!(ride_target(memory, off, display), Origin::new(1999, 300));
+        // Half way in: on the part showing, as near the spot as it can be.
+        let half = IRect::new(1800, 0, 2600, 1000);
+        assert_eq!(ride_target(memory, half, display), Origin::new(1900, 300));
+        // In place: on the spot.
+        let home = IRect::new(1200, 0, 2000, 1000);
+        assert_eq!(ride_target(memory, home, display), Origin::new(1300, 300));
+        // Never been on it: the middle of what shows.
+        assert_eq!(ride_target(None, half, display), Origin::new(1900, 500));
+    }
+
+    #[test]
     fn landing_stays_on_the_visible_part() {
         let visible = IRect::new(1800, 0, 2000, 1000);
         assert_eq!(
@@ -1396,30 +1391,5 @@ mod pointer_memory_tests {
             Origin::new(1900, 500)
         );
         assert_eq!(land_on(Origin::new(0, -20), visible), Origin::new(1801, 1));
-    }
-}
-
-#[cfg(test)]
-mod settle_tests {
-    use bevy::math::IRect;
-
-    #[test]
-    fn a_window_off_screen_settles_flush_with_the_edge_it_comes_from() {
-        let screen = IRect::new(0, 0, 2000, 1000);
-        // Off to the right: comes in flush with the right edge.
-        assert_eq!(
-            super::settle_into_view(IRect::new(2500, 0, 3500, 1000), screen),
-            IRect::new(1000, 0, 2000, 1000)
-        );
-        // Off to the left: flush with the left edge.
-        assert_eq!(
-            super::settle_into_view(IRect::new(-1500, 0, -500, 1000), screen),
-            IRect::new(0, 0, 1000, 1000)
-        );
-        // Already in view: stays put.
-        assert_eq!(
-            super::settle_into_view(IRect::new(500, 0, 1500, 1000), screen),
-            IRect::new(500, 0, 1500, 1000)
-        );
     }
 }

@@ -692,3 +692,73 @@ fn every_window_keeps_its_spot_through_scrolling_and_jumping_about() {
         );
     }
 }
+
+/// The frame the strip has a window at, as the pointer sees it.
+fn placed_frame(
+    world: &mut bevy::ecs::world::World,
+    id: crate::platform::WinID,
+) -> bevy::math::IRect {
+    let entity = find_window_entity(id, world);
+    let origin = world.get::<crate::ecs::Position>(entity).unwrap().0;
+    let size = world.get::<crate::ecs::Bounds>(entity).unwrap().0;
+    bevy::math::IRect::from_corners(origin, origin + size)
+}
+
+/// A window keyboard focus brings in from off screen carries the pointer in
+/// with it: on every frame of the slide the pointer is on the window's spot
+/// (or at the edge, waiting for it), never jumping ahead and back.
+#[test]
+fn the_pointer_rides_in_with_a_window_sliding_into_view() {
+    let mut h = TestHarness::new()
+        .with_config(memory_config())
+        .with_windows(5);
+    h.run(vec![Event::Command {
+        command: Command::PrintState,
+    }]);
+    // Give window 4 a memory: visit it, put the pointer somewhere, go back.
+    h.run(vec![focus(Direction::Last)]);
+    h.advance(Duration::from_millis(1500));
+    let spot = Origin::new(60, 500);
+    let at = placed_frame(h.world(), 4).min + spot;
+    h.mock_state.set_cursor_position(at);
+    h.world().write_message::<Event>(Event::MouseMoved {
+        point: crate::manager::origin_to(at),
+        modifiers: Modifiers::empty(),
+    });
+    h.advance(Duration::from_millis(50));
+    h.run(vec![focus(Direction::First)]);
+    h.advance(Duration::from_millis(1500));
+    assert!(
+        placed_frame(h.world(), 4).min.x >= TEST_DISPLAY_WIDTH - 10,
+        "window 4 is off screen, but for the sliver at the edge"
+    );
+
+    h.world().write_message::<Event>(Event::KeybindPressed);
+    h.world().write_message::<Event>(focus(Direction::Last));
+    let display = bevy::math::IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT);
+    let memory = {
+        let entity = find_window_entity(4, h.world());
+        *h.world()
+            .get::<crate::ecs::focus::PointerMemory>(entity)
+            .unwrap()
+    };
+    let mut path = Vec::new();
+    for _ in 0..60 {
+        h.advance(Duration::from_millis(20));
+        let frame = placed_frame(h.world(), 4);
+        let cursor = h.mock_state.cursor_position();
+        path.push(cursor.x);
+        assert_eq!(
+            cursor,
+            crate::ecs::focus::ride_target(Some(&memory), frame, display),
+            "the pointer keeps to window 4 at {frame:?} as it slides"
+        );
+    }
+    assert_focused!(h.world(), 4);
+    assert!(
+        path.windows(2).all(|pair| pair[1] <= pair[0]),
+        "it only ever moves the way the window does: {path:?}"
+    );
+    let frame = placed_frame(h.world(), 4);
+    assert_eq!(h.mock_state.cursor_position(), frame.min + spot);
+}
