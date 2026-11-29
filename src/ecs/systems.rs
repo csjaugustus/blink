@@ -1172,15 +1172,45 @@ fn padded_frame(window: &Window) -> objc2_foundation::NSRect {
 
 #[instrument(level = Level::TRACE, skip_all)]
 pub(super) fn commit_window_position(
-    mut moved_windows: Populated<(&mut Window, &Position), Changed<Position>>,
+    mut moved_windows: Populated<(Entity, &mut Window, &Position), Changed<Position>>,
+    active_display: ActiveDisplay,
 ) {
-    // `par_iter_mut` runs on `ComputeTaskPool` worker threads, which have no
-    // `CFRunLoop` of their own to drain thread-local autorelease pools.
-    moved_windows
-        .par_iter_mut()
-        .for_each(|(mut window, position)| {
-            objc2::rc::autoreleasepool(|_| window.reposition(position.0));
-        });
+    // Windows coming into view are sent first, and the rest only once those
+    // are in place. A window parked off screen belongs to an app macOS may
+    // have let idle, so it can be slow to answer; sent together, its
+    // neighbours would clear out ahead of it and leave the desktop showing
+    // where it is about to be. This way it lands over them for an instant
+    // instead, before they move on.
+    let bounds = active_display.bounds();
+    let entering: bevy::ecs::entity::EntityHashSet = moved_windows
+        .iter()
+        .filter(|(_, window, position)| enters_view(window.frame(), position.0, bounds))
+        .map(|(entity, _, _)| entity)
+        .collect();
+    for first in [true, false] {
+        if first && entering.is_empty() {
+            continue;
+        }
+        // `par_iter_mut` runs on `ComputeTaskPool` worker threads, which have
+        // no `CFRunLoop` of their own to drain thread-local autorelease pools.
+        moved_windows
+            .par_iter_mut()
+            .for_each(|(entity, mut window, position)| {
+                if entering.contains(&entity) == first {
+                    objc2::rc::autoreleasepool(|_| window.reposition(position.0));
+                }
+            });
+    }
+}
+
+/// Whether a window moving from `from` to `to` comes into view on a display
+/// at `bounds`: no more than a sliver of it shows now, and more will.
+pub(crate) fn enters_view(from: IRect, to: crate::manager::Origin, bounds: IRect) -> bool {
+    /// At most this much of a window showing is a parked sliver.
+    const SLIVER: i32 = 20;
+    let shown = |frame: IRect| bounds.intersect(frame).width().max(0);
+    let landing = IRect::from_corners(to, to + from.size());
+    shown(from) <= SLIVER && shown(landing) > SLIVER
 }
 
 #[instrument(level = Level::TRACE, skip_all)]
@@ -1798,5 +1828,43 @@ mod spring_tests {
             }
         }
         panic!("never arrived; at {at}");
+    }
+}
+
+#[cfg(test)]
+mod enters_view_tests {
+    use bevy::math::IRect;
+
+    use super::enters_view;
+    use crate::manager::Origin;
+
+    const SCREEN: IRect = IRect {
+        min: Origin::new(0, 0),
+        max: Origin::new(1000, 800),
+    };
+
+    #[test]
+    fn a_parked_window_sliding_in_enters() {
+        // Parked with a 5 point sliver showing at the right edge.
+        let parked = IRect::new(995, 100, 1395, 700);
+        assert!(enters_view(parked, Origin::new(600, 0), SCREEN));
+        // Parked off the left edge.
+        let left = IRect::new(-395, 100, 5, 700);
+        assert!(enters_view(left, Origin::new(0, 0), SCREEN));
+    }
+
+    #[test]
+    fn moves_on_screen_or_off_it_do_not() {
+        let shown = IRect::new(200, 0, 600, 800);
+        assert!(
+            !enters_view(shown, Origin::new(-200, 0), SCREEN),
+            "sliding along"
+        );
+        assert!(!enters_view(shown, Origin::new(995, 0), SCREEN), "parking");
+        let parked = IRect::new(995, 100, 1395, 700);
+        assert!(
+            !enters_view(parked, Origin::new(990, 0), SCREEN),
+            "still a sliver"
+        );
     }
 }
