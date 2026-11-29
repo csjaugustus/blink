@@ -42,6 +42,9 @@ pub struct PointModeOptions {
     pub dim: Option<f64>,
     /// How far a tapped arrow key moves the pointer, in points. Default: 10.
     pub nudge: Option<i32>,
+    /// Whether a second letter picks a spot within the first one's cell (a
+    /// two-letter jump). Default: true.
+    pub subgrid: Option<bool>,
 }
 
 impl PointModeOptions {
@@ -59,6 +62,10 @@ impl PointModeOptions {
 
     pub fn show_grid(&self) -> bool {
         self.show_grid.unwrap_or(true)
+    }
+
+    pub fn subgrid(&self) -> bool {
+        self.subgrid.unwrap_or(true)
     }
 
     pub fn dim(&self) -> f64 {
@@ -202,7 +209,7 @@ mod tests {
         // Parsed against the layout-independent keymap: the live one goes
         // through TIS, which aborts off the main thread.
         let inner = crate::config::InnerConfig::parse_config_with_virtual_keys(
-            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\n",
+            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\nsubgrid = false\n",
             &[],
         )
         .unwrap();
@@ -218,6 +225,7 @@ mod tests {
         assert_eq!(config.point_mode_keys().cells.len(), 30);
         assert!(!config.point_mode_show_grid());
         assert_eq!(config.point_mode_dim(), 0.5);
+        assert!(!config.point_mode_subgrid());
 
         let bare = crate::config::Config::try_from("").unwrap();
         assert_eq!(
@@ -227,6 +235,7 @@ mod tests {
         );
         assert_eq!(bare.point_mode_nudge(), 10);
         assert!(bare.point_mode_show_grid());
+        assert!(bare.point_mode_subgrid());
         assert_eq!(bare.point_mode_dim(), DEFAULT_DIM);
     }
 }

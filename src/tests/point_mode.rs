@@ -8,7 +8,7 @@ use crate::config::point_mode::PointKeys;
 use crate::events::Event;
 use crate::manager::{Origin, origin_to};
 use crate::platform::Modifiers;
-use crate::point_mode::{PointMode, cell_rect, zone_center};
+use crate::point_mode::{PointMode, cell_rect, sub_cell_rect, zone_center};
 
 use super::*;
 
@@ -104,7 +104,9 @@ fn zone_keys_jump_nudges_move_and_space_clicks() {
         press(SPACE),
     ];
 
+    // One letter a jump, as with the two-letter grid turned off.
     TestHarness::new()
+        .with_config(Config::try_from("[point_mode]\nsubgrid = false\n").unwrap())
         .with_windows(1)
         .on_iteration(0, |world, _state| {
             assert!(active(world), "point mode is on");
@@ -371,6 +373,99 @@ fn a_hotkey_runs_under_point_mode_and_leaves_it_on() {
         .on_iteration(1, |world, _state| {
             assert_eq!(focused(world), Some(1), "the hotkey moved focus");
             assert!(active(world), "and point mode is still on");
+        })
+        .run(commands);
+}
+
+fn picked(world: &World) -> Option<usize> {
+    world
+        .resource::<PointMode>()
+        .active
+        .as_ref()
+        .and_then(|active| active.picked)
+}
+
+/// Two letters make a jump: the first to the middle of its cell, the second
+/// to its sub-cell there, which lights up.
+#[test]
+fn two_letters_jump_into_a_cell_and_then_within_it() {
+    let commands = vec![
+        start(),
+        zone(14),
+        zone(3),
+        zone(20),
+        press(ESCAPE),
+        press(ESCAPE),
+    ];
+
+    TestHarness::new()
+        .with_windows(1)
+        .on_iteration(1, |world, state| {
+            assert_eq!(picked(world), Some(14), "waiting for the second letter");
+            assert_eq!(
+                state.cursor_position(),
+                zone_center(test_display(), &keys(), 14)
+            );
+        })
+        .on_iteration(2, |world, state| {
+            assert_eq!(picked(world), None);
+            let cell = sub_cell_rect(test_display(), &keys(), 14, 3);
+            assert_eq!(state.cursor_position(), cell.center());
+            let big = cell_rect(test_display(), keys().rows(), keys().cols, 14);
+            assert!(
+                big.contains(cell.min) && big.contains(cell.max - 1),
+                "inside the cell"
+            );
+            let lit = world
+                .resource::<PointMode>()
+                .active
+                .as_ref()
+                .unwrap()
+                .lit
+                .unwrap();
+            assert_eq!((lit.zone, lit.sub), (14, Some(3)));
+        })
+        .on_iteration(3, |world, state| {
+            // A third letter starts the next jump.
+            assert_eq!(picked(world), Some(20));
+            assert_eq!(
+                state.cursor_position(),
+                zone_center(test_display(), &keys(), 20)
+            );
+        })
+        .on_iteration(4, |world, _state| {
+            assert!(active(world), "escape backs out of the first letter");
+            assert_eq!(picked(world), None);
+        })
+        .on_iteration(5, |world, _state| {
+            assert!(!active(world), "and a second escape leaves");
+        })
+        .run(commands);
+}
+
+/// An arrow key after a first letter fine-tunes from there instead: the
+/// next letter starts a new jump.
+#[test]
+fn an_arrow_after_a_first_letter_drops_the_second() {
+    let step = Config::default().point_mode_nudge();
+    let commands = vec![start(), zone(14), release(LEFT), zone(3)];
+
+    TestHarness::new()
+        .with_windows(1)
+        .on_iteration(1, |world, _state| tap_down(world, LEFT))
+        .on_iteration(2, move |world, state| {
+            assert_eq!(picked(world), None);
+            assert_eq!(
+                state.cursor_position(),
+                zone_center(test_display(), &keys(), 14) - IVec2::new(step, 0)
+            );
+        })
+        .on_iteration(3, |world, state| {
+            assert_eq!(picked(world), Some(3), "a fresh first letter");
+            assert_eq!(
+                state.cursor_position(),
+                zone_center(test_display(), &keys(), 3)
+            );
         })
         .run(commands);
 }

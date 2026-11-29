@@ -271,9 +271,13 @@ a s d f g h j k l ;
 z x c v b n m , . /
 ```
 
-- A letter jumps the pointer to the middle of its cell, and the letter lights
-  up turquoise until the pointer moves off that spot. Point mode stays on, so
-  you can jump again or fine-tune with the arrow keys.
+- Jumps take two letters. The first jumps the pointer to the middle of its
+  cell, and the cell splits into a finer grid of its own, one sub-cell per
+  key, cut as close to square as it goes. The second letter jumps to its
+  sub-cell, whose letter lights up turquoise until the pointer moves off that
+  spot. Escape after the first letter backs out of it; an arrow key fine-tunes
+  from there instead. Point mode stays on, so you can jump again. With
+  `subgrid = false`, every letter is a jump of its own to its cell's middle.
 - The arrow keys move the pointer anywhere on the display. A tap moves it
   `nudge` points (10 by default). Held, it glides, gently gathering speed up
   to a cap, and stops the moment you let go. Hold two at once to glide
@@ -302,6 +306,7 @@ rows = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"]  # any rows of equal length
 show_grid = true          # false: no lines or letters, just the edge glow
 dim = 0.0                 # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
+subgrid = true            # false: one letter per jump, to its cell's middle
 ```
 
 Keys are matched by the key that types them on your keyboard layout. To start

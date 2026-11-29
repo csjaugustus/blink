@@ -1001,6 +1001,15 @@ impl Config {
         )
     }
 
+    /// Whether point mode jumps take a second letter, for a spot within the
+    /// first one's cell.
+    pub fn point_mode_subgrid(&self) -> bool {
+        self.inner()
+            .point_mode
+            .as_ref()
+            .is_none_or(point_mode::PointModeOptions::subgrid)
+    }
+
     /// Whether point mode draws its grid.
     pub fn point_mode_show_grid(&self) -> bool {
         self.inner()
