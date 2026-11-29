@@ -160,6 +160,8 @@ pub trait WindowManagerApi: Send + Sync {
     fn warp_mouse(&self, origin: Origin);
     /// Left-clicks at `origin`.
     fn left_click(&self, origin: Origin);
+    /// Right-clicks at `origin`.
+    fn right_click(&self, origin: Origin);
     /// Takes keyboard focus away from every window, by bringing blink, which
     /// has none, to the front: for a workspace with nothing on it.
     fn release_focus(&self);
@@ -485,26 +487,20 @@ impl WindowManagerApi for WindowManagerOS {
 
     #[instrument(level = Level::DEBUG, skip_all, fields(?origin))]
     fn left_click(&self, origin: Origin) {
-        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
-        CGEventSource::set_local_events_suppression_interval(source.as_deref(), 0.0);
-        let point = origin_to(origin);
-        for kind in [CGEventType::LeftMouseDown, CGEventType::LeftMouseUp] {
-            let Some(event) =
-                CGEvent::new_mouse_event(source.as_deref(), kind, point, CGMouseButton::Left)
-            else {
-                warn!("{}: could not create a mouse event", function_name!());
-                return;
-            };
-            // A modifier still held must not turn it into a modified click.
-            CGEvent::set_flags(Some(&event), CGEventFlags(0));
-            CGEvent::set_integer_value_field(Some(&event), CGEventField::MouseEventClickState, 1);
-            CGEvent::set_integer_value_field(
-                Some(&event),
-                CGEventField::EventSourceUserData,
-                SYNTHETIC_EVENT_TAG,
-            );
-            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
-        }
+        post_click(
+            origin,
+            CGMouseButton::Left,
+            [CGEventType::LeftMouseDown, CGEventType::LeftMouseUp],
+        );
+    }
+
+    #[instrument(level = Level::DEBUG, skip_all, fields(?origin))]
+    fn right_click(&self, origin: Origin) {
+        post_click(
+            origin,
+            CGMouseButton::Right,
+            [CGEventType::RightMouseDown, CGEventType::RightMouseUp],
+        );
     }
 
     /// Adds existing windows for a given application, attempting to resolve any that are not yet found.
@@ -1061,5 +1057,28 @@ impl notify::EventHandler for ConfigHandler {
                 warn!("error sending config refresh: {err}");
             });
         }
+    }
+}
+
+/// Posts one click of `button` at `origin`: `kinds` is its down and up.
+fn post_click(origin: Origin, button: CGMouseButton, kinds: [CGEventType; 2]) {
+    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
+    CGEventSource::set_local_events_suppression_interval(source.as_deref(), 0.0);
+    let point = origin_to(origin);
+    for kind in kinds {
+        let Some(event) = CGEvent::new_mouse_event(source.as_deref(), kind, point, button) else {
+            warn!("{}: could not create a mouse event", function_name!());
+            return;
+        };
+        // A modifier still held (⌘, for ⌘-Space) must not turn it into a
+        // modified click.
+        CGEvent::set_flags(Some(&event), CGEventFlags(0));
+        CGEvent::set_integer_value_field(Some(&event), CGEventField::MouseEventClickState, 1);
+        CGEvent::set_integer_value_field(
+            Some(&event),
+            CGEventField::EventSourceUserData,
+            SYNTHETIC_EVENT_TAG,
+        );
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
     }
 }

@@ -8,7 +8,7 @@ use crate::config::point_mode::PointKeys;
 use crate::events::Event;
 use crate::manager::Origin;
 use crate::platform::Modifiers;
-use crate::point_mode::{PointMode, zone_center};
+use crate::point_mode::{PointLayer, PointMode, zone_center};
 
 use super::*;
 
@@ -29,7 +29,23 @@ fn keys() -> PointKeys {
 }
 
 fn press(keycode: u8) -> Event {
-    Event::PointKey { keycode }
+    Event::PointKey {
+        keycode,
+        cmd: false,
+    }
+}
+
+/// `keycode` typed with ⌘ held.
+fn press_cmd(keycode: u8) -> Event {
+    Event::PointKey { keycode, cmd: true }
+}
+
+fn layer(world: &World) -> Option<PointLayer> {
+    world
+        .resource::<PointMode>()
+        .active
+        .as_ref()
+        .map(|active| active.layer)
 }
 
 fn release(keycode: u8) -> Event {
@@ -62,6 +78,7 @@ fn zone_keys_jump_nudges_move_and_space_clicks() {
     let step = Config::default().point_mode_nudge();
     let commands = vec![
         start(),
+        start(),  // a second tap: the grid layer
         zone(4),  // t: top row, fifth across
         zone(14), // g: middle row, fifth across
         release(left),
@@ -72,9 +89,12 @@ fn zone_keys_jump_nudges_move_and_space_clicks() {
     TestHarness::new()
         .with_windows(1)
         .on_iteration(0, |world, _state| {
-            assert!(active(world), "point mode is on");
+            assert_eq!(layer(world), Some(PointLayer::Movement), "it starts moving");
         })
-        .on_iteration(1, |world, state| {
+        .on_iteration(1, |world, _state| {
+            assert_eq!(layer(world), Some(PointLayer::Grid));
+        })
+        .on_iteration(2, |world, state| {
             assert!(active(world));
             let picked = world
                 .resource::<PointMode>()
@@ -88,7 +108,7 @@ fn zone_keys_jump_nudges_move_and_space_clicks() {
                 zone_center(test_display(), &keys(), 4)
             );
         })
-        .on_iteration(2, move |world, state| {
+        .on_iteration(3, move |world, state| {
             assert!(active(world), "another zone key just moves again");
             assert_eq!(
                 state.cursor_position(),
@@ -96,7 +116,7 @@ fn zone_keys_jump_nudges_move_and_space_clicks() {
             );
             tap_down(world, left);
         })
-        .on_iteration(3, move |world, state| {
+        .on_iteration(4, move |world, state| {
             assert_eq!(
                 state.cursor_position(),
                 zone_center(test_display(), &keys(), 14) - IVec2::new(step, 0),
@@ -104,14 +124,14 @@ fn zone_keys_jump_nudges_move_and_space_clicks() {
             );
             tap_down(world, up);
         })
-        .on_iteration(4, move |_world, state| {
+        .on_iteration(5, move |_world, state| {
             assert_eq!(
                 state.cursor_position(),
                 zone_center(test_display(), &keys(), 14) - IVec2::new(step, step)
             );
             assert_eq!(state.clicks(), vec![]);
         })
-        .on_iteration(5, move |world, state| {
+        .on_iteration(6, move |world, state| {
             let at = zone_center(test_display(), &keys(), 14) - IVec2::new(step, step);
             assert!(!active(world), "space leaves");
             assert_eq!(state.clicks(), vec![at], "after clicking where it points");
@@ -120,7 +140,7 @@ fn zone_keys_jump_nudges_move_and_space_clicks() {
 }
 
 #[test]
-fn escape_or_a_mouse_click_leave_without_clicking_but_a_second_tap_does_not() {
+fn escape_or_a_mouse_click_leave_without_clicking_but_more_taps_flip_layers() {
     let commands = vec![
         start(),
         press(ESCAPE),
@@ -142,9 +162,11 @@ fn escape_or_a_mouse_click_leave_without_clicking_but_a_second_tap_does_not() {
         .on_iteration(1, |world, _state| assert!(!active(world)))
         .on_iteration(2, |world, _state| assert!(active(world)))
         .on_iteration(3, |world, _state| {
-            assert!(active(world), "a second tap keeps it on");
+            assert_eq!(layer(world), Some(PointLayer::Grid), "a second tap: grid");
         })
-        .on_iteration(4, |world, _state| assert!(active(world)))
+        .on_iteration(4, |world, _state| {
+            assert_eq!(layer(world), Some(PointLayer::Movement), "a third: back");
+        })
         .on_iteration(5, move |world, state| {
             assert!(!active(world));
             before.set(state.cursor_position());
@@ -185,19 +207,25 @@ fn zones_are_on_the_display_with_the_cursor() {
             assert_eq!(active.display, EXT_DISPLAY_ID);
             assert_eq!(active.frame, external);
         })
-        .on_iteration(1, move |world, state| {
+        .on_iteration(2, move |world, state| {
             assert_eq!(state.cursor_position(), zone_center(external, &keys(), 9));
             tap_down(world, right);
         })
-        .on_iteration(2, move |world, _state| tap_down(world, right))
-        .on_iteration(3, move |_world, state| {
+        .on_iteration(3, move |world, _state| tap_down(world, right))
+        .on_iteration(4, move |_world, state| {
             assert_eq!(
                 state.cursor_position(),
                 zone_center(external, &keys(), 9) + IVec2::new(2 * step, 0),
                 "nudged right twice"
             );
         })
-        .run(vec![start(), zone(9), release(right), release(right)]);
+        .run(vec![
+            start(),
+            start(),
+            zone(9),
+            release(right),
+            release(right),
+        ]);
 }
 
 #[test]
@@ -266,11 +294,18 @@ fn a_picked_cell_holds_the_pointer_and_escape_backs_out_of_it() {
     let frame = test_display();
     // 'a': first cell of the middle row.
     let cell = crate::point_mode::cell_rect(frame, keys.rows(), keys.cols, 10);
-    let commands = vec![start(), zone(10), press(LEFT), press(ESCAPE), press(ESCAPE)];
+    let commands = vec![
+        start(),
+        start(),
+        zone(10),
+        press(LEFT),
+        press(ESCAPE),
+        press(ESCAPE),
+    ];
 
     TestHarness::new()
         .with_windows(1)
-        .on_iteration(2, move |world, state| {
+        .on_iteration(3, move |world, state| {
             // Held for a whole iteration, it glides; but only to the cell's
             // edge.
             assert!(active(world));
@@ -278,15 +313,79 @@ fn a_picked_cell_holds_the_pointer_and_escape_backs_out_of_it() {
             assert_eq!(state.cursor_position().y, cell.center().y);
             world.write_message(release(LEFT));
         })
-        .on_iteration(3, move |world, state| {
+        .on_iteration(4, move |world, state| {
             let active = world.resource::<PointMode>().active.clone();
             let active = active.expect("escape backs out of the cell, not of point mode");
             assert_eq!(active.selected, None);
             assert_eq!(state.cursor_position().x, cell.min.x, "the pointer stays");
             assert_eq!(state.clicks(), vec![]);
         })
-        .on_iteration(4, |world, _state| {
+        .on_iteration(5, |world, _state| {
             assert!(!active(world), "a second escape leaves");
+        })
+        .run(commands);
+}
+
+#[test]
+fn the_movement_layer_ignores_letters_but_moves_and_clicks() {
+    let step = Config::default().point_mode_nudge();
+    let commands = vec![start(), zone(4), release(LEFT), press(SPACE)];
+    let before = std::rc::Rc::new(std::cell::Cell::new(Origin::ZERO));
+    let (at_start, after_letter, after_nudge) = (before.clone(), before.clone(), before.clone());
+
+    TestHarness::new()
+        .with_windows(1)
+        .on_iteration(0, move |world, state| {
+            assert_eq!(layer(world), Some(PointLayer::Movement));
+            at_start.set(state.cursor_position());
+        })
+        .on_iteration(1, move |world, state| {
+            assert_eq!(
+                state.cursor_position(),
+                after_letter.get(),
+                "a letter does not jump"
+            );
+            assert_eq!(layer(world), Some(PointLayer::Movement));
+            tap_down(world, LEFT);
+        })
+        .on_iteration(2, move |_world, state| {
+            assert_eq!(
+                state.cursor_position(),
+                after_nudge.get() - IVec2::new(step, 0),
+                "an arrow nudges"
+            );
+        })
+        .on_iteration(3, move |world, state| {
+            assert!(!active(world), "space leaves");
+            assert_eq!(state.clicks(), vec![before.get() - IVec2::new(step, 0)]);
+            assert_eq!(state.right_clicks(), vec![]);
+        })
+        .run(commands);
+}
+
+#[test]
+fn cmd_space_right_clicks_in_either_layer() {
+    let commands = vec![
+        start(),
+        press_cmd(SPACE),
+        start(),
+        start(),
+        press_cmd(SPACE),
+    ];
+
+    TestHarness::new()
+        .with_windows(1)
+        .on_iteration(1, |world, state| {
+            assert!(!active(world), "a right click leaves");
+            assert_eq!(state.right_clicks().len(), 1);
+        })
+        .on_iteration(3, |world, _state| {
+            assert_eq!(layer(world), Some(PointLayer::Grid));
+        })
+        .on_iteration(4, |world, state| {
+            assert!(!active(world));
+            assert_eq!(state.right_clicks().len(), 2);
+            assert_eq!(state.clicks(), vec![], "never a left click");
         })
         .run(commands);
 }

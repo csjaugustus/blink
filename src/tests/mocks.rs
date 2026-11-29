@@ -108,8 +108,10 @@ struct MockStateInner {
     screen_order: Vec<WinID>,
     /// How many times blink took focus away from every window.
     focus_releases: usize,
-    /// Every click blink posted, in order.
+    /// Every left click blink posted, in order.
     clicks: Vec<Origin>,
+    /// Every right click blink posted, in order.
+    right_clicks: Vec<Origin>,
 }
 
 #[derive(Clone)]
@@ -133,6 +135,7 @@ impl MockState {
                 background_tabs: HashSet::new(),
                 screen_order: Vec::new(),
                 clicks: Vec::new(),
+                right_clicks: Vec::new(),
                 focus_releases: 0,
             })),
         }
@@ -490,6 +493,11 @@ impl MockState {
     /// Where blink has left-clicked so far.
     pub fn clicks(&self) -> Vec<Origin> {
         self.inner.force_read().clicks.clone()
+    }
+
+    /// Where blink has right-clicked so far.
+    pub fn right_clicks(&self) -> Vec<Origin> {
+        self.inner.force_read().right_clicks.clone()
     }
 
     pub fn set_cursor_position(&self, position: Origin) {
@@ -935,6 +943,10 @@ impl MockState {
         let s = self.clone();
         wm.expect_left_click()
             .returning(move |origin| s.inner.force_write().clicks.push(origin));
+
+        let s = self.clone();
+        wm.expect_right_click()
+            .returning(move |origin| s.inner.force_write().right_clicks.push(origin));
 
         let s = self.clone();
         wm.expect_release_focus()

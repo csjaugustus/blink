@@ -1007,11 +1007,19 @@ impl Config {
             .is_none_or(point_mode::PointModeOptions::show_grid)
     }
 
-    /// How dark point mode makes the display, from 0 to 1.
+    /// How dark point mode's grid layer makes the display, from 0 to 1.
     pub fn point_mode_dim(&self) -> f64 {
         self.inner().point_mode.as_ref().map_or_else(
             || point_mode::PointModeOptions::default().dim(),
             point_mode::PointModeOptions::dim,
+        )
+    }
+
+    /// How dark point mode's movement layer makes the display, from 0 to 1.
+    pub fn point_mode_movement_dim(&self) -> f64 {
+        self.inner().point_mode.as_ref().map_or_else(
+            || point_mode::PointModeOptions::default().movement_dim(),
+            point_mode::PointModeOptions::movement_dim,
         )
     }
 

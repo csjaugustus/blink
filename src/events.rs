@@ -138,8 +138,9 @@ pub enum Event {
         modifiers: Modifiers,
     },
     /// A key typed while point mode holds the keyboard. The event tap
-    /// swallows it, so no app sees it.
-    PointKey { keycode: u8 },
+    /// swallows it, so no app sees it. `cmd`: typed with either ⌘ held
+    /// (⌘-Space right-clicks).
+    PointKey { keycode: u8, cmd: bool },
     /// A key point mode took went back up.
     PointKeyUp { keycode: u8 },
 

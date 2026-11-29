@@ -57,6 +57,7 @@ pub fn set_point_capture(capture: bool) {
 }
 
 const KEYCODE_ESCAPE: u8 = 0x35;
+const KEYCODE_SPACE: u8 = 0x31;
 
 /// Spots a modifier pressed and released on its own, quickly, with nothing
 /// else pressed, clicked or scrolled in between.
@@ -576,21 +577,7 @@ impl InputHandler {
                 let keycode =
                     CGEvent::integer_value_field(Some(event), CGEventField::KeyboardEventKeycode);
                 if POINT_CAPTURE.load(Ordering::Acquire) {
-                    if !point_mode_takes(modifiers) {
-                        // A chord does nothing in point mode: not a nudge,
-                        // and not the hotkey it would be outside it.
-                        if let Ok(code @ 0..128) = u8::try_from(keycode) {
-                            self.swallowed_keys |= 1 << code;
-                        }
-                        return true;
-                    }
-                    // Point mode times a held key itself, from its key-down
-                    // to its key-up, so the system's key repeat is dropped.
-                    let repeat = CGEvent::integer_value_field(
-                        Some(event),
-                        CGEventField::KeyboardEventAutorepeat,
-                    ) != 0;
-                    return repeat || self.handle_point_key(keycode);
+                    return self.handle_captured_key(event, keycode, modifiers);
                 }
                 // handle_keypress can intercept the event, so it may return true.
                 return self.handle_keypress(keycode, flags);
@@ -638,8 +625,37 @@ impl InputHandler {
         }
     }
 
+    /// A key-down while point mode holds the keyboard. Always swallowed.
+    fn handle_captured_key(&mut self, event: &CGEvent, keycode: i64, modifiers: Modifiers) -> bool {
+        let cmd = point_mode_cmd_space(keycode, modifiers);
+        if !cmd && !point_mode_takes(modifiers) {
+            // A chord does nothing in point mode: not a nudge, and not the
+            // hotkey it would be outside it. All but the one that starts
+            // point mode, which flips its layer, as a second tap would.
+            if let Ok(code @ 0..128) = u8::try_from(keycode) {
+                self.swallowed_keys |= 1 << code;
+                if self.config.find_keybind(code, modifiers)
+                    == Some(Command::Mouse(MouseMove::Point))
+                    && let Some(events) = &self.events
+                {
+                    _ = events
+                        .send(Event::Command {
+                            command: Command::Mouse(MouseMove::Point),
+                        })
+                        .inspect_err(|err| error!("Error sending command: {err}"));
+                }
+            }
+            return true;
+        }
+        // Point mode times a held key itself, from its key-down to its
+        // key-up, so the system's key repeat is dropped.
+        let repeat =
+            CGEvent::integer_value_field(Some(event), CGEventField::KeyboardEventAutorepeat) != 0;
+        repeat || self.handle_point_key(keycode, cmd)
+    }
+
     /// Hands a key to point mode and swallows it.
-    fn handle_point_key(&mut self, keycode: i64) -> bool {
+    fn handle_point_key(&mut self, keycode: i64, cmd: bool) -> bool {
         let Ok(keycode) = u8::try_from(keycode) else {
             return true;
         };
@@ -653,7 +669,7 @@ impl InputHandler {
         }
         if let Some(events) = &self.events {
             _ = events
-                .send(Event::PointKey { keycode })
+                .send(Event::PointKey { keycode, cmd })
                 .inspect_err(|err| error!("Error sending point key: {err}"));
         }
         true
@@ -919,6 +935,14 @@ fn point_mode_takes(modifiers: Modifiers) -> bool {
     !modifiers.intersects(Modifiers::CMD | Modifiers::CTRL | Modifiers::ALT)
 }
 
+/// Whether a key is ⌘-Space, with either ⌘ (and nothing but Shift
+/// besides): point mode's right click.
+fn point_mode_cmd_space(keycode: i64, modifiers: Modifiers) -> bool {
+    keycode == i64::from(KEYCODE_SPACE)
+        && modifiers.intersects(Modifiers::CMD)
+        && !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT)
+}
+
 fn gesture_should_intercept(configured_fingers: Option<usize>, actual_fingers: usize) -> bool {
     configured_fingers.is_some_and(|configured| {
         configured >= GESTURE_MINIMAL_FINGERS && configured == actual_fingers
@@ -1031,6 +1055,23 @@ mod tests {
         ));
         assert!(!point_mode_takes(Modifiers::RCMD));
         assert!(!point_mode_takes(Modifiers::LALT));
+    }
+
+    #[test]
+    fn either_cmd_with_space_is_a_right_click() {
+        let space = i64::from(KEYCODE_SPACE);
+        assert!(point_mode_cmd_space(space, Modifiers::LCMD));
+        assert!(point_mode_cmd_space(space, Modifiers::RCMD));
+        assert!(point_mode_cmd_space(
+            space,
+            Modifiers::RCMD | Modifiers::LSHIFT
+        ));
+        assert!(!point_mode_cmd_space(space, Modifiers::empty()));
+        assert!(!point_mode_cmd_space(
+            space,
+            Modifiers::LCMD | Modifiers::LALT
+        ));
+        assert!(!point_mode_cmd_space(0, Modifiers::LCMD));
     }
 
     #[test]
