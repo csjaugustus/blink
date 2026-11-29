@@ -82,6 +82,24 @@ pub(crate) const GRID_COLS: usize = 3;
 /// Cells no smaller than this, either way: the grid stops narrowing there.
 const MIN_CELL: i32 = 6;
 
+/// The grid's letters: this size at most, smaller in small cells (half the
+/// cell's shorter side), and none in a cell too small for this size.
+const LABEL_SIZE: f64 = 13.0;
+const LABEL_MIN_SIZE: f64 = 8.0;
+
+/// The size of the letter in `cell`, if it has room for one.
+pub(crate) fn label_size(cell: IRect) -> Option<f64> {
+    let size = LABEL_SIZE.min(f64::from(cell.width().min(cell.height())) * 0.5);
+    (size >= LABEL_MIN_SIZE).then_some(size)
+}
+
+/// Whether the grid cut over `area` would have room for its letters: if
+/// not, `area` is as far as the grid goes. How many steps that takes depends
+/// on the display's size in points (its "looks like" resolution).
+pub(crate) fn labelled(area: IRect) -> bool {
+    label_size(cell_rect(area, GRID_ROWS, GRID_COLS, 0)).is_some()
+}
+
 /// `area` narrowed to its cell `index` (row by row, of [`GRID_ROWS`] ×
 /// [`GRID_COLS`]), or `None` if that cell would be too small to narrow to.
 pub(crate) fn narrow(area: IRect, index: usize) -> Option<IRect> {
@@ -203,15 +221,27 @@ pub struct PointMode {
     pub rehint: Option<(Entity, std::time::Duration)>,
 }
 
-/// The grid key `letter` narrows the grid to its cell: the pointer's new
-/// spot, its middle. `None` for a letter that is no grid key, or a cell too
-/// small to narrow to.
-pub(crate) fn grid_key(active: &mut ActivePoint, letter: char) -> Option<Origin> {
+/// What a grid key does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GridStep {
+    /// The grid narrowed to the key's cell; the pointer goes to its middle.
+    Narrowed(Origin),
+    /// The key's cell is as far as the grid goes (cut again, its letters
+    /// would be too small to read): click its middle.
+    Last(Origin),
+}
+
+/// The grid key `letter` narrows the grid to its cell, or, at the last
+/// step, picks it. `None` for a letter that is no grid key.
+pub(crate) fn grid_key(active: &mut ActivePoint, letter: char) -> Option<GridStep> {
     let index = active.grid_keys.iter().position(|key| *key == letter)?;
     let cell = narrow(active.area, index)?;
+    if !labelled(cell) {
+        return Some(GridStep::Last(cell.center()));
+    }
     active.areas.push(active.area);
     active.area = cell;
-    Some(cell.center())
+    Some(GridStep::Narrowed(cell.center()))
 }
 
 /// Widens the grid back one step: the pointer's new spot, its middle.
@@ -551,11 +581,23 @@ pub(crate) fn drive_point_mode(
                     }
                     PointAction::Zone(key) => {
                         let letter = active.keys.cells[key].0;
-                        if let Some(active) = mode.active.as_mut()
-                            && let Some(at) = grid_key(active, letter)
+                        match mode
+                            .active
+                            .as_mut()
+                            .and_then(|active| grid_key(active, letter))
                         {
-                            window_manager.warp_mouse(at);
-                            last.warped(at);
+                            Some(GridStep::Narrowed(at)) => {
+                                window_manager.warp_mouse(at);
+                                last.warped(at);
+                            }
+                            Some(GridStep::Last(at)) => {
+                                window_manager.warp_mouse(at);
+                                last.warped(at);
+                                leave(&mut mode, &mut glide);
+                                debug!("point mode: grid click at {at}");
+                                window_manager.left_click(at);
+                            }
+                            None => (),
                         }
                     }
                     PointAction::Back => {
@@ -742,11 +784,6 @@ fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
     crate::minimap::hex(rgb, alpha).CGColor()
 }
 
-/// The grid's letters, at their largest.
-const LABEL_SIZE: f64 = 13.0;
-/// The grid's letters get smaller with its cells, down to this, below which
-/// they are left out.
-const LABEL_MIN_SIZE: f64 = 8.0;
 /// The grid in the hints' blue: its area washed in a gradient, its hairlines
 /// and outline (once it has narrowed) a light blue, and its letters white on
 /// blue pills, as hint labels are.
@@ -932,9 +969,7 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
         .enumerate()
         .filter_map(|(index, key)| {
             let cell = cell_rect(area, GRID_ROWS, GRID_COLS, index);
-            let fits = f64::from(cell.width().min(cell.height())) * 0.5;
-            let size = LABEL_SIZE.min(fits);
-            (size >= LABEL_MIN_SIZE).then(|| Label {
+            label_size(cell).map(|size| Label {
                 text: label(&key.to_ascii_uppercase().to_string(), HINT_TEXT, 1.0, size),
                 cell: local(cell),
                 pill: Some(Pill {
@@ -1254,6 +1289,25 @@ mod tests {
         }
         assert!(area.width() >= MIN_CELL && area.height() >= MIN_CELL);
         assert_eq!(steps, 4, "1200 × 900, cut by three until under {MIN_CELL}");
+    }
+
+    #[test]
+    fn how_deep_the_grid_goes_follows_the_display_size_in_points() {
+        // How many keys narrow the grid before the one that clicks.
+        let depth = |display: IRect| {
+            let mut area = display;
+            let mut steps = 0;
+            while labelled(area) {
+                area = narrow(area, 4).unwrap();
+                steps += 1;
+            }
+            steps - 1
+        };
+        // 2560 × 1400: three keys narrow (down to 95 × 52), the fourth clicks
+        // within a 32 × 17 cell.
+        assert_eq!(depth(IRect::new(0, 0, 2560, 1400)), 3);
+        // A 1440 × 900 laptop: one step fewer.
+        assert_eq!(depth(IRect::new(0, 0, 1440, 900)), 2);
     }
 
     #[test]

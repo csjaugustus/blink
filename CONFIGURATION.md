@@ -285,9 +285,13 @@ v b n
 ```
 
 A key narrows the grid to its cell, cut 3 × 3 again with the same keys, and
-takes the pointer to the cell's middle; a turquoise outline shows where the
-grid is. Three or four keys get the pointer onto anything; it stops narrowing
-once cells would be under 6 points. Backspace widens it back a step.
+takes the pointer to the cell's middle; an outline shows where the grid is.
+It goes only as deep as its letters can be read: the key that reaches a cell
+too small to cut again with readable letters clicks that cell's middle and
+ends point mode. How many keys that takes follows the display's size in
+points (its "looks like" resolution in Display settings, not its pixels): on
+2560 × 1400, three keys narrow and the fourth clicks, within 32 × 17 points.
+Backspace widens it back a step.
 
 - The arrow keys move the pointer anywhere on the display. A tap moves it
   `nudge` points (10 by default). Held, it glides, gently gathering speed up

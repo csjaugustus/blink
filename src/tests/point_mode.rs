@@ -403,21 +403,32 @@ fn backspace_widens_the_grid_back() {
         .run(commands);
 }
 
-/// The grid stops narrowing once its cells would be too small to aim at.
+/// The grid goes only as far as its letters can be read: the key that
+/// reaches a cell too small to cut again with readable letters clicks its
+/// middle, and ends point mode.
 #[test]
-fn the_grid_stops_at_tiny_cells() {
-    let mut commands = vec![start()];
-    commands.extend((0..8).map(|_| letter('r')));
-
-    let mut smallest = test_display();
-    while let Some(cell) = narrow(smallest, 0) {
-        smallest = cell;
+fn the_last_grid_key_clicks() {
+    let mut cells = vec![test_display()];
+    while crate::point_mode::labelled(*cells.last().unwrap()) {
+        let cell = narrow(*cells.last().unwrap(), 0).unwrap();
+        cells.push(cell);
     }
+    // 1024 × 768: two keys narrow, the third clicks.
+    assert_eq!(cells.len(), 4, "{cells:?}");
+    let last = *cells.last().unwrap();
+    let narrowed = cells[2];
+    let commands = vec![start(), letter('r'), letter('r'), letter('r')];
+
     TestHarness::new()
         .with_windows(1)
-        .on_iteration(8, move |world, state| {
-            assert_eq!(area(world), Some(smallest));
-            assert_eq!(state.cursor_position(), smallest.center());
+        .on_iteration(2, move |world, state| {
+            assert!(active(world));
+            assert_eq!(area(world), Some(narrowed));
+            assert_eq!(state.clicks(), vec![]);
+        })
+        .on_iteration(3, move |world, state| {
+            assert!(!active(world), "the click ends point mode");
+            assert_eq!(state.clicks(), vec![last.center()]);
         })
         .run(commands);
 }
