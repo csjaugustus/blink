@@ -37,14 +37,14 @@ pub use display::{Display, Screen};
 pub use process::{Process, ProcessApi};
 pub use skylight::AXUIElementCopyAttributeValue;
 use skylight::{
-    _AXUIElementCreateWithRemoteToken, SLSCopyActiveMenuBarDisplayIdentifier,
-    SLSCopyAssociatedWindows, SLSCopyManagedDisplaySpaces, SLSCopyWindowsWithOptionsAndTags,
-    SLSFindWindowAndOwner, SLSGetConnectionIDForPSN, SLSGetCurrentCursorLocation,
-    SLSGetDisplayMenubarHeight, SLSGetSpaceManagementMode, SLSGetWindowBounds, SLSMainConnectionID,
-    SLSManagedDisplayGetCurrentSpace, SLSSpaceGetType, SLSWindowIsOrderedIn,
-    SLSWindowIteratorAdvance, SLSWindowIteratorGetAttributes, SLSWindowIteratorGetParentID,
-    SLSWindowIteratorGetTags, SLSWindowIteratorGetWindowID, SLSWindowQueryResultCopyWindows,
-    SLSWindowQueryWindows,
+    _AXUIElementCreateWithRemoteToken, _SLPSSetFrontProcessWithOptions,
+    SLSCopyActiveMenuBarDisplayIdentifier, SLSCopyAssociatedWindows, SLSCopyManagedDisplaySpaces,
+    SLSCopyWindowsWithOptionsAndTags, SLSFindWindowAndOwner, SLSGetConnectionIDForPSN,
+    SLSGetCurrentCursorLocation, SLSGetDisplayMenubarHeight, SLSGetSpaceManagementMode,
+    SLSGetWindowBounds, SLSMainConnectionID, SLSManagedDisplayGetCurrentSpace, SLSSpaceGetType,
+    SLSWindowIsOrderedIn, SLSWindowIteratorAdvance, SLSWindowIteratorGetAttributes,
+    SLSWindowIteratorGetParentID, SLSWindowIteratorGetTags, SLSWindowIteratorGetWindowID,
+    SLSWindowQueryResultCopyWindows, SLSWindowQueryWindows,
 };
 pub(crate) use windows::forget_enhanced_ui_state;
 pub use windows::{Window, WindowApi, WindowOS, WindowPadding, ax_window_id, try_ax_window_id};
@@ -59,6 +59,14 @@ mod display;
 mod process;
 mod skylight;
 mod windows;
+
+unsafe extern "C" {
+    /// Fills in this process's serial number.
+    ///
+    /// # Original signature
+    /// extern `OSErr` `GetCurrentProcess`(`ProcessSerialNumber` *PSN)
+    fn GetCurrentProcess(psn: *mut ProcessSerialNumber) -> i16;
+}
 
 pub type Origin = IVec2;
 pub type Size = IVec2;
@@ -152,6 +160,9 @@ pub trait WindowManagerApi: Send + Sync {
     fn warp_mouse(&self, origin: Origin);
     /// Left-clicks at `origin`.
     fn left_click(&self, origin: Origin);
+    /// Takes keyboard focus away from every window, by bringing blink, which
+    /// has none, to the front: for a workspace with nothing on it.
+    fn release_focus(&self);
     /// Adds existing windows for a given application, potentially resolving unresolved windows.
     ///
     /// # Arguments
@@ -459,6 +470,17 @@ impl WindowManagerApi for WindowManagerOS {
         // Re-associate the mouse and cursor so HID input continues to drive
         // the cursor immediately after the warp.
         CGAssociateMouseAndMouseCursorPosition(true);
+    }
+
+    fn release_focus(&self) {
+        let mut psn = ProcessSerialNumber::default();
+        if unsafe { GetCurrentProcess(&raw mut psn) } != 0 {
+            warn!("{}: could not get blink's own process", function_name!());
+            return;
+        }
+        // No window: blink has none, so no window is key, and keys typed now
+        // reach nothing (blink's own hotkeys are taken before any app).
+        unsafe { _SLPSSetFrontProcessWithOptions(&psn, 0, windows::CPS_USER_GENERATED) };
     }
 
     #[instrument(level = Level::DEBUG, skip_all, fields(?origin))]

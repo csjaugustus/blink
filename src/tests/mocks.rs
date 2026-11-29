@@ -106,6 +106,8 @@ struct MockStateInner {
     background_tabs: HashSet<WinID>,
     /// Front-to-back window order; windows not listed come after these.
     screen_order: Vec<WinID>,
+    /// How many times blink took focus away from every window.
+    focus_releases: usize,
     /// Every click blink posted, in order.
     clicks: Vec<Origin>,
 }
@@ -131,6 +133,7 @@ impl MockState {
                 background_tabs: HashSet::new(),
                 screen_order: Vec::new(),
                 clicks: Vec::new(),
+                focus_releases: 0,
             })),
         }
     }
@@ -479,6 +482,11 @@ impl MockState {
     }
 
     /// Puts the pointer somewhere without a warp, as a user moving it would.
+    /// How many times blink has taken focus away from every window.
+    pub fn focus_releases(&self) -> usize {
+        self.inner.force_read().focus_releases
+    }
+
     /// Where blink has left-clicked so far.
     pub fn clicks(&self) -> Vec<Origin> {
         self.inner.force_read().clicks.clone()
@@ -927,6 +935,10 @@ impl MockState {
         let s = self.clone();
         wm.expect_left_click()
             .returning(move |origin| s.inner.force_write().clicks.push(origin));
+
+        let s = self.clone();
+        wm.expect_release_focus()
+            .returning(move || s.inner.force_write().focus_releases += 1);
 
         let s = self.clone();
         wm.expect_cursor_position()

@@ -32,15 +32,26 @@ fn focused_ids(world: &mut World) -> Vec<i32> {
 fn an_empty_workspace_takes_focus_away_and_returning_gives_it_back() {
     TestHarness::new()
         .with_windows(2)
-        .on_iteration(1, |world, _| assert_focused!(world, 1))
-        .on_iteration(2, |world, _| {
+        .on_iteration(1, |world, state| {
+            assert_focused!(world, 1);
+            assert_eq!(state.focus_releases(), 0);
+        })
+        .on_iteration(2, |world, state| {
             assert!(
                 focused_ids(world).is_empty(),
                 "nothing on an empty workspace can hold focus, got {:?}",
                 focused_ids(world)
             );
+            assert_eq!(
+                state.focus_releases(),
+                1,
+                "and macOS stops sending keys to the window left behind"
+            );
         })
-        .on_iteration(3, |world, _| assert_eq!(focused_ids(world), vec![1]))
+        .on_iteration(3, |world, state| {
+            assert_eq!(focused_ids(world), vec![1]);
+            assert_eq!(state.focus_releases(), 1, "only the empty one lets go");
+        })
         .run(vec![
             Event::MenuOpened { window_id: 0 },
             command(Operation::Focus(Direction::East)),
@@ -53,12 +64,13 @@ fn an_empty_workspace_takes_focus_away_and_returning_gives_it_back() {
 fn a_numbered_switch_to_a_new_workspace_takes_focus_away() {
     TestHarness::new()
         .with_windows(2)
-        .on_iteration(1, |world, _| {
+        .on_iteration(1, |world, state| {
             assert!(
                 focused_ids(world).is_empty(),
                 "got {:?}",
                 focused_ids(world)
             );
+            assert_eq!(state.focus_releases(), 1);
         })
         .on_iteration(2, |world, _| assert_eq!(focused_ids(world), vec![0]))
         .run(vec![
@@ -158,6 +170,7 @@ fn an_empty_workspace_leaves_a_minimized_float_minimized() {
                 "nothing to focus: the float is in the Dock"
             );
             assert!(state.is_minimized(1), "and stays there");
+            assert_eq!(state.focus_releases(), 1);
         })
         .run(vec![
             Event::MenuOpened { window_id: 0 },

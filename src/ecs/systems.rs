@@ -1061,6 +1061,9 @@ pub(super) fn update_overlays(
     }
 
     let Some((window, entity)) = windows.focused() else {
+        // Nothing focused, as on an empty workspace: no border, and nothing
+        // to dim around.
+        overlay_mgr.hide_all();
         return;
     };
     let focused_window_id = window.id();

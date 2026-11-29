@@ -1758,13 +1758,15 @@ pub(crate) fn show_active_workspace(
         return;
     }
 
-    // An empty workspace: nothing here can hold focus. Returning to the one
-    // just left restores its remembered window.
+    // An empty workspace: nothing here can hold focus, not even the window
+    // left behind, which macOS would otherwise keep sending keys to.
+    // Returning to the one just left restores its remembered window.
     if let Some((_, entity)) = current_focus
         && let Ok(mut entity_commands) = commands.get_entity(entity)
     {
         debug!("empty workspace, releasing focus from {entity}");
         entity_commands.try_remove::<FocusedMarker>();
+        window_manager.release_focus();
     }
 }
 
