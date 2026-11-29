@@ -575,7 +575,7 @@ impl InputHandler {
             CGEventType::KeyDown => {
                 let keycode =
                     CGEvent::integer_value_field(Some(event), CGEventField::KeyboardEventKeycode);
-                if POINT_CAPTURE.load(Ordering::Acquire) {
+                if POINT_CAPTURE.load(Ordering::Acquire) && point_mode_takes(modifiers) {
                     // Point mode times a held key itself, from its key-down
                     // to its key-up, so the system's key repeat is dropped.
                     let repeat = CGEvent::integer_value_field(
@@ -903,6 +903,14 @@ impl InputHandler {
     }
 }
 
+/// Whether point mode takes a key typed with `modifiers`. A chord with
+/// Command, Control or Option is a hotkey (Control-Option-arrow and the
+/// like), so it goes the usual way. Shift does not count, nor does the
+/// function flag every arrow key carries.
+fn point_mode_takes(modifiers: Modifiers) -> bool {
+    !modifiers.intersects(Modifiers::CMD | Modifiers::CTRL | Modifiers::ALT)
+}
+
 fn gesture_should_intercept(configured_fingers: Option<usize>, actual_fingers: usize) -> bool {
     configured_fingers.is_some_and(|configured| {
         configured >= GESTURE_MINIMAL_FINGERS && configured == actual_fingers
@@ -1004,6 +1012,18 @@ mod tests {
     use super::*;
 
     const TAP: Duration = Duration::from_millis(300);
+
+    #[test]
+    fn point_mode_leaves_hotkey_chords_alone() {
+        assert!(point_mode_takes(Modifiers::empty()));
+        assert!(point_mode_takes(Modifiers::FN), "a plain arrow key");
+        assert!(point_mode_takes(Modifiers::LSHIFT));
+        assert!(!point_mode_takes(
+            Modifiers::LCTRL | Modifiers::LALT | Modifiers::FN
+        ));
+        assert!(!point_mode_takes(Modifiers::RCMD));
+        assert!(!point_mode_takes(Modifiers::LALT));
+    }
 
     #[test]
     fn a_quick_lone_left_cmd_is_a_tap() {

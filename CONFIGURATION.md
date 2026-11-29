@@ -283,8 +283,9 @@ z x c v b n m , . /
   is. A real mouse click, a Space switch or a display change also turn it off.
   Tapping ⌘ again leaves it on.
 
-While point mode is on it takes every key, so nothing you type reaches the app
-underneath. A tap only counts when nothing else happens in between, so Cmd-C,
+While point mode is on it takes every key typed without ⌘, ⌃ or ⌥, so nothing
+you type reaches the app underneath. Chords with them go the usual way: ⌃⌥←
+still focuses the next window, and ⌘C still copies. A tap only counts when nothing else happens in between, so Cmd-C,
 Cmd-click and Cmd-scroll never turn it on. The grid covers the display the
 pointer is on when point mode starts.
 
