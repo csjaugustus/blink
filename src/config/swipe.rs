@@ -9,6 +9,17 @@ pub enum SwipeGestureDirection {
     Reversed,
 }
 
+/// Paging's settings, as [`crate::config::Config::swipe_paging_config`]
+/// gathers them.
+pub(crate) type PagingConfig = (
+    bool,
+    Option<usize>,
+    SwipeGestureDirection,
+    f64,
+    bool,
+    Option<u64>,
+);
+
 pub(crate) fn focus_direction(gesture_direction: SwipeGestureDirection, delta: f64) -> Direction {
     let natural = matches!(gesture_direction, SwipeGestureDirection::Natural);
     if (delta > 0.0) == natural {
@@ -64,6 +75,11 @@ pub struct GestureOptions {
 
     /// Play a haptic pulse for each confirmed paging focus change. Default: true.
     pub haptics: Option<bool>,
+
+    /// The most windows one swipe (fingers down to fingers up) moves when
+    /// paging. 1 makes each swipe one press of the focus hotkey. Default: no
+    /// limit.
+    pub pages_per_swipe: Option<u64>,
 }
 
 fn positive_distance_cm<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>

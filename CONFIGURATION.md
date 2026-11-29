@@ -96,6 +96,7 @@ Configure trackpad gestures and scroll-wheel window sliding.
 | `paging` | Boolean | `false` | Focus one adjacent window for each horizontal gesture threshold instead of sliding the strip freely. |
 | `page_distance_cm` | Positive float | `2.0` | Approximate horizontal finger travel in centimeters required for each page when `paging = true`. |
 | `haptics` | Boolean | `true` | Emit a haptic pulse after each confirmed paging focus change. Set to `false` to disable pulses. |
+| `pages_per_swipe` | Positive integer | *None* | The most windows one swipe (fingers down to fingers up) moves when `paging = true`. `1` makes every swipe exactly one press of the focus hotkey, however far it goes. |
 
 When `fingers_count` is omitted or set below 3, blink does not intercept native macOS gestures. If macOS uses three-finger horizontal swipes for Spaces, prefer `[swipe.scroll]` with a modifier or configure a different finger count.
 
@@ -112,6 +113,15 @@ haptics = true
 ```
 
 Each additional 2 cm of horizontal finger travel selects another window. Haptics are on by default in paging mode; set `haptics = false` to disable the pulses while keeping the same paging behavior.
+
+To make each swipe move exactly one window, like the focus hotkey, however long the swipe:
+
+```toml
+[swipe.gesture]
+fingers_count = 4
+paging = true
+pages_per_swipe = 1
+```
 
 ### `[swipe.scroll]`
 | Option | Type | Default | Description |

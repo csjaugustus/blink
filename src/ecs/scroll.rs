@@ -14,7 +14,7 @@ use tracing::{Level, instrument};
 
 use crate::commands::{Command, Direction, Operation};
 use crate::config::Config;
-use crate::config::swipe::{SwipeGestureDirection, focus_direction};
+use crate::config::swipe::{PagingConfig, SwipeGestureDirection, focus_direction};
 use crate::ecs::layout::{Column, LayoutStrip};
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::{
@@ -56,7 +56,9 @@ pub(crate) struct PageGestureState {
     pub(crate) in_flight: Option<PageInFlight>,
     last_event: Option<Duration>,
     active: bool,
-    config: Option<(bool, Option<usize>, SwipeGestureDirection, f64, bool)>,
+    config: Option<PagingConfig>,
+    /// Steps earned since the fingers went down, for `pages_per_swipe`.
+    earned_this_swipe: u64,
     pub(crate) generation: u64,
 }
 
@@ -68,6 +70,7 @@ impl PageGestureState {
         self.in_flight = None;
         self.last_event = None;
         self.active = false;
+        self.earned_this_swipe = 0;
     }
 
     fn has_work(&self) -> bool {
@@ -81,7 +84,12 @@ impl PageGestureState {
         });
     }
 
-    fn earn_steps(&mut self, threshold_cm: f64, gesture_direction: SwipeGestureDirection) {
+    fn earn_steps(
+        &mut self,
+        threshold_cm: f64,
+        gesture_direction: SwipeGestureDirection,
+        per_swipe: Option<u64>,
+    ) {
         let travel = self.accumulated_cm.abs();
         if travel < threshold_cm {
             return;
@@ -90,9 +98,19 @@ impl PageGestureState {
         // Saturating float-to-integer conversion bounds an implausibly large
         // gesture while preserving the earned count for normal device input.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let steps = (travel / threshold_cm).floor() as u64;
+        let earned = (travel / threshold_cm).floor() as u64;
         let remainder = travel % threshold_cm;
         self.accumulated_cm = self.accumulated_cm.signum() * remainder;
+        // Past this swipe's allowance, the rest of the swipe moves nothing.
+        let steps = match per_swipe {
+            Some(limit) => earned.min(limit.saturating_sub(self.earned_this_swipe)),
+            None => earned,
+        };
+        if steps == 0 {
+            self.accumulated_cm = 0.0;
+            return;
+        }
+        self.earned_this_swipe = self.earned_this_swipe.saturating_add(steps);
         if let Some((last_direction, count)) = self.pending.back_mut()
             && *last_direction == direction
             && let Some(merged) = count.checked_add(steps)
@@ -133,7 +151,7 @@ mod paging_tests {
             accumulated_cm: 80.5,
             ..Default::default()
         };
-        state.earn_steps(2.0, SwipeGestureDirection::Natural);
+        state.earn_steps(2.0, SwipeGestureDirection::Natural, None);
         assert_eq!(state.pending.len(), 1);
         assert!((state.accumulated_cm - 0.5).abs() < f64::EPSILON);
 
@@ -142,6 +160,30 @@ mod paging_tests {
             assert_eq!(state.next_step(), Some(expected.clone()));
         }
         assert_eq!(state.next_step(), None);
+    }
+
+    #[test]
+    fn a_swipe_limited_to_one_page_moves_one_window_however_far_it_goes() {
+        let mut state = PageGestureState {
+            accumulated_cm: 9.0,
+            ..Default::default()
+        };
+        let direction = focus_direction(SwipeGestureDirection::Natural, 1.0);
+        state.earn_steps(2.0, SwipeGestureDirection::Natural, Some(1));
+        assert_eq!(state.next_step(), Some(direction.clone()));
+        assert_eq!(state.next_step(), None, "one window, not four");
+
+        // Still the same swipe: more travel earns nothing.
+        state.accumulated_cm = 6.0;
+        state.earn_steps(2.0, SwipeGestureDirection::Natural, Some(1));
+        assert_eq!(state.next_step(), None);
+        assert_eq!(state.accumulated_cm, 0.0);
+
+        // The next swipe gets its one window.
+        state.reset();
+        state.accumulated_cm = 2.5;
+        state.earn_steps(2.0, SwipeGestureDirection::Natural, Some(1));
+        assert_eq!(state.next_step(), Some(direction));
     }
 
     #[test]
@@ -254,6 +296,7 @@ fn paging_gesture(
         state.accumulated_cm = 0.0;
         state.last_event = None;
         state.active = false;
+        state.earned_this_swipe = 0;
     }
 
     for InputEvent(event) in messages.read() {
@@ -266,6 +309,7 @@ fn paging_gesture(
                 state.accumulated_cm = 0.0;
                 state.last_event = None;
                 state.active = false;
+                state.earned_this_swipe = 0;
             }
             Event::Swipe {
                 distance_cm,
@@ -283,7 +327,7 @@ fn paging_gesture(
                     continue;
                 }
                 commands.entity(*active_workspace).try_remove::<Scrolling>();
-                state.earn_steps(current_config.3, current_config.2.clone());
+                state.earn_steps(current_config.3, current_config.2.clone(), current_config.5);
             }
             Event::Swipe { .. } => state.reset(),
             _ => {}

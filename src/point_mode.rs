@@ -387,12 +387,13 @@ pub(crate) fn update_point_indicator(
 const GLOW_BANDS: [(f64, f32); 2] = [(1.5, 1.0), (6.0, 0.22)];
 /// How dark the display goes while point mode is on.
 const DIM: f64 = 0.22;
-/// The dim's colour: a deep navy, so the whole overlay reads faintly blue.
-const DIM_COLOR: u32 = 0x0008_1A3A;
+/// The dim's colour: a deep teal, so the whole overlay reads faintly
+/// turquoise.
+const DIM_COLOR: u32 = 0x0004_2228;
 /// Matches the rounded corners of a Mac's screen.
 const CORNER_RADIUS: f64 = 12.0;
-/// A cool, quiet blue.
-const GLOW_COLOR: u32 = 0x0064_A8FF;
+/// Turquoise: the outline, and the picked cell.
+const GLOW_COLOR: u32 = 0x0030_D5C8;
 /// One slow breath of the outline, in seconds, between these opacities.
 const BREATH: f64 = 2.2;
 const BREATH_LOW: f64 = 0.45;
@@ -418,18 +419,20 @@ fn animate(key_path: &str, from: f64, to: f64, duration: f64) -> Retained<CABasi
     animation
 }
 
-/// The grid's look: pale blue hairlines, white letters on deep blue pills so
-/// they read over anything, and the picked cell lit in the outline's blue.
+/// The grid's look: pale aqua hairlines, white letters on deep teal pills so
+/// they read over anything, and the picked cell lit in the outline's turquoise.
 const LINE_ALPHA: f64 = 0.12;
 const LABEL_SIZE: f64 = 13.0;
 const LABEL_ALPHA: f64 = 1.0;
 /// Labels other than the picked one, once a cell is picked.
 const LABEL_DIM_ALPHA: f64 = 0.45;
 const PILL_ALPHA: f64 = 0.78;
-/// The letters' pills: a deep blue, with the letters white on top.
-const PILL_COLOR: u32 = 0x0014_3F7D;
-/// Grid lines, a pale blue.
-const LINE_COLOR: u32 = 0x009C_C8FF;
+/// The letters' pills: a deep teal, with the letters white on top.
+const PILL_COLOR: u32 = 0x0007_5E63;
+/// Grid lines, a pale aqua.
+const LINE_COLOR: u32 = 0x009C_F5EC;
+/// The picked cell's letter, dark on its bright turquoise pill.
+const PICKED_TEXT_COLOR: u32 = 0x0004_2228;
 const PICKED_FILL_ALPHA: f64 = 0.10;
 const PICKED_STROKE_ALPHA: f64 = 0.7;
 
@@ -504,10 +507,10 @@ impl GridView {
     }
 }
 
-fn label(text: &str, alpha: f64) -> Retained<NSAttributedString> {
+fn label(text: &str, rgb: u32, alpha: f64) -> Retained<NSAttributedString> {
     let font =
         NSFont::monospacedSystemFontOfSize_weight(LABEL_SIZE, unsafe { NSFontWeightSemibold });
-    let color = hex(0x00FF_FFFF, alpha);
+    let color = hex(rgb, alpha);
     let keys = [
         &*NSString::from_str("NSFont"),
         &*NSString::from_str("NSColor"),
@@ -565,7 +568,15 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
                 _ => LABEL_ALPHA,
             };
             Label {
-                text: label(&letter.to_ascii_uppercase().to_string(), alpha),
+                text: label(
+                    &letter.to_ascii_uppercase().to_string(),
+                    if picked {
+                        PICKED_TEXT_COLOR
+                    } else {
+                        0x00FF_FFFF
+                    },
+                    alpha,
+                ),
                 cell: local(cell_rect(frame, rows, cols, index)),
                 picked,
             }

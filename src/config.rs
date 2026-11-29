@@ -567,6 +567,11 @@ impl Config {
             .unwrap_or(false)
     }
 
+    /// The most windows one paging swipe moves; `None` for no limit.
+    pub fn swipe_gesture_pages_per_swipe(&self) -> Option<u64> {
+        self.swipe_paging_config().5
+    }
+
     pub fn swipe_gesture_page_distance_cm(&self) -> f64 {
         self.inner()
             .swipe
@@ -585,9 +590,9 @@ impl Config {
             .unwrap_or(true)
     }
 
-    pub(crate) fn swipe_paging_config(
-        &self,
-    ) -> (bool, Option<usize>, SwipeGestureDirection, f64, bool) {
+    /// Paging's settings: whether it is on, the finger count, the direction,
+    /// the distance per page, haptics, and the most pages per swipe.
+    pub(crate) fn swipe_paging_config(&self) -> swipe::PagingConfig {
         let config = self.inner();
         let gesture = config
             .swipe
@@ -603,7 +608,10 @@ impl Config {
             .unwrap_or(SwipeGestureDirection::Natural);
         let distance_cm = gesture.and_then(|g| g.page_distance_cm).unwrap_or(2.0);
         let haptics = gesture.and_then(|g| g.haptics).unwrap_or(true);
-        (paging, fingers, direction, distance_cm, haptics)
+        let per_swipe = gesture
+            .and_then(|g| g.pages_per_swipe)
+            .filter(|limit| *limit > 0);
+        (paging, fingers, direction, distance_cm, haptics, per_swipe)
     }
 
     pub fn swipe_vertical(&self) -> bool {
@@ -3172,6 +3180,9 @@ fn gesture_paging_defaults_and_overrides_are_resolved() {
     assert!(enabled.swipe_gesture_paging());
     assert_eq!(enabled.swipe_gesture_page_distance_cm(), 3.5);
     assert!(!enabled.swipe_gesture_haptics());
+    assert_eq!(enabled.swipe_gesture_pages_per_swipe(), None);
+    let single = Config::try_from("[swipe.gesture]\npaging = true\npages_per_swipe = 1\n").unwrap();
+    assert_eq!(single.swipe_gesture_pages_per_swipe(), Some(1));
 
     let disabled = Config::try_from("[swipe.gesture]\npaging = false\nhaptics = true\n").unwrap();
     assert!(!disabled.swipe_gesture_paging());

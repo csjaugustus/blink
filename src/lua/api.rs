@@ -754,6 +754,7 @@ fn config_to_lua_table(lua: &Lua, config: &Config) -> mlua::Result<Table> {
         paging: _,
         page_distance_cm: _,
         haptics: _,
+        pages_per_swipe: _,
     } = GestureOptions::default();
     let gesture = lua.create_table()?;
     gesture.set("fingers_count", config.swipe_gesture_fingers())?;
@@ -766,6 +767,7 @@ fn config_to_lua_table(lua: &Lua, config: &Config) -> mlua::Result<Table> {
     gesture.set("paging", config.swipe_gesture_paging())?;
     gesture.set("page_distance_cm", config.swipe_gesture_page_distance_cm())?;
     gesture.set("haptics", config.swipe_gesture_haptics())?;
+    gesture.set("pages_per_swipe", config.swipe_gesture_pages_per_swipe())?;
     swipe.set("gesture", gesture)?;
 
     let ScrollOptions {
@@ -909,6 +911,7 @@ mod tests {
             paging = true
             page_distance_cm = 3.0
             haptics = false
+            pages_per_swipe = 1
 
             [swipe.scroll]
             modifier = "alt"
@@ -962,6 +965,7 @@ mod tests {
         assert!(gesture_table.get::<bool>("paging").unwrap());
         assert_eq!(gesture_table.get::<f64>("page_distance_cm").unwrap(), 3.0);
         assert!(!gesture_table.get::<bool>("haptics").unwrap());
+        assert_eq!(gesture_table.get::<u64>("pages_per_swipe").unwrap(), 1);
 
         let scroll_table: Table = swipe_table.get("scroll").unwrap();
         for field in struct_field_names::<ScrollOptions>() {
