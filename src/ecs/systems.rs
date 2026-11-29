@@ -1174,21 +1174,25 @@ fn padded_frame(window: &Window) -> objc2_foundation::NSRect {
 pub(super) fn commit_window_position(
     mut moved_windows: Populated<(Entity, &mut Window, &Position), Changed<Position>>,
     active_display: ActiveDisplay,
+    window_manager: Res<WindowManager>,
 ) {
-    // Windows coming into view are sent first, and the rest only once those
-    // are in place. A window parked off screen belongs to an app macOS may
-    // have let idle, so it can be slow to answer; sent together, its
-    // neighbours would clear out ahead of it and leave the desktop showing
-    // where it is about to be. This way it lands over them for an instant
-    // instead, before they move on.
+    // Moves go out in three waves, each once the one before has landed:
+    // windows coming into view, then windows moving about on screen, then
+    // windows leaving it. Sent all at once, a window making room clears out
+    // ahead of the one replacing it whenever that one's app is slower to
+    // move (a browser easily takes 15 ms more), and the desktop shows
+    // through the hole. In waves, nothing leaves a spot before what covers
+    // it is there: at worst two windows overlap for an instant. "Landed"
+    // means the window server shows it there: some apps (Chromium) answer
+    // the move before they have made it.
     let bounds = active_display.bounds();
-    let entering: bevy::ecs::entity::EntityHashSet = moved_windows
+    let waves: bevy::ecs::entity::EntityHashMap<MoveWave> = moved_windows
         .iter()
-        .filter(|(_, window, position)| enters_view(window.frame(), position.0, bounds))
-        .map(|(entity, _, _)| entity)
+        .map(|(entity, window, position)| (entity, move_wave(window.frame(), position.0, bounds)))
         .collect();
-    for first in [true, false] {
-        if first && entering.is_empty() {
+    let order = [MoveWave::Entering, MoveWave::Staying, MoveWave::Leaving];
+    for (index, wave) in order.into_iter().enumerate() {
+        if !waves.values().any(|w| *w == wave) {
             continue;
         }
         // `par_iter_mut` runs on `ComputeTaskPool` worker threads, which have
@@ -1196,21 +1200,70 @@ pub(super) fn commit_window_position(
         moved_windows
             .par_iter_mut()
             .for_each(|(entity, mut window, position)| {
-                if entering.contains(&entity) == first {
+                if waves.get(&entity) == Some(&wave) {
                     objc2::rc::autoreleasepool(|_| window.reposition(position.0));
                 }
             });
+        let more = order[index + 1..]
+            .iter()
+            .any(|later| waves.values().any(|w| w == later));
+        if more {
+            let landing: Vec<(WinID, i32)> = moved_windows
+                .iter()
+                .filter(|(entity, _, _)| waves.get(entity) == Some(&wave))
+                .map(|(_, window, position)| {
+                    (window.id(), position.0.x + window.horizontal_padding())
+                })
+                .collect();
+            await_landing(&window_manager, &landing);
+        }
     }
 }
 
-/// Whether a window moving from `from` to `to` comes into view on a display
-/// at `bounds`: no more than a sliver of it shows now, and more will.
-pub(crate) fn enters_view(from: IRect, to: crate::manager::Origin, bounds: IRect) -> bool {
+/// How long one wave of window moves may hold up the next.
+const WAVE_TIMEOUT: Duration = Duration::from_millis(50);
+
+/// Waits until the window server shows every window of `landing` at its new
+/// x, or [`WAVE_TIMEOUT`] passes: an app that does not move its window, or
+/// moves it somewhere else, holds the next wave up no longer than that.
+fn await_landing(window_manager: &WindowManager, landing: &[(WinID, i32)]) {
+    let deadline = Instant::now() + WAVE_TIMEOUT;
+    while !landing.iter().all(|(id, x)| {
+        window_manager
+            .window_bounds(*id)
+            .is_ok_and(|bounds| bounds.min.x == *x)
+    }) {
+        if Instant::now() >= deadline {
+            trace!("windows still on their way after {WAVE_TIMEOUT:?}: {landing:?}");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Which wave of [`commit_window_position`] a window's move goes out in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MoveWave {
+    /// Coming into view: at most a sliver of it shows now, and more will.
+    Entering,
+    /// Showing before and after, or neither.
+    Staying,
+    /// Going out of view: more than a sliver shows now, and at most that will.
+    Leaving,
+}
+
+/// The wave of a window moving from `from` to `to`, on a display at
+/// `bounds`.
+pub(crate) fn move_wave(from: IRect, to: crate::manager::Origin, bounds: IRect) -> MoveWave {
     /// At most this much of a window showing is a parked sliver.
     const SLIVER: i32 = 20;
-    let shown = |frame: IRect| bounds.intersect(frame).width().max(0);
+    let shown = |frame: IRect| bounds.intersect(frame).width().max(0) > SLIVER;
     let landing = IRect::from_corners(to, to + from.size());
-    shown(from) <= SLIVER && shown(landing) > SLIVER
+    match (shown(from), shown(landing)) {
+        (false, true) => MoveWave::Entering,
+        (true, false) => MoveWave::Leaving,
+        _ => MoveWave::Staying,
+    }
 }
 
 #[instrument(level = Level::TRACE, skip_all)]
@@ -1832,39 +1885,44 @@ mod spring_tests {
 }
 
 #[cfg(test)]
-mod enters_view_tests {
+mod move_wave_tests {
     use bevy::math::IRect;
 
-    use super::enters_view;
+    use super::{MoveWave, move_wave};
     use crate::manager::Origin;
 
     const SCREEN: IRect = IRect {
         min: Origin::new(0, 0),
-        max: Origin::new(1000, 800),
+        max: Origin::new(1800, 1160),
     };
 
     #[test]
-    fn a_parked_window_sliding_in_enters() {
-        // Parked with a 5 point sliver showing at the right edge.
-        let parked = IRect::new(995, 100, 1395, 700);
-        assert!(enters_view(parked, Origin::new(600, 0), SCREEN));
-        // Parked off the left edge.
-        let left = IRect::new(-395, 100, 5, 700);
-        assert!(enters_view(left, Origin::new(0, 0), SCREEN));
+    fn the_three_windows_of_one_step_west() {
+        // As measured: T3 comes in from the left, Edge crosses from the left
+        // half to the right, Ghostty parks off the right edge.
+        let t3 = IRect::new(-882, 48, 5, 1160);
+        let edge = IRect::new(9, 48, 896, 1160);
+        let ghostty = IRect::new(904, 48, 1791, 1160);
+        assert_eq!(
+            move_wave(t3, Origin::new(9, 48), SCREEN),
+            MoveWave::Entering
+        );
+        assert_eq!(
+            move_wave(edge, Origin::new(904, 48), SCREEN),
+            MoveWave::Staying
+        );
+        assert_eq!(
+            move_wave(ghostty, Origin::new(1795, 48), SCREEN),
+            MoveWave::Leaving
+        );
     }
 
     #[test]
-    fn moves_on_screen_or_off_it_do_not() {
-        let shown = IRect::new(200, 0, 600, 800);
-        assert!(
-            !enters_view(shown, Origin::new(-200, 0), SCREEN),
-            "sliding along"
-        );
-        assert!(!enters_view(shown, Origin::new(995, 0), SCREEN), "parking");
-        let parked = IRect::new(995, 100, 1395, 700);
-        assert!(
-            !enters_view(parked, Origin::new(990, 0), SCREEN),
-            "still a sliver"
+    fn a_parked_window_nudged_along_its_edge_stays() {
+        let parked = IRect::new(1795, 48, 2682, 1160);
+        assert_eq!(
+            move_wave(parked, Origin::new(1790, 48), SCREEN),
+            MoveWave::Staying
         );
     }
 }
