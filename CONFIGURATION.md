@@ -263,7 +263,7 @@ opacity_night = -0.25
 
 Point and click without the mouse. Tap left ⌘ on its own and point mode turns
 on: a soft turquoise glow lines the display's edges, and one of two overlays
-shows. Tapping ⌘ again (or Tab) switches between them.
+shows. Tab switches between them.
 
 **Hints** (the default): a small label under each clickable thing in the
 focused window (buttons, links, fields, tabs, menu items, rows), read off the
@@ -300,7 +300,7 @@ z x c v b n m , . /
   off.
 - **Escape** turns point mode off, leaving the pointer where it is. A real
   mouse click, a Space switch or a display change also turn it off. Tapping ⌘
-  again keeps it on, switching between hints and the grid.
+  again leaves it on.
 
 While point mode is on it takes every plain key (Shift aside), so nothing you
 type reaches the app underneath. Keys typed with ⌘, ⌃ or ⌥ held (but ⌘-Space)
