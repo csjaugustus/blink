@@ -235,6 +235,9 @@ fn main() -> Result<()> {
             if !check_ax_privilege() && !wait_for_accessibility(sender.clone(), &receiver) {
                 return Ok(());
             }
+            if platform::session_is_locked() && !wait_for_unlock(&receiver) {
+                return Ok(());
+            }
             match objc2::rc::autoreleasepool(|_| setup_bevy_app(sender, receiver)) {
                 Ok(mut app) => {
                     app.run();
@@ -263,6 +266,29 @@ fn main() -> Result<()> {
         SubCmd::Doctor { hours } => ecs::journal::doctor(hours),
     }
     Ok(())
+}
+
+/// Waits for the screen to be unlocked, before taking on any windows: while
+/// it is locked macOS reports no Spaces, and blink would start out managing
+/// nothing. `false` if told to quit meanwhile.
+fn wait_for_unlock(receiver: &Receiver<Event>) -> bool {
+    tracing::info!("the screen is locked: starting once it is unlocked");
+    loop {
+        if !platform::session_is_locked() {
+            tracing::info!("the screen is unlocked: starting");
+            return true;
+        }
+        match receiver.recv_timeout(std::time::Duration::from_secs(1)) {
+            Ok(
+                Event::Exit
+                | Event::Command {
+                    command: commands::Command::Quit,
+                },
+            )
+            | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
+            Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
 }
 
 fn wait_for_accessibility(sender: EventSender, receiver: &Receiver<Event>) -> bool {

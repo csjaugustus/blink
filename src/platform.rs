@@ -435,6 +435,27 @@ impl Modifiers {
 }
 
 /// Cached macOS major version (e.g. 14 for Sonoma, 15 for Sequoia).
+/// Whether the login session is unavailable: its screen locked, or another
+/// user's session switched in. macOS then reports no Spaces, so blink
+/// starting would find no windows to manage, and never take them on.
+pub fn session_is_locked() -> bool {
+    use objc2_core_foundation::{CFBoolean, CFNumber, CFType};
+    let Some(session) = objc2_core_graphics::CGSessionCopyCurrentDictionary() else {
+        return false;
+    };
+    let flag = |name: &'static str| -> Option<bool> {
+        let key = CFString::from_static_str(name);
+        let value = unsafe { session.value(std::ptr::from_ref(&*key).cast()) };
+        let value = unsafe { value.cast::<CFType>().as_ref() }?;
+        value
+            .downcast_ref::<CFBoolean>()
+            .map(CFBoolean::as_bool)
+            .or_else(|| value.downcast_ref::<CFNumber>()?.as_i64().map(|n| n != 0))
+    };
+    flag("CGSSessionScreenIsLocked").unwrap_or(false)
+        || flag("kCGSSessionOnConsoleKey").is_some_and(|on_console| !on_console)
+}
+
 pub fn macos_major_version() -> u32 {
     static VERSION: OnceLock<u32> = OnceLock::new();
     *VERSION.get_or_init(|| {
