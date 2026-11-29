@@ -387,6 +387,8 @@ pub(crate) fn update_point_indicator(
 const GLOW_BANDS: [(f64, f32); 2] = [(1.5, 1.0), (6.0, 0.22)];
 /// How dark the display goes while point mode is on.
 const DIM: f64 = 0.22;
+/// The dim's colour: a deep navy, so the whole overlay reads faintly blue.
+const DIM_COLOR: u32 = 0x0008_1A3A;
 /// Matches the rounded corners of a Mac's screen.
 const CORNER_RADIUS: f64 = 12.0;
 /// A cool, quiet blue.
@@ -416,14 +418,18 @@ fn animate(key_path: &str, from: f64, to: f64, duration: f64) -> Retained<CABasi
     animation
 }
 
-/// The grid's look: hairline lines, letters on small dark pills so they read
-/// over anything, and the picked cell lit in the outline's blue.
-const LINE_ALPHA: f64 = 0.08;
+/// The grid's look: pale blue hairlines, white letters on deep blue pills so
+/// they read over anything, and the picked cell lit in the outline's blue.
+const LINE_ALPHA: f64 = 0.12;
 const LABEL_SIZE: f64 = 13.0;
-const LABEL_ALPHA: f64 = 0.85;
+const LABEL_ALPHA: f64 = 1.0;
 /// Labels other than the picked one, once a cell is picked.
-const LABEL_DIM_ALPHA: f64 = 0.4;
-const PILL_ALPHA: f64 = 0.55;
+const LABEL_DIM_ALPHA: f64 = 0.45;
+const PILL_ALPHA: f64 = 0.78;
+/// The letters' pills: a deep blue, with the letters white on top.
+const PILL_COLOR: u32 = 0x0014_3F7D;
+/// Grid lines, a pale blue.
+const LINE_COLOR: u32 = 0x009C_C8FF;
 const PICKED_FILL_ALPHA: f64 = 0.10;
 const PICKED_STROKE_ALPHA: f64 = 0.7;
 
@@ -459,7 +465,7 @@ define_class!(
                 path.setLineWidth(1.0);
                 path.stroke();
             }
-            hex(0x00FF_FFFF, LINE_ALPHA).setFill();
+            hex(LINE_COLOR, LINE_ALPHA).setFill();
             for line in &ivars.lines {
                 NSBezierPath::fillRect(*line);
             }
@@ -477,9 +483,9 @@ define_class!(
                 );
                 let radius = pill.size.height / 2.0;
                 let fill = if label.picked {
-                    hex(GLOW_COLOR, 0.85)
+                    hex(GLOW_COLOR, 1.0)
                 } else {
-                    hex(crate::minimap::HUD_FILL, PILL_ALPHA)
+                    hex(PILL_COLOR, PILL_ALPHA)
                 };
                 fill.setFill();
                 NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(pill, radius, radius)
@@ -501,7 +507,7 @@ impl GridView {
 fn label(text: &str, alpha: f64) -> Retained<NSAttributedString> {
     let font =
         NSFont::monospacedSystemFontOfSize_weight(LABEL_SIZE, unsafe { NSFontWeightSemibold });
-    let color = hex(crate::minimap::HUD_TEXT, alpha);
+    let color = hex(0x00FF_FFFF, alpha);
     let keys = [
         &*NSString::from_str("NSFont"),
         &*NSString::from_str("NSColor"),
@@ -696,7 +702,7 @@ fn glow_view(mtm: MainThreadMarker, size: NSSize) -> Option<Retained<NSView>> {
     // Steady, under the outline's breathing.
     let dim = CALayer::layer();
     dim.setFrame(bounds);
-    dim.setBackgroundColor(Some(&cg_color(0x0000_0000, DIM)));
+    dim.setBackgroundColor(Some(&cg_color(DIM_COLOR, DIM)));
     root.addSublayer(&dim);
 
     let outline = CALayer::layer();
