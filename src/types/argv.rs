@@ -170,6 +170,7 @@ fn parse_mouse_move(argv: &[&str]) -> Result<MouseMove> {
     match *argv.first().unwrap_or(&"") {
         "nextdisplay" => Ok(MouseMove::ToNextDisplay),
         "point" => Ok(MouseMove::Point),
+        "point-off" => Ok(MouseMove::PointOff),
         _ => Err(ParseError::new(format!("invalid mouse command '{argv:?}'"))),
     }
 }
@@ -191,6 +192,9 @@ impl Command {
                 vec!["mouse".to_string(), "nextdisplay".to_string()]
             }
             Command::Mouse(MouseMove::Point) => vec!["mouse".to_string(), "point".to_string()],
+            Command::Mouse(MouseMove::PointOff) => {
+                vec!["mouse".to_string(), "point-off".to_string()]
+            }
             Command::Quit => vec!["quit".to_string()],
             Command::Restart => vec!["restart".to_string()],
             Command::PrintState => vec!["printstate".to_string()],
@@ -344,6 +348,7 @@ mod tests {
             Command::StripShow,
             Command::Mouse(MouseMove::ToNextDisplay),
             Command::Mouse(MouseMove::Point),
+            Command::Mouse(MouseMove::PointOff),
         ] {
             assert_eq!(
                 format!("{:?}", round_trip(&command)),

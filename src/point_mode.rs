@@ -10,9 +10,10 @@
 //! ([`crate::platform::input::set_point_capture`]); this module holds the
 //! pure model, the system that runs it, and the `AppKit` indicator.
 
+use bevy::ecs::entity::Entity;
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::query::Has;
-use bevy::ecs::query::With;
+use bevy::ecs::query::{Added, With};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{NonSendMut, Query, Res, ResMut, SystemParam};
 use bevy::math::{DVec2, IRect, IVec2};
@@ -26,7 +27,9 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGDirectDisplayID;
-use objc2_foundation::{NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSAttributedString, NSDictionary, NSMutableAttributedString, NSPoint, NSRect, NSSize, NSString,
+};
 use objc2_quartz_core::{CALayer, CATransaction};
 use tracing::debug;
 
@@ -36,7 +39,7 @@ use crate::config::point_mode::PointKeys;
 pub use crate::config::point_mode::PointOverlay;
 use crate::ecs::ActiveDisplayMarker;
 use crate::ecs::FocusedMarker;
-use crate::ecs::focus::LastPointer;
+use crate::ecs::focus::{LastPointer, StripMotion, WindowMotion, at_rest};
 use crate::events::Event;
 use crate::hints::{Hints, labels};
 use crate::manager::Window;
@@ -202,11 +205,16 @@ pub struct ActivePoint {
     pub typed: String,
     /// The letters hint labels are made of.
     pub hint_alphabet: Vec<char>,
+    /// The window the hints are (being read) for.
+    pub hinted: Option<Entity>,
 }
 
 #[derive(Debug, Default, Resource)]
 pub struct PointMode {
     pub active: Option<ActivePoint>,
+    /// A window focus moved to with hints showing, and when: its hints are
+    /// read once it sits still there.
+    pub rehint: Option<(Entity, std::time::Duration)>,
 }
 
 /// Where the letter `key` jumps to, lit, and the cell it leaves waiting for
@@ -296,7 +304,7 @@ pub(crate) fn hint_alphabet(characters: &[char], keys: &PointKeys) -> Vec<char> 
 #[derive(SystemParam)]
 pub(crate) struct HintSource<'w, 's> {
     hints: ResMut<'w, Hints>,
-    focused: Query<'w, 's, &'static Window, With<FocusedMarker>>,
+    focused: Query<'w, 's, (Entity, &'static Window), With<FocusedMarker>>,
 }
 
 impl HintSource<'_, '_> {
@@ -304,8 +312,9 @@ impl HintSource<'_, '_> {
     /// window to read them off, switches it to the grid.
     fn request(&mut self, active: &mut ActivePoint) {
         active.typed.clear();
-        let window = self.focused.single().ok();
-        let target = window.and_then(|window| {
+        let focused = self.focused.single().ok();
+        active.hinted = focused.map(|(entity, _)| entity);
+        let target = focused.and_then(|(_, window)| {
             let visible = active.frame.intersect(window.frame());
             let pid = window.pid().ok()?;
             (!visible.is_empty()).then_some((pid, window.id(), visible))
@@ -361,6 +370,62 @@ pub(crate) fn receive_hints(mut hints: ResMut<Hints>, mut mode: ResMut<PointMode
             .map(|(label, rect)| Hint { label, rect })
             .collect(),
     );
+}
+
+/// How long a newly focused window has to be in place before its hints are
+/// read (its app may still be moving it), and how long that is waited for at
+/// most.
+const REHINT_SETTLE: std::time::Duration = std::time::Duration::from_millis(80);
+const REHINT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// With hints showing, focus moving to another window (a ⌃⌥-arrow, say)
+/// takes the hints with it: the old ones go at once, and the new window's
+/// are read once it is in place (see `rehint_settled`).
+pub(crate) fn hints_follow_focus(
+    focused: Query<Entity, Added<FocusedMarker>>,
+    mut mode: ResMut<PointMode>,
+    mut hints: ResMut<Hints>,
+    time: Res<Time>,
+) {
+    let Some(entity) = focused.iter().last() else {
+        return;
+    };
+    let Some(active) = mode.active.as_mut() else {
+        return;
+    };
+    // Focus given again to the window the hints are for is no move.
+    if active.overlay != PointOverlay::Hints || active.hinted == Some(entity) {
+        return;
+    }
+    active.hinted = Some(entity);
+    active.hints = HintTargets::Loading;
+    active.typed.clear();
+    active.lit = None;
+    hints.abandon();
+    mode.rehint = Some((entity, time.elapsed()));
+}
+
+/// Reads the hints of the window focus moved to, once it is in place.
+pub(crate) fn rehint_settled(
+    mut mode: ResMut<PointMode>,
+    time: Res<Time>,
+    motion: WindowMotion,
+    strips: StripMotion,
+    mut source: HintSource,
+) {
+    let Some((entity, since)) = mode.rehint else {
+        return;
+    };
+    let waited = time.elapsed().saturating_sub(since);
+    if waited < REHINT_SETTLE || !at_rest(entity, &motion, &strips) && waited < REHINT_TIMEOUT {
+        return;
+    }
+    mode.rehint = None;
+    if let Some(active) = mode.active.as_mut()
+        && active.overlay == PointOverlay::Hints
+    {
+        source.request(active);
+    }
 }
 
 /// Puts the lit letter out if the pointer is no longer where the jump put
@@ -490,6 +555,9 @@ pub(crate) fn drive_point_mode(
                 // Nowhere to point: give the keyboard straight back.
                 set_point_capture(mode.active.is_some());
             }
+            Event::Command {
+                command: Command::Mouse(MouseMove::PointOff),
+            } if mode.active.is_some() => leave(&mut mode, &mut glide),
             Event::PointKey { keycode, cmd } => {
                 let Some(active) = mode.active.clone() else {
                     // Point mode is over; whatever still holds the keyboard
@@ -654,6 +722,7 @@ fn start(
         hints: HintTargets::Unavailable,
         typed: String::new(),
         hint_alphabet: alphabet,
+        hinted: None,
     })
 }
 
@@ -702,12 +771,20 @@ const SUB_LABEL_SIZE: f64 = 11.0;
 const SUB_LABEL_ALPHA: f64 = 0.85;
 const SUB_LINE_ALPHA: f64 = 0.12;
 
+/// A label's pill: its fill, and a hairline round it, as colour and
+/// opacity.
+#[derive(Clone, Copy)]
+struct Pill {
+    fill: (u32, f64),
+    stroke: Option<(u32, f64)>,
+}
+
 struct Label {
     text: Retained<NSAttributedString>,
     /// The cell, in the view's coordinates.
     cell: NSRect,
-    /// A pill behind the text, of this colour and opacity.
-    pill: Option<(u32, f64)>,
+    /// A pill behind the text.
+    pill: Option<Pill>,
 }
 
 struct GridViewIvars {
@@ -742,16 +819,22 @@ define_class!(
                     label.cell.origin.x + (label.cell.size.width - size.width) / 2.0,
                     label.cell.origin.y + (label.cell.size.height - size.height) / 2.0,
                 );
-                if let Some((rgb, alpha)) = label.pill {
-                    let pad = NSSize::new(4.0, 1.5);
+                if let Some(Pill { fill, stroke }) = label.pill {
+                    let pad = NSSize::new(4.5, 1.5);
                     let pill = NSRect::new(
                         NSPoint::new(origin.x - pad.width, origin.y - pad.height),
                         NSSize::new(size.width + 2.0 * pad.width, size.height + 2.0 * pad.height),
                     );
-                    let radius = pill.size.height / 2.0;
-                    hex(rgb, alpha).setFill();
-                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(pill, radius, radius)
-                        .fill();
+                    let radius = (pill.size.height / 2.0).min(5.0);
+                    let path =
+                        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(pill, radius, radius);
+                    hex(fill.0, fill.1).setFill();
+                    path.fill();
+                    if let Some((rgb, alpha)) = stroke {
+                        hex(rgb, alpha).setStroke();
+                        path.setLineWidth(1.0);
+                        path.stroke();
+                    }
                 }
                 let _: () = unsafe { msg_send![&*label.text, drawAtPoint: origin] };
             }
@@ -887,14 +970,34 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
     )
 }
 
-/// Hint labels: a dark pill each, just below the middle of its element (as
-/// Neru places them), white; once some of a label is typed, only the ones
-/// that go on that way, in turquoise. The hint just jumped to is turquoise.
+/// Hint labels: a blue pill each with a lighter blue hairline round it and
+/// white letters, just below the middle of its element (as Neru places
+/// them). Once some of a label is typed, only the labels that go on that way
+/// show, the typed letters faded to light blue. The hint just jumped to turns
+/// white with blue letters.
 const HINT_LABEL_SIZE: f64 = 11.0;
-const HINT_PILL: u32 = 0x0016_1A1D;
-const HINT_PILL_ALPHA: f64 = 0.85;
+const HINT_BLUE: u32 = 0x0025_63EB;
+const HINT_BLUE_ALPHA: f64 = 0.94;
+const HINT_EDGE: u32 = 0x0093_C5FD;
+const HINT_EDGE_ALPHA: f64 = 0.9;
+const HINT_TEXT: u32 = 0x00FF_FFFF;
+/// The letters already typed.
+const HINT_TYPED_TEXT: u32 = 0x00BF_DBFE;
 /// How far below its element a hint's label sits.
 const HINT_GAP: i32 = 2;
+
+/// `typed` in `HINT_TYPED_TEXT`, then the rest of `label` in `rest`.
+fn hint_text(label: &str, typed: usize, rest: u32) -> Retained<NSAttributedString> {
+    let label = label.to_ascii_uppercase();
+    let (head, tail) = label.split_at(typed.min(label.len()));
+    let whole = NSMutableAttributedString::new();
+    for (part, rgb) in [(head, HINT_TYPED_TEXT), (tail, rest)] {
+        if !part.is_empty() {
+            whole.appendAttributedString(&self::label(part, rgb, 1.0, HINT_LABEL_SIZE));
+        }
+    }
+    Retained::into_super(whole)
+}
 
 /// The hints over `active`'s display, in a view of `size`.
 fn hints_view(
@@ -914,17 +1017,28 @@ fn hints_view(
         )
     };
     let lit = active.lit.map(|lit| lit.zone);
+    let typed = active.typed.len();
     let labels = hints
         .iter()
         .enumerate()
         .filter(|(_, hint)| hint.label.starts_with(&active.typed))
         .map(|(index, hint)| {
             let (text, pill) = if lit == Some(index) {
-                (PICKED_HINT_TEXT, (ACCENT_COLOR, 1.0))
-            } else if active.typed.is_empty() {
-                (0x00FF_FFFF, (HINT_PILL, HINT_PILL_ALPHA))
+                (
+                    hint_text(&hint.label, 0, HINT_BLUE),
+                    Pill {
+                        fill: (HINT_TEXT, 1.0),
+                        stroke: Some((HINT_BLUE, 1.0)),
+                    },
+                )
             } else {
-                (ACCENT_COLOR, (HINT_PILL, HINT_PILL_ALPHA))
+                (
+                    hint_text(&hint.label, typed, HINT_TEXT),
+                    Pill {
+                        fill: (HINT_BLUE, HINT_BLUE_ALPHA),
+                        stroke: Some((HINT_EDGE, HINT_EDGE_ALPHA)),
+                    },
+                )
             };
             // A strip as tall as a label, just under the element, kept on
             // the display.
@@ -932,7 +1046,7 @@ fn hints_view(
             let top = (hint.rect.max.y + HINT_GAP).min(frame.max.y - height);
             let under = IRect::new(hint.rect.min.x, top, hint.rect.max.x, top + height);
             Label {
-                text: label(&hint.label.to_ascii_uppercase(), text, 1.0, HINT_LABEL_SIZE),
+                text,
                 cell: local(under),
                 pill: Some(pill),
             }
@@ -948,9 +1062,6 @@ fn hints_view(
         },
     )
 }
-
-/// The letters of the hint just jumped to, dark on its turquoise pill.
-const PICKED_HINT_TEXT: u32 = 0x0004_2228;
 
 /// Owns the panel that draws the edge glow and the grid (and the dim, if
 /// any).

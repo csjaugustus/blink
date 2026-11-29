@@ -69,8 +69,15 @@ impl HintCollector {
     /// A stand-in that answers every request with `targets`, at once.
     #[cfg(test)]
     pub fn fixed(targets: Vec<IRect>) -> Self {
+        Self::answering(move |_| targets.clone())
+    }
+
+    /// A stand-in that answers every request with what `answer` makes of
+    /// it, at once.
+    #[cfg(test)]
+    pub fn answering(answer: impl Fn(HintRequest) -> Vec<IRect> + Send + Sync + 'static) -> Self {
         Self {
-            collect: Arc::new(move |_| targets.clone()),
+            collect: Arc::new(answer),
             threaded: false,
         }
     }
@@ -138,6 +145,11 @@ impl Hints {
             answer();
         }
         request.generation
+    }
+
+    /// Forgets the request still out: its reply, when it comes, is dropped.
+    pub fn abandon(&mut self) {
+        self.pending = None;
     }
 
     /// The reply to the pending request, once it is in. Replies to older

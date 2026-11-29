@@ -316,7 +316,7 @@ pub(super) struct FocusWindow {
 
 /// Protects command focus until its pending layout has queued movement targets.
 #[derive(Component)]
-pub(super) struct PendingFocusLayout;
+pub(crate) struct PendingFocusLayout;
 
 fn clear_pending_focus_layout(
     pending: Populated<Entity, (With<PendingFocusLayout>, Without<ReshuffleAroundMarker>)>,
@@ -758,7 +758,7 @@ impl LastPointer {
 }
 
 /// Whether windows are moving or resizing, and whether strips are.
-type WindowMotion<'w, 's> = Query<
+pub(crate) type WindowMotion<'w, 's> = Query<
     'w,
     's,
     (
@@ -767,13 +767,13 @@ type WindowMotion<'w, 's> = Query<
         Has<PendingFocusLayout>,
     ),
 >;
-type StripMotion<'w, 's> =
+pub(crate) type StripMotion<'w, 's> =
     Query<'w, 's, (&'static LayoutStrip, Has<RepositionMarker>, Has<Scrolling>)>;
 
 /// Whether `entity` sits still where its frame says: neither it nor its strip
 /// is moving, scrolling, resizing or waiting to be laid out. While it is
 /// not, a pointer over it says nothing about where on it the user put it.
-fn at_rest(entity: Entity, windows: &WindowMotion, strips: &StripMotion) -> bool {
+pub(crate) fn at_rest(entity: Entity, windows: &WindowMotion, strips: &StripMotion) -> bool {
     windows
         .get(entity)
         .is_ok_and(|(moving, resizing, pending)| !moving && !resizing && !pending)

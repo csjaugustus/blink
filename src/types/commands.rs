@@ -313,6 +313,8 @@ pub enum MouseMove {
     /// Starts point mode, where the keys under each hand jump the pointer to
     /// zones of the display with the cursor and the arrow keys nudge it.
     Point,
+    /// Ends point mode, the pointer where it is, without a click.
+    PointOff,
 }
 
 /// Represents a command that can be issued to the window manager.

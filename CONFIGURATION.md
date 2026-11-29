@@ -272,7 +272,8 @@ its element; it lights up. Labels are made of `hint_characters` (the home row by
 default), one letter each when there are few enough, two (or three) when
 there are more; a key no label goes on with is ignored, and Escape backs out
 of what is typed so far. A window with nothing to label (a game, a canvas)
-shows the grid instead.
+shows the grid instead. Moving focus to another window while hints show
+(⌃⌥-arrow, say) brings up that window's hints once it is in place.
 
 **Grid**: the display cut into one cell per key of the keyboard's three letter
 rows:
@@ -326,7 +327,8 @@ hint_characters = "asdfghjkl"  # the letters hint labels are made of
 Keys are matched by the key that types them on your keyboard layout. To start
 point mode with a key combination instead of a tap, set `trigger = "none"` and
 bind `mouse_point` (for example `mouse_point = "cmd - semicolon"`). From Lua,
-use `blink.mouse.point()`.
+use `blink.mouse.point()`. `blink send-cmd mouse point` starts it from a
+script and `blink send-cmd mouse point-off` ends it, without a click.
 
 ## 5. Keybindings (`[bindings]`)
 

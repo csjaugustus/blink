@@ -607,3 +607,59 @@ fn no_hints_shows_the_grid_and_tab_switches() {
         })
         .run(vec![settle(), start(), press(TAB), press(TAB), letter('a')]);
 }
+
+/// Focus moving to another window with hints showing (a ⌃⌥-arrow) takes the
+/// hints with it: the labels are the new window's.
+#[test]
+fn hints_follow_focus_to_another_window() {
+    let on_first = IRect::new(40, 300, 90, 320);
+    let on_second = IRect::new(500, 600, 560, 620);
+    let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reads.clone();
+    let collector = crate::hints::HintCollector::answering(move |request| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        vec![if request.window == 0 {
+            on_first
+        } else {
+            on_second
+        }]
+    });
+    let mut harness = TestHarness::new().with_windows(2);
+    harness
+        .world()
+        .insert_resource(crate::hints::Hints::with_collector(collector));
+    let tick = || Event::Command {
+        command: Command::PrintState,
+    };
+
+    harness
+        .on_iteration(1, {
+            let reads = reads.clone();
+            move |world, _state| {
+                assert_eq!(overlay(world), Some(crate::point_mode::PointOverlay::Hints));
+                let reads = reads.load(std::sync::atomic::Ordering::Relaxed);
+                assert_eq!(reads, 1, "read once on starting");
+            }
+        })
+        .on_iteration(4, move |world, state| {
+            let reads = reads.load(std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(reads, 2, "and once more for the new window");
+            assert!(active(world), "still on, after the hotkey");
+            assert_eq!(
+                state.cursor_position(),
+                on_second.center(),
+                "the label was the second window's"
+            );
+        })
+        .run(vec![
+            settle(),
+            start(),
+            Event::Command {
+                command: Command::Window(crate::commands::Operation::Focus(
+                    crate::commands::Direction::East,
+                )),
+            },
+            tick(),
+            letter('a'),
+        ]);
+}

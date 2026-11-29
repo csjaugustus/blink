@@ -218,8 +218,12 @@ pub fn register_systems(app: &mut bevy::app::App) {
         Update,
         (
             crate::point_mode::drive_point_mode.run_if(on_message::<Event>),
+            // Every frame, point mode on or off, so a focus change from
+            // before it started is not taken for a new one.
+            crate::point_mode::hints_follow_focus,
+            crate::point_mode::rehint_settled
+                .run_if(|mode: Res<crate::point_mode::PointMode>| mode.rehint.is_some()),
             crate::point_mode::receive_hints
-                .after(crate::point_mode::drive_point_mode)
                 .run_if(|hints: Res<crate::hints::Hints>| hints.pending.is_some()),
             crate::point_mode::glide_pointer
                 .run_if(|glide: Res<crate::point_mode::PointGlide>| glide.gliding()),
