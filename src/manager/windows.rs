@@ -1028,7 +1028,7 @@ impl WindowApi for WindowOS {
             }
 
             let radii_ref = unsafe {
-                // Load the function dynamicaly, because it exists only on macOS 26.x
+                // Loaded at run time: it only exists from macOS 26 on.
                 let s = c"SLSWindowIteratorGetCornerRadii";
                 let p = libc::dlsym(libc::RTLD_DEFAULT, s.as_ptr());
                 if p.is_null() {
@@ -1043,8 +1043,10 @@ impl WindowApi for WindowOS {
             if radii.is_empty() {
                 return None;
             }
-            // Get first corner radius (usually all corners are the same)
-            radii.get(0)?.as_i64().map(|v| v as f64)
+            // The first corner's radius (all four are the same on a normal
+            // window), fractions kept: they are points, and a curve half a
+            // point off shows against the window's own.
+            radii.get(0)?.as_f64()
         })
     }
 }

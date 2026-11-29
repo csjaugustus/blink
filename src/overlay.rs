@@ -81,6 +81,10 @@ define_class!(
             if ivars.has_cutout {
                 let half = if ivars.has_border { ivars.border_width / 2.0 } else { 0.0 };
                 let radius = ivars.border_radius as CGFloat;
+                // The hole's corners follow the outer edge of the border's
+                // stroke, which is `half` further out than the window's
+                // curve: same centre, so the curves stay parallel.
+                let hole_radius = radius + half as CGFloat;
 
                 // Expand the cutout by half the border width so the clear hole
                 // extends just past the window edge. The border straddles the
@@ -95,7 +99,9 @@ define_class!(
                 if let Some(ctx) = NSGraphicsContext::currentContext() {
                     ctx.setCompositingOperation(NSCompositingOperation::Clear);
                     let hole = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                        cutout, radius, radius,
+                        cutout,
+                        hole_radius,
+                        hole_radius,
                     );
                     hole.fill();
                     ctx.setCompositingOperation(NSCompositingOperation::SourceOver);

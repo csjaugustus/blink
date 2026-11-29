@@ -736,7 +736,9 @@ impl Config {
             .or(config.options.border_radius.clone())
             .unwrap_or(BorderRadiusOption::Auto)
         {
-            BorderRadiusOption::Auto if macos_major_version() == 26 => BorderRadiusOption::Auto,
+            // Detected from the window server, which can tell from macOS 26
+            // on; earlier releases fall back to a fixed radius.
+            BorderRadiusOption::Auto if macos_major_version() >= 26 => BorderRadiusOption::Auto,
             BorderRadiusOption::Value(value) => BorderRadiusOption::Value(value.max(0.0)),
             BorderRadiusOption::Auto => BorderRadiusOption::Value(10.0),
         }
@@ -2722,9 +2724,9 @@ fn test_config_defaults() {
     assert_eq!(config.border_color(true), (1.0, 1.0, 1.0));
     assert_eq!(config.border_opacity(), 1.0);
     assert_eq!(config.border_width(), 2.0);
-    // Automatic radius detection is only enabled on macOS 26; other
+    // Automatic radius detection is enabled from macOS 26 on; earlier
     // releases use the fixed-radius fallback.
-    let expected_radius = if macos_major_version() == 26 {
+    let expected_radius = if macos_major_version() >= 26 {
         BorderRadiusOption::Auto
     } else {
         BorderRadiusOption::Value(10.0)
