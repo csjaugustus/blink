@@ -211,3 +211,38 @@ fn a_float_is_under_the_strip_only_behind_a_window_it_overlaps() {
         ["behind"]
     );
 }
+
+/// A window a float rule matches, found already in the Dock (as when blink
+/// starts with it minimized), is minimized rather than a float on screen, and
+/// floats again when it comes back.
+#[test]
+fn a_float_found_minimized_counts_as_minimized_until_it_comes_back() {
+    let config = Config::try_from(
+        r#"
+[windows.floats]
+title = "float"
+floating = true
+"#,
+    )
+    .expect("config should parse");
+    let tick = || Event::Command {
+        command: Command::PrintState,
+    };
+    TestHarness::new()
+        .with_config(config)
+        .with_windows(1)
+        .with_window(2, |window| {
+            window.title = "float".to_string();
+            window.minimized = true;
+        })
+        .on_iteration(0, |world, state| {
+            let entity = find_window_entity(2, world);
+            assert!(
+                matches!(world.get::<Unmanaged>(entity), Some(Unmanaged::Minimized)),
+                "in the Dock, not on screen"
+            );
+            state.os_minimize_window(2, false);
+        })
+        .on_iteration(1, |world, _state| assert_floating(world, 2))
+        .run(vec![tick(), tick()]);
+}

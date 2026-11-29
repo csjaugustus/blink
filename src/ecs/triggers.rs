@@ -5,7 +5,9 @@ use bevy::ecs::lifecycle::{Add, Remove, RemovedComponents};
 use bevy::ecs::message::{MessageReader, MessageWriter};
 use bevy::ecs::observer::On;
 use bevy::ecs::query::{Added, Has, With, Without};
-use bevy::ecs::system::{Commands, NonSendMut, ParamSet, Populated, Query, Res, ResMut, Single};
+use bevy::ecs::system::{
+    Commands, EntityCommands, NonSendMut, ParamSet, Populated, Query, Res, ResMut, Single,
+};
 use bevy::math::IRect;
 use bevy::time::Time;
 use notify::event::{DataChange, MetadataKind, ModifyKind};
@@ -1468,6 +1470,17 @@ fn watch_float_rule(window: &Window, entity: Entity, commands: &mut Commands) {
     ));
 }
 
+/// Takes a window a float rule matches out of the tiling. One already in the
+/// Dock is minimized, not a float on screen; it floats again once it comes
+/// back.
+fn mark_floating(window: &Window, entity_commands: &mut EntityCommands) {
+    if window.is_minimized() {
+        entity_commands.try_insert((Unmanaged::Minimized, MinimizedFromFloating));
+    } else {
+        entity_commands.try_insert(Unmanaged::Floating);
+    }
+}
+
 #[instrument(level = Level::DEBUG, skip_all)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_window_positions(
@@ -1522,7 +1535,7 @@ pub(super) fn apply_window_positions(
             }
             if let Ok(mut entity_commands) = ctx.commands.get_entity(entity) {
                 // Avoid managing window if it's floating.
-                entity_commands.try_insert(Unmanaged::Floating);
+                mark_floating(window, &mut entity_commands);
             }
             if initializing.is_none() {
                 watch_float_rule(window, entity, &mut ctx.commands);

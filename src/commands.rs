@@ -294,6 +294,12 @@ pub(crate) fn visible_floating_entities(
             if !workspace_window_ids.contains(&window.id()) {
                 return None;
             }
+            // Asked of macOS, not of the Unmanaged marker, which a missed
+            // notification can leave stale: focusing a float in the Dock
+            // would bring it back up.
+            if window.is_minimized() {
+                return None;
+            }
             let frame = windows.frame(entity)?;
             (!display_bounds.intersect(frame).is_empty()).then_some(entity)
         })

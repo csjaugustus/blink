@@ -139,3 +139,31 @@ fn an_empty_workspace_hands_focus_to_a_float_still_on_screen() {
             command(Operation::VirtualNumber(0)),
         ]);
 }
+
+#[test]
+fn an_empty_workspace_leaves_a_minimized_float_minimized() {
+    // Window 1 floats, then is minimized behind blink's back: macOS has it
+    // in the Dock while blink still has it down as a float on screen (as a
+    // float rule left it when blink started up with it minimized).
+    TestHarness::new()
+        .with_windows(2)
+        .on_iteration(3, |world, state| {
+            assert_focused!(world, 0);
+            state.update_window(1, |window| window.minimized = true);
+        })
+        .on_iteration(4, |world, state| {
+            assert_eq!(
+                focused_ids(world),
+                Vec::<i32>::new(),
+                "nothing to focus: the float is in the Dock"
+            );
+            assert!(state.is_minimized(1), "and stays there");
+        })
+        .run(vec![
+            Event::MenuOpened { window_id: 0 },
+            command(Operation::Focus(Direction::Nth(1))),
+            command(Operation::Manage),
+            command(Operation::FocusManaged),
+            command(Operation::VirtualAdd),
+        ]);
+}
