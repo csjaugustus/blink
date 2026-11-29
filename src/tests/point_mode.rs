@@ -227,7 +227,6 @@ fn a_held_nudge_glides_faster_and_stops_on_release() {
         tick(), // no cell picked: the whole display is open to it
         press(left),
         tick(),
-        tick(),
         release(left),
         tick(),
     ];
@@ -239,22 +238,23 @@ fn a_held_nudge_glides_faster_and_stops_on_release() {
     harness = harness.on_iteration(1, move |_world, state| {
         state.set_cursor_position(start);
     });
-    for iteration in 2..=6 {
+    // Half a second a step: held for two, released at the start of the
+    // third.
+    for iteration in 2..=5 {
         let trail = trail.clone();
         harness = harness.on_iteration(iteration, move |world, state| {
             let mut trail = trail.borrow_mut();
             trail.push(start.x - state.cursor_position().x);
             assert_eq!(state.cursor_position().y, start.y, "straight left");
-            if iteration < 6 {
+            if iteration < 5 {
                 return;
             }
             assert!(active(world));
             assert!(trail[0] > 10, "the first nudge, then gliding: {trail:?}");
-            assert!(
-                trail[2] - trail[1] > trail[1] - trail[0],
-                "speeding up: {trail:?}"
-            );
-            assert_eq!(trail[3], trail[4], "released, it stops: {trail:?}");
+            assert!(trail[1] - trail[0] > trail[0], "speeding up: {trail:?}");
+            assert!(trail[1] < 1800, "short of the display's edge: {trail:?}");
+            assert_eq!(trail[1], trail[2], "released, it stops: {trail:?}");
+            assert_eq!(trail[2], trail[3], "and stays stopped: {trail:?}");
         });
     }
     harness.run(commands);

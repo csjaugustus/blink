@@ -140,21 +140,24 @@ pub struct PointMode {
 
 /// A held nudge key does one nudge at once, then, after this long, starts the
 /// pointer gliding.
-const HOLD_DELAY: f64 = 0.15;
+const HOLD_DELAY: f64 = 0.12;
 /// Gliding starts at this speed, in points a second...
-const GLIDE_START: f64 = 250.0;
+const GLIDE_START: f64 = 350.0;
 /// ... and gathers pace to this one over `GLIDE_RAMP` seconds.
-const GLIDE_MAX: f64 = 1600.0;
-const GLIDE_RAMP: f64 = 1.2;
+const GLIDE_MAX: f64 = 2400.0;
+const GLIDE_RAMP: f64 = 0.8;
+/// How the pace gathers: above 1 it starts gently, so short holds stay easy
+/// to aim; below 2 it does not dawdle there, so long ones get going.
+const GLIDE_CURVE: f64 = 1.6;
 
 /// How fast a nudge key held for `held_for` seconds moves the pointer, in
-/// points a second. Eases in, so short holds stay easy to aim.
+/// points a second.
 pub(crate) fn glide_speed(held_for: f64) -> f64 {
     if held_for < HOLD_DELAY {
         return 0.0;
     }
     let ramp = ((held_for - HOLD_DELAY) / GLIDE_RAMP).clamp(0.0, 1.0);
-    GLIDE_START + (GLIDE_MAX - GLIDE_START) * ramp * ramp
+    GLIDE_START + (GLIDE_MAX - GLIDE_START) * ramp.powf(GLIDE_CURVE)
 }
 
 /// A nudge key that is down.
@@ -752,7 +755,7 @@ mod tests {
         assert_eq!(glide_speed(HOLD_DELAY - 0.01), 0.0);
         assert_eq!(glide_speed(HOLD_DELAY), GLIDE_START);
         let mut last = GLIDE_START;
-        for tenth in 1..=12 {
+        for tenth in 1..=8 {
             let speed = glide_speed(HOLD_DELAY + f64::from(tenth) / 10.0);
             assert!(speed > last, "keeps speeding up");
             last = speed;
@@ -782,7 +785,9 @@ mod tests {
             since: 0.0,
         });
         glide.carry = DVec2::ZERO;
-        assert_eq!(glide.step(now, 0.1), IVec2::new(-25, -25));
+        // A tenth of a second at the start speed, both ways.
+        let tenth = DVec2::splat(-GLIDE_START / 10.0).trunc().as_ivec2();
+        assert_eq!(glide.step(now, 0.1), tenth);
     }
 
     #[test]
