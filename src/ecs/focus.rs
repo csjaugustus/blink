@@ -10,7 +10,7 @@ use bevy::ecs::message::{Message, MessageReader, MessageWriter};
 use bevy::ecs::observer::On;
 use bevy::ecs::query::{Added, Has, With, Without};
 use bevy::ecs::resource::Resource;
-use bevy::ecs::schedule::IntoScheduleConfigs as _;
+use bevy::ecs::schedule::{IntoScheduleConfigs as _, SystemCondition as _};
 use bevy::ecs::system::{Commands, NonSend, Populated, Query, Res, ResMut, Single, SystemParam};
 use bevy::math::{IRect, IVec2};
 use bevy::prelude::Event as BevyEvent;
@@ -119,7 +119,6 @@ impl Plugin for FocusEventsPlugin {
         app.init_resource::<FocusHistory>();
         app.init_resource::<KeyboardIntent>();
         app.init_resource::<LastPointer>();
-        app.init_resource::<PointerRest>();
         app.init_resource::<PointerRide>();
         app.add_message::<PageHapticRequest>();
         app.add_systems(
@@ -127,13 +126,6 @@ impl Plugin for FocusEventsPlugin {
             (
                 detect_focus_rejection.in_set(super::UpdateSet::Events),
                 fix_window_size_on_focus.in_set(super::UpdateSet::Focus),
-                remember_pointer
-                    .in_set(super::UpdateSet::Input)
-                    .run_if(bevy::ecs::schedule::common_conditions::on_message::<InputEvent>),
-                remember_resting_pointer
-                    .in_set(super::UpdateSet::Input)
-                    .after(remember_pointer)
-                    .run_if(|rest: Res<PointerRest>| rest.0.is_some()),
                 autocenter_window_on_focus
                     .in_set(super::UpdateSet::Layout)
                     .after(super::layout::layout_strip_changed)
@@ -144,9 +136,20 @@ impl Plugin for FocusEventsPlugin {
         // it moves (and the window it leaves) is known to be the keyboard's.
         app.add_systems(
             bevy::app::PreUpdate,
-            note_keybinds
-                .in_set(super::PreUpdateSet::Demux)
-                .run_if(bevy::ecs::schedule::common_conditions::on_message::<Event>),
+            (
+                note_keybinds
+                    .in_set(super::PreUpdateSet::Demux)
+                    .run_if(bevy::ecs::schedule::common_conditions::on_message::<Event>),
+                // Also before commands move focus: a move of the mouse made
+                // before a key is pressed counts for the window focused then.
+                remember_pointer
+                    .in_set(super::PreUpdateSet::Demux)
+                    .after(super::systems::demux_input_events)
+                    .run_if(
+                        bevy::ecs::schedule::common_conditions::on_message::<InputEvent>
+                            .or_eager(|last: Res<LastPointer>| last.1.is_some()),
+                    ),
+            ),
         );
         app.add_systems(
             PostUpdate,
@@ -179,7 +182,6 @@ impl Plugin for FocusEventsPlugin {
             .add_observer(maintain_verify_focus_singleton)
             .add_observer(virtual_strip_activated)
             .add_observer(stray_focus_observer)
-            .add_observer(remember_pointer_on_leaving)
             .add_observer(focus_window_trigger)
             .add_observer(raise_window_trigger);
     }
@@ -562,6 +564,7 @@ fn mouse_follows_focus(
     keyboard: KeyboardNavigation,
     mut last: ResMut<LastPointer>,
     mut ride: ResMut<PointerRide>,
+    mut commands: Commands,
 ) {
     let entity = *focused;
     // Only focus moved from the keyboard brings the pointer along: closing a
@@ -587,16 +590,7 @@ fn mouse_follows_focus(
         global_state.skip_reshuffle(),
         global_state.ffm_flag()
     );
-    // A focus change the pointer caused, such as a click into the window,
-    // leaves the pointer where it is: it is already on the window.
-    let pointer = window_manager.cursor_position().map(origin_from);
-    let pointer_on_window = windows
-        .frame(entity)
-        .zip(pointer)
-        .is_some_and(|(frame, pointer)| frame.contains(pointer));
-
     if config.mouse_follows_focus()
-        && !pointer_on_window
         && !global_state.skip_reshuffle()
         && global_state.ffm_flag().is_none_or(|id| id != window.id())
         && let Some(frame) = windows.frame(entity)
@@ -605,16 +599,27 @@ fn mouse_follows_focus(
             .find(|(strip, _, _, _, _, _)| strip.contains(entity))
         && let Ok(display) = displays.get(child.parent())
     {
-        // To the window's spot where the window is now; from there the
-        // pointer rides along with it as it slides into place (see
-        // `ride_pointer`), rather than jumping ahead and correcting later.
+        // Back to where the pointer last was on the window; a window it
+        // has never been on gets it in its middle, and that is its spot
+        // until the pointer moves on it.
+        let memory = memories.get(entity).copied().unwrap_or_else(|_| {
+            let memory = PointerMemory::centred(frame);
+            commands.entity(entity).try_insert(memory);
+            memory
+        });
+        // To that spot where the window is now; from there the pointer
+        // rides along with it as it slides into place (see `ride_pointer`).
         let display = display.bounds();
-        let origin = ride_target(memories.get(entity).ok(), frame, display);
-        debug!("moving the pointer to {} {origin}", window.id());
+        let origin = ride_target(&memory, frame, display);
+        debug!(
+            "focus to {} at {frame:?}: {memory:?}, pointer to {origin}",
+            window.id()
+        );
         window_manager.warp_mouse(origin);
         last.0 = Some(origin);
         ride.0 = Some(Ride {
             entity,
+            memory,
             display,
             warped_to: origin,
             frame: None,
@@ -623,29 +628,27 @@ fn mouse_follows_focus(
     }
 }
 
-/// Where the pointer goes on a window now at `frame` on `display`: its
-/// remembered spot (see [`PointerMemory`]), or for a window it has never
-/// been on, the middle of the part on screen. While the window is (all but)
-/// off screen, the pointer waits at the display's edge, level with the spot,
-/// to be picked up as the window slides in.
-pub(crate) fn ride_target(memory: Option<&PointerMemory>, frame: IRect, display: IRect) -> Origin {
+/// Where the pointer goes on a window now at `frame` on `display`: its spot
+/// (see [`PointerMemory`]), on the part of the window on screen. While the
+/// window is (all but) off screen, the pointer waits at the display's edge,
+/// level with the spot, to be picked up as the window slides in.
+pub(crate) fn ride_target(memory: &PointerMemory, frame: IRect, display: IRect) -> Origin {
     /// Less of the window than this on screen, either way, and it is not
     /// there yet.
     const ROOM: i32 = 40;
     let visible = display.intersect(frame);
     let on_screen = visible.width() > ROOM && visible.height() > ROOM;
-    let spot = match memory {
-        Some(memory) => memory.recall(frame),
-        None if on_screen => visible.center(),
-        None => frame.center(),
-    };
-    land_on(spot, if on_screen { visible } else { display })
+    land_on(
+        memory.recall(frame),
+        if on_screen { visible } else { display },
+    )
 }
 
-/// Where the pointer last rested on a window: its offset from the window's
-/// top-left corner, and the window's size then. Recorded as keyboard focus
-/// leaves the window, and recalled when it comes back, fitted to whatever
-/// size the window has by then (see [`remap`]).
+/// Where the pointer last was on a window: its offset from the window's
+/// top-left corner, and the window's size then. Kept up to date as the
+/// pointer moves on the focused window, and recalled when keyboard focus
+/// comes back, fitted to whatever size the window has by then (see
+/// [`remap`]), so resizing never makes it drift.
 #[derive(Clone, Copy, Component, Debug, PartialEq, Eq)]
 pub struct PointerMemory {
     offset: IVec2,
@@ -657,6 +660,15 @@ impl PointerMemory {
     #[cfg(test)]
     pub(crate) fn new(offset: IVec2, size: IVec2) -> Self {
         Self { offset, size }
+    }
+
+    /// The middle of a window at `frame`: the spot of a window the pointer
+    /// has never been on.
+    pub(crate) fn centred(frame: IRect) -> Self {
+        Self {
+            offset: frame.size() / 2,
+            size: frame.size(),
+        }
     }
 
     /// The memory of `pointer` on `frame`, if it is on it.
@@ -746,14 +758,17 @@ fn note_keybinds(
 /// The pointer's position as of the last real mouse event, or of blink's
 /// own last warp. An event at the same position is not the user moving the
 /// mouse (scrolling sends one when the fingers lift, for focus follows
-/// mouse), so it is not remembered.
+/// mouse), so it is not remembered. And where point mode moved the pointer
+/// to, still to be remembered.
 #[derive(Debug, Default, Resource)]
-pub struct LastPointer(Option<Origin>);
+pub struct LastPointer(Option<Origin>, Option<Origin>);
 
 impl LastPointer {
-    /// Notes that blink itself put the pointer at `at`.
+    /// Notes that the user moved the pointer to `at` with the keyboard
+    /// (point mode): remembered as if with the mouse.
     pub(crate) fn warped(&mut self, at: Origin) {
         self.0 = Some(at);
+        self.1 = Some(at);
     }
 }
 
@@ -783,24 +798,18 @@ pub(crate) fn at_rest(entity: Entity, windows: &WindowMotion, strips: &StripMoti
             .all(|(_, moving, scrolling)| !moving && !scrolling)
 }
 
-/// Where the pointer came to a stop after the user last moved the mouse,
-/// and when: once it has stayed put for [`REST`], that is where it rests.
-#[derive(Clone, Copy, Debug, Default, Resource)]
-pub struct PointerRest(Option<(Origin, Duration)>);
-
-/// How long the pointer has to stay put to count as resting somewhere, as
-/// opposed to passing over on its way elsewhere (out of a window, say).
-const REST: Duration = Duration::from_millis(250);
-
-/// Notes each real move of the mouse as where the pointer may come to rest.
+/// Remembers where the pointer is on the focused window whenever the user
+/// moves it, with the mouse or with point mode.
 fn remember_pointer(
     mut input: MessageReader<InputEvent>,
-    clock: Res<Time>,
+    focused: Query<Entity, With<FocusedMarker>>,
+    windows: Windows,
+    memories: Query<&PointerMemory>,
     config: Res<Config>,
     mut last: ResMut<LastPointer>,
-    mut rest: ResMut<PointerRest>,
+    mut commands: Commands,
 ) {
-    let Some(point) = input
+    let moved = input
         .read()
         .filter_map(|InputEvent(event)| match event {
             Event::MouseMoved { point, .. }
@@ -809,85 +818,21 @@ fn remember_pointer(
             _ => None,
         })
         .last()
-    else {
+        .filter(|point| last.0 != Some(*point));
+    let Some(point) = last.1.take().or(moved) else {
         return;
     };
-    if last.0 == Some(point) {
-        return;
-    }
     last.0 = Some(point);
-    if config.mouse_follows_focus() {
-        rest.0 = Some((point, clock.elapsed()));
+    if !config.mouse_follows_focus() {
+        return;
     }
-}
-
-/// Once the pointer has rested on a window of the active strip for
-/// [`REST`], remembers the spot for that window (focused or not), provided
-/// the window sits still there.
-#[allow(clippy::too_many_arguments)]
-fn remember_resting_pointer(
-    mut rest: ResMut<PointerRest>,
-    clock: Res<Time>,
-    windows: Windows,
-    workspaces: MouseFocusStrips,
-    motion: WindowMotion,
-    strips: StripMotion,
-    memories: Query<&PointerMemory>,
-    window_manager: Res<WindowManager>,
-    mut commands: Commands,
-) {
-    let Some((point, since)) = rest.0 else {
+    let Ok(entity) = focused.single() else {
         return;
     };
-    if clock.elapsed().saturating_sub(since) < REST {
-        return;
-    }
-    rest.0 = None;
-    // Somewhere else by now (a warp of blink's own): not where it rested.
-    if window_manager.cursor_position().map(origin_from) != Some(point) {
-        return;
-    }
-    let Some((entity, memory)) = workspaces
-        .iter()
-        .filter(|(_, _, _, active, _, _)| *active)
-        .flat_map(|(strip, _, _, _, _, _)| strip.all_windows())
-        .find_map(|entity| {
-            let memory = PointerMemory::of(point, windows.frame(entity)?)?;
-            Some((entity, memory))
-        })
-    else {
-        return;
-    };
-    if at_rest(entity, &motion, &strips) && memories.get(entity).ok() != Some(&memory) {
-        debug!("remembering the pointer on {entity}: {memory:?}");
-        commands.entity(entity).try_insert(memory);
-    }
-}
-
-/// Remembers where the pointer is on a window as the keyboard moves focus off
-/// it, which also catches a pointer moved without the mouse (point mode). A
-/// focus change of any other kind (a scroll, a click) does not count: the
-/// pointer is not where the user put it on this window then.
-#[allow(clippy::too_many_arguments)]
-fn remember_pointer_on_leaving(
-    trigger: On<Remove, FocusedMarker>,
-    windows: Windows,
-    motion: WindowMotion,
-    strips: StripMotion,
-    window_manager: Res<WindowManager>,
-    config: Res<Config>,
-    keyboard: KeyboardNavigation,
-    mut commands: Commands,
-) {
-    let entity = trigger.event().entity;
-    if !config.mouse_follows_focus() || !keyboard.recent() || !at_rest(entity, &motion, &strips) {
-        return;
-    }
-    if let Some(memory) = window_manager
-        .cursor_position()
-        .map(origin_from)
-        .zip(windows.frame(entity))
-        .and_then(|(pointer, frame)| PointerMemory::of(pointer, frame))
+    if let Some(memory) = windows
+        .frame(entity)
+        .and_then(|frame| PointerMemory::of(point, frame))
+        && memories.get(entity).ok() != Some(&memory)
     {
         commands.entity(entity).try_insert(memory);
     }
@@ -898,6 +843,8 @@ fn remember_pointer_on_leaving(
 #[derive(Clone, Copy, Debug)]
 pub struct Ride {
     entity: Entity,
+    /// The spot it is headed for.
+    memory: PointerMemory,
     /// The display the window is on.
     display: IRect,
     /// Where blink last put the pointer.
@@ -925,7 +872,6 @@ fn ride_pointer(
     windows: Windows,
     motion: WindowMotion,
     strips: StripMotion,
-    memories: Query<&PointerMemory>,
     window_manager: Res<WindowManager>,
     clock: Res<Time>,
     mut last: ResMut<LastPointer>,
@@ -945,15 +891,22 @@ fn ride_pointer(
         ride.0 = None;
         return;
     }
-    let target = ride_target(memories.get(current.entity).ok(), frame, current.display);
+    let target = ride_target(&current.memory, frame, current.display);
     if target != current.warped_to {
         trace!("riding the pointer on {} to {target}", current.entity);
         window_manager.warp_mouse(target);
         last.0 = Some(target);
         current.warped_to = target;
     }
-    let still = at_rest(current.entity, &motion, &strips);
+    // Still, and on screen: a parked window sits still at the edge for a
+    // frame or two before the strip takes it in, and the ride must not end
+    // there, with the pointer waiting at the edge.
+    let shown = current.display.intersect(frame);
+    let in_view = shown.width() * 2 >= frame.width().min(current.display.width())
+        && shown.height() * 2 >= frame.height().min(current.display.height());
+    let still = at_rest(current.entity, &motion, &strips) && in_view;
     if still && current.frame == Some(frame) {
+        debug!("pointer settled on {} at {target}", current.entity);
         ride.0 = None;
     } else {
         current.frame = still.then_some(frame);
@@ -1407,7 +1360,7 @@ mod pointer_memory_tests {
         use super::ride_target;
         let display = IRect::new(0, 0, 2000, 1000);
         let memory = PointerMemory::of(Origin::new(100, 300), IRect::new(0, 0, 800, 1000));
-        let memory = memory.as_ref();
+        let memory = &memory.unwrap();
         // Off screen to the right: waiting at the right edge, level with the
         // spot.
         let off = IRect::new(2400, 0, 3200, 1000);
@@ -1418,8 +1371,10 @@ mod pointer_memory_tests {
         // In place: on the spot.
         let home = IRect::new(1200, 0, 2000, 1000);
         assert_eq!(ride_target(memory, home, display), Origin::new(1300, 300));
-        // Never been on it: the middle of what shows.
-        assert_eq!(ride_target(None, half, display), Origin::new(1900, 500));
+        // Never been on it: its middle, or the nearest to it that shows.
+        let centred = PointerMemory::centred(half);
+        assert_eq!(ride_target(&centred, half, display), Origin::new(1999, 500));
+        assert_eq!(ride_target(&centred, home, display), home.center());
     }
 
     #[test]

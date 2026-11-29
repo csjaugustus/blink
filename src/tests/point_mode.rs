@@ -663,3 +663,24 @@ fn hints_follow_focus_to_another_window() {
             letter('a'),
         ]);
 }
+
+/// Tapping the trigger again while point mode is on switches between hints
+/// and the grid.
+#[test]
+fn another_tap_switches_between_hints_and_the_grid() {
+    use crate::point_mode::PointOverlay;
+    TestHarness::new()
+        .with_windows(1)
+        .with_hints(buttons(3))
+        .on_iteration(1, |world, _state| {
+            assert_eq!(overlay(world), Some(PointOverlay::Hints));
+        })
+        .on_iteration(2, |world, _state| {
+            assert_eq!(overlay(world), Some(PointOverlay::Grid));
+        })
+        .on_iteration(3, |world, _state| {
+            assert_eq!(overlay(world), Some(PointOverlay::Hints));
+            assert!(active(world));
+        })
+        .run(vec![settle(), start(), start(), start()]);
+}

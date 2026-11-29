@@ -542,9 +542,12 @@ pub(crate) fn drive_point_mode(
             Event::Command {
                 command: Command::Mouse(MouseMove::Point),
             } => {
-                // Starts it; already on, it stays on (only Space and Escape
-                // end it).
-                if mode.active.is_none() {
+                // Starts it; already on (a second tap of the trigger), it
+                // switches between hints and the grid. Only Space and Escape
+                // end it.
+                if let Some(active) = mode.active.as_mut() {
+                    switch_overlay(active, &mut source);
+                } else {
                     mode.active = start(&displays, &window_manager, &config);
                     if let Some(active) = mode.active.as_mut()
                         && active.overlay == PointOverlay::Hints

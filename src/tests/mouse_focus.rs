@@ -333,10 +333,11 @@ fn virtual_workspace_focus_warps_mouse_to_restored_window() {
     }
 }
 
-/// Focus that lands on the window the pointer is already on (a click into
-/// it) must leave the pointer where it is, not pull it to the centre.
+/// Keyboard focus onto a window the pointer has never been on puts the
+/// pointer in its middle, even when the pointer is on the window already
+/// (the strip may just have slid it in under the pointer).
 #[test]
-fn focus_leaves_a_pointer_already_on_the_window_alone() {
+fn a_window_never_visited_gets_the_pointer_in_its_middle() {
     let config: Config = (
         MainOptions {
             mouse_follows_focus: Some(true),
@@ -346,23 +347,18 @@ fn focus_leaves_a_pointer_already_on_the_window_alone() {
         vec![],
     )
         .into();
-    let clicked = std::cell::Cell::new(Origin::ZERO);
-    let clicked = std::rc::Rc::new(clicked);
-    let set = clicked.clone();
     TestHarness::new()
         .with_config(config)
         .with_windows(2)
         .on_iteration(0, move |world, state| {
             let entity = find_window_entity(1, world);
             let frame = world.get::<Window>(entity).unwrap().frame();
-            // Off-centre, as a click usually is.
-            let point = frame.min + Origin::new(10, 10);
-            state.set_cursor_position(point);
-            set.set(point);
+            state.set_cursor_position(frame.min + Origin::new(10, 10));
         })
         .on_iteration(1, move |world, state| {
             assert_focused!(world, 1);
-            assert_eq!(state.cursor_position(), clicked.get());
+            let frame = focused_frame(world);
+            assert_eq!(state.cursor_position(), frame.center());
         })
         .run(vec![
             Event::Command {
@@ -372,6 +368,16 @@ fn focus_leaves_a_pointer_already_on_the_window_alone() {
                 command: Command::Window(Operation::Focus(Direction::Nth(1))),
             },
         ]);
+}
+
+/// The user moving the mouse to `at`: the pointer goes there, and an event
+/// says so.
+fn user_moves(world: &mut bevy::ecs::world::World, state: &MockState, at: Origin) {
+    state.set_cursor_position(at);
+    world.write_message(Event::MouseMoved {
+        point: crate::manager::origin_to(at),
+        modifiers: Modifiers::empty(),
+    });
 }
 
 fn memory_config() -> Config {
@@ -410,11 +416,13 @@ fn keyboard_focus_returns_the_pointer_to_where_it_was_on_the_window() {
         .on_iteration(0, |world, state| {
             let frame = focused_frame(world);
             // A quarter across, three quarters down window 0.
-            state.set_cursor_position(
+            user_moves(
+                world,
+                &state,
                 frame.min + Origin::new(frame.width() / 4, frame.height() * 3 / 4),
             );
         })
-        .on_iteration(1, |world, state| {
+        .on_iteration(2, |world, state| {
             assert_focused!(world, 1);
             let frame = focused_frame(world);
             let visible = frame.intersect(bevy::math::IRect::new(
@@ -429,9 +437,9 @@ fn keyboard_focus_returns_the_pointer_to_where_it_was_on_the_window() {
                 "never been on window 1: its middle, not {cursor:?} on {frame:?}"
             );
             // Somewhere else on window 1 before leaving it.
-            state.set_cursor_position(frame.min + Origin::new(40, 60));
+            user_moves(world, &state, frame.min + Origin::new(40, 60));
         })
-        .on_iteration(2, |world, state| {
+        .on_iteration(3, |world, state| {
             assert_focused!(world, 0);
             let frame = focused_frame(world);
             let expected = frame.min + Origin::new(frame.width() / 4, frame.height() * 3 / 4);
@@ -441,12 +449,16 @@ fn keyboard_focus_returns_the_pointer_to_where_it_was_on_the_window() {
                 "back on window 0 where it was: {expected:?}, not {cursor:?}"
             );
         })
-        .on_iteration(3, |world, state| {
+        .on_iteration(4, |world, state| {
             assert_focused!(world, 1);
             let frame = focused_frame(world);
             assert_eq!(state.cursor_position(), frame.min + Origin::new(40, 60));
         })
         .run(vec![
+            Event::Command {
+                command: Command::PrintState,
+            },
+            // The mouse move is taken in before the key that follows.
             Event::Command {
                 command: Command::PrintState,
             },
@@ -469,10 +481,10 @@ fn keyboard_focus_returns_the_pointer_to_a_window_coming_from_off_screen() {
             let frame = focused_frame(world);
             let offset = Origin::new(frame.width() / 4, frame.height() * 3 / 4);
             set.set(offset);
-            state.set_cursor_position(frame.min + offset);
+            user_moves(world, &state, frame.min + offset);
         })
-        .on_iteration(1, |world, _state| assert_focused!(world, 4))
-        .on_iteration(3, move |world, state| {
+        .on_iteration(2, |world, _state| assert_focused!(world, 4))
+        .on_iteration(4, move |world, state| {
             assert_focused!(world, 0);
             let frame = focused_frame(world);
             let cursor = state.cursor_position();
@@ -482,6 +494,10 @@ fn keyboard_focus_returns_the_pointer_to_a_window_coming_from_off_screen() {
             );
         })
         .run(vec![
+            Event::Command {
+                command: Command::PrintState,
+            },
+            // The mouse move is taken in before the key that follows.
             Event::Command {
                 command: Command::PrintState,
             },
@@ -604,7 +620,8 @@ fn scrolling_under_a_resting_pointer_keeps_every_window_memory() {
         .query_filtered::<&Window, bevy::ecs::query::With<crate::ecs::FocusedMarker>>();
     let now = focused.single(h.world()).unwrap().id();
     assert_ne!(now, 1, "the scroll moved focus");
-    for id in 1..5 {
+    // Window 1 has its middle remembered, from when the keyboard focused it.
+    for id in 2..5 {
         let entity = find_window_entity(id, h.world());
         assert!(
             h.world()
@@ -750,7 +767,7 @@ fn the_pointer_rides_in_with_a_window_sliding_into_view() {
         path.push(cursor.x);
         assert_eq!(
             cursor,
-            crate::ecs::focus::ride_target(Some(&memory), frame, display),
+            crate::ecs::focus::ride_target(&memory, frame, display),
             "the pointer keeps to window 4 at {frame:?} as it slides"
         );
     }
@@ -837,11 +854,11 @@ fn mouse_to(h: &mut TestHarness, at: Origin) {
     h.advance(Duration::from_millis(20));
 }
 
-/// A window remembers where the pointer rested on it, not where it last
-/// passed on its way out: moved off it to rest on its neighbour, the
-/// pointer comes back to its resting spot, not to the edge it left by.
+/// A window the strip slides in under the pointer (still where it was on
+/// the window there before) gets the pointer back at its own spot, and so
+/// keeps that spot, rather than taking over the other window's.
 #[test]
-fn a_window_remembers_where_the_pointer_rested_not_where_it_left() {
+fn a_window_slid_in_under_the_pointer_gets_its_own_spot() {
     let mut h = TestHarness::new()
         .with_config(memory_config())
         .with_windows(2);
@@ -852,30 +869,46 @@ fn a_window_remembers_where_the_pointer_rested_not_where_it_left() {
         focus(Direction::East),
     ]);
     assert_focused!(h.world(), 1);
-    let right = frame_of(h.world(), 1);
-    let rest = right.min + Origin::new(60, 90);
-    mouse_to(&mut h, rest);
-    h.advance(Duration::from_millis(400));
+    // Window 0 remembers a spot near its bottom; the pointer is on window 0
+    // too, but somewhere else (where the window before it had its spot).
+    let frame = frame_of(h.world(), 0);
+    let spot = Origin::new(120, frame.height() - 80);
+    let entity = find_window_entity(0, h.world());
+    h.world()
+        .entity_mut(entity)
+        .insert(crate::ecs::focus::PointerMemory::of(frame.min + spot, frame).unwrap());
+    h.mock_state.set_cursor_position(frame.center());
 
-    // Off to the left without stopping, across window 1's edge, to rest on
-    // window 0.
-    for step in 1..=8 {
-        mouse_to(&mut h, rest - Origin::new(12 * step, 0));
-    }
+    h.run(vec![focus(Direction::West)]);
+    assert_focused!(h.world(), 0);
+    let frame = frame_of(h.world(), 0);
+    assert_eq!(h.mock_state.cursor_position(), frame.min + spot);
+}
+
+/// The plain case: the pointer moved to a spot on a window (a chat box, say),
+/// focus taken away until the window is off screen, and brought back: the
+/// pointer is at the spot again.
+#[test]
+fn the_pointer_comes_back_to_its_spot_after_the_window_went_off_screen() {
+    let mut h = TestHarness::new()
+        .with_config(memory_config())
+        .with_windows(5);
+    h.run(vec![Event::Command {
+        command: Command::PrintState,
+    }]);
+    let frame = frame_of(h.world(), 0);
+    let spot = Origin::new(frame.width() / 2, frame.height() - 60);
+    mouse_to(&mut h, frame.min + spot);
+
+    h.run(vec![focus(Direction::Last)]);
+    h.advance(Duration::from_millis(500));
     assert!(
-        !right.contains(h.mock_state.cursor_position()),
-        "off it now"
+        frame_of(h.world(), 0).max.x <= 10,
+        "window 0 is off screen now"
     );
-    h.advance(Duration::from_millis(400));
-
-    // Over to window 0, where the pointer already is, and back.
-    h.run(vec![focus(Direction::West), focus(Direction::East)]);
-    assert_focused!(h.world(), 1);
-    let frame = frame_of(h.world(), 1);
-    let cursor = h.mock_state.cursor_position();
-    assert_eq!(
-        cursor,
-        frame.min + Origin::new(60, 90),
-        "back where it rested on {frame:?}"
-    );
+    h.run(vec![focus(Direction::First)]);
+    h.advance(Duration::from_millis(500));
+    assert_focused!(h.world(), 0);
+    let frame = frame_of(h.world(), 0);
+    assert_eq!(h.mock_state.cursor_position(), frame.min + spot);
 }
