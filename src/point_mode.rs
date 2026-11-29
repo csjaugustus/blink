@@ -12,8 +12,9 @@
 
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::query::Has;
+use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
-use bevy::ecs::system::{NonSendMut, Query, Res, ResMut};
+use bevy::ecs::system::{NonSendMut, Query, Res, ResMut, SystemParam};
 use bevy::math::{DVec2, IRect, IVec2};
 use bevy::time::Time;
 use objc2::rc::Retained;
@@ -32,15 +33,20 @@ use tracing::debug;
 use crate::commands::{Command, MouseMove};
 use crate::config::Config;
 use crate::config::point_mode::PointKeys;
+pub use crate::config::point_mode::PointOverlay;
 use crate::ecs::ActiveDisplayMarker;
+use crate::ecs::FocusedMarker;
 use crate::ecs::focus::LastPointer;
 use crate::events::Event;
+use crate::hints::{Hints, labels};
+use crate::manager::Window;
 use crate::manager::{Display, Origin, WindowManager, origin_from};
 use crate::minimap::hex;
 use crate::platform::input::set_point_capture;
 
 const KEYCODE_SPACE: u8 = 0x31;
 const KEYCODE_ESCAPE: u8 = 0x35;
+const KEYCODE_TAB: u8 = 0x30;
 const KEYCODE_LEFT: u8 = 0x7B;
 const KEYCODE_RIGHT: u8 = 0x7C;
 const KEYCODE_DOWN: u8 = 0x7D;
@@ -114,6 +120,8 @@ pub enum PointAction {
     RightClick,
     /// Leave, the pointer where it is.
     Exit,
+    /// Switch between hints and the grid.
+    Switch,
     /// Not one of point mode's keys; swallowed all the same.
     Ignore,
 }
@@ -125,6 +133,7 @@ pub(crate) fn action_for(keys: &PointKeys, keycode: u8, cmd: bool) -> PointActio
         _ if cmd => return PointAction::Ignore,
         KEYCODE_SPACE => return PointAction::Click,
         KEYCODE_ESCAPE => return PointAction::Exit,
+        KEYCODE_TAB => return PointAction::Switch,
         _ => (),
     }
     if let Some(zone) = keys.cells.iter().position(|(_, code)| *code == keycode) {
@@ -149,6 +158,23 @@ pub struct Lit {
     pub at: Origin,
 }
 
+/// A clickable thing of the focused window, and the label that jumps to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hint {
+    pub label: String,
+    pub rect: IRect,
+}
+
+/// The focused window's hints, as far as they are known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HintTargets {
+    /// Being read off its accessibility tree.
+    Loading,
+    Ready(Vec<Hint>),
+    /// It has none to show (or none were asked for).
+    Unavailable,
+}
+
 /// Point mode while it is on, on one display.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivePoint {
@@ -166,8 +192,16 @@ pub struct ActivePoint {
     pub subgrid: bool,
     /// The cell a first letter picked, waiting for the second.
     pub picked: Option<usize>,
-    /// The cell last jumped to, until the pointer moves off the spot.
+    /// The cell last jumped to, until the pointer moves off the spot. With
+    /// hints showing, `zone` is the hint's index.
     pub lit: Option<Lit>,
+    /// Hints or the grid.
+    pub overlay: PointOverlay,
+    pub hints: HintTargets,
+    /// The start of a hint's label, typed so far.
+    pub typed: String,
+    /// The letters hint labels are made of.
+    pub hint_alphabet: Vec<char>,
 }
 
 #[derive(Debug, Default, Resource)]
@@ -196,6 +230,137 @@ pub(crate) fn jump(active: &ActivePoint, key: usize) -> (Lit, Option<usize>) {
         at,
     };
     (lit, active.subgrid.then_some(key))
+}
+
+/// Types `letter` toward a hint's label: kept if some label goes on that
+/// way, dropped if none does. A whole label typed jumps to its hint: its
+/// index and middle.
+pub(crate) fn type_hint(active: &mut ActivePoint, letter: char) -> Option<(usize, Origin)> {
+    let HintTargets::Ready(hints) = &active.hints else {
+        return None;
+    };
+    let mut typed = active.typed.clone();
+    typed.push(letter);
+    if !hints.iter().any(|hint| hint.label.starts_with(&typed)) {
+        return None;
+    }
+    if let Some(index) = hints.iter().position(|hint| hint.label == typed) {
+        active.typed.clear();
+        return Some((index, hints[index].rect.center()));
+    }
+    active.typed = typed;
+    None
+}
+
+/// Types the letter of `key` toward a hint's label, and jumps to the hint
+/// once its whole label is typed.
+fn hint_key(
+    active: &mut ActivePoint,
+    key: usize,
+    window_manager: &WindowManager,
+    last: &mut LastPointer,
+) {
+    let letter = active.keys.cells[key].0;
+    if let Some((zone, at)) = type_hint(active, letter) {
+        window_manager.warp_mouse(at);
+        last.warped(at);
+        active.lit = Some(Lit {
+            zone,
+            sub: None,
+            at,
+        });
+    }
+}
+
+/// The letters hint labels are made of: the configured ones point mode has
+/// keys for, each once, or (fewer than two of those) the grid's letter keys.
+pub(crate) fn hint_alphabet(characters: &[char], keys: &PointKeys) -> Vec<char> {
+    let mut alphabet: Vec<char> = Vec::new();
+    for c in characters {
+        if keys.cells.iter().any(|(key, _)| key == c) && !alphabet.contains(c) {
+            alphabet.push(*c);
+        }
+    }
+    if alphabet.len() < 2 {
+        alphabet = keys
+            .cells
+            .iter()
+            .map(|(key, _)| *key)
+            .filter(char::is_ascii_alphabetic)
+            .collect();
+    }
+    alphabet
+}
+
+/// Reads hints for the focused window.
+#[derive(SystemParam)]
+pub(crate) struct HintSource<'w, 's> {
+    hints: ResMut<'w, Hints>,
+    focused: Query<'w, 's, &'static Window, With<FocusedMarker>>,
+}
+
+impl HintSource<'_, '_> {
+    /// Starts reading the focused window's hints for `active`, or, with no
+    /// window to read them off, switches it to the grid.
+    fn request(&mut self, active: &mut ActivePoint) {
+        active.typed.clear();
+        let window = self.focused.single().ok();
+        let target = window.and_then(|window| {
+            let visible = active.frame.intersect(window.frame());
+            let pid = window.pid().ok()?;
+            (!visible.is_empty()).then_some((pid, window.id(), visible))
+        });
+        if let Some((pid, window, visible)) = target {
+            self.hints.request(pid, window, visible);
+            active.hints = HintTargets::Loading;
+        } else {
+            active.hints = HintTargets::Unavailable;
+            active.overlay = PointOverlay::Grid;
+        }
+    }
+}
+
+/// Switches `active` to the other overlay, reading hints afresh when it
+/// switches to them.
+fn switch_overlay(active: &mut ActivePoint, source: &mut HintSource) {
+    active.picked = None;
+    active.typed.clear();
+    active.lit = None;
+    match active.overlay {
+        PointOverlay::Hints => active.overlay = PointOverlay::Grid,
+        PointOverlay::Grid => {
+            active.overlay = PointOverlay::Hints;
+            source.request(active);
+        }
+    }
+}
+
+/// Takes in the focused window's hints once they are read, labelled. None
+/// to show, and point mode falls back to the grid.
+pub(crate) fn receive_hints(mut hints: ResMut<Hints>, mut mode: ResMut<PointMode>) {
+    let Some(reply) = hints.reply() else {
+        return;
+    };
+    let Some(active) = mode.active.as_mut() else {
+        return;
+    };
+    if active.hints != HintTargets::Loading {
+        return;
+    }
+    let labels = labels(reply.targets.len(), &active.hint_alphabet);
+    if labels.is_empty() {
+        debug!("point mode: no hints, so the grid");
+        active.hints = HintTargets::Unavailable;
+        active.overlay = PointOverlay::Grid;
+        return;
+    }
+    active.hints = HintTargets::Ready(
+        labels
+            .into_iter()
+            .zip(reply.targets)
+            .map(|(label, rect)| Hint { label, rect })
+            .collect(),
+    );
 }
 
 /// Puts the lit letter out if the pointer is no longer where the jump put
@@ -290,7 +455,7 @@ impl PointGlide {
 /// Turns point mode on and off and follows its keys. One system, so the
 /// command that starts it and the keys typed right after are taken in the
 /// order they came.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn drive_point_mode(
     mut messages: MessageReader<Event>,
     mut mode: ResMut<PointMode>,
@@ -300,6 +465,7 @@ pub(crate) fn drive_point_mode(
     config: Res<Config>,
     time: Res<Time>,
     mut last: ResMut<LastPointer>,
+    mut source: HintSource,
 ) {
     let leave = |mode: &mut PointMode, glide: &mut PointGlide| {
         mode.active = None;
@@ -315,6 +481,11 @@ pub(crate) fn drive_point_mode(
                 // end it).
                 if mode.active.is_none() {
                     mode.active = start(&displays, &window_manager, &config);
+                    if let Some(active) = mode.active.as_mut()
+                        && active.overlay == PointOverlay::Hints
+                    {
+                        source.request(active);
+                    }
                 }
                 // Nowhere to point: give the keyboard straight back.
                 set_point_capture(mode.active.is_some());
@@ -328,6 +499,11 @@ pub(crate) fn drive_point_mode(
                 };
                 let cursor = window_manager.cursor_position().map(origin_from);
                 match action_for(&active.keys, *keycode, *cmd) {
+                    PointAction::Zone(key) if active.overlay == PointOverlay::Hints => {
+                        if let Some(active) = mode.active.as_mut() {
+                            hint_key(active, key, &window_manager, &mut last);
+                        }
+                    }
                     PointAction::Zone(key) => {
                         let (lit, picked) = jump(&active, key);
                         window_manager.warp_mouse(lit.at);
@@ -345,10 +521,11 @@ pub(crate) fn drive_point_mode(
                         last.warped(to);
                         unlight_unless_at(&mut mode, to);
                         // Fine-tuning by hand: no second letter is coming.
-                        if active.picked.is_some()
+                        if (active.picked.is_some() || !active.typed.is_empty())
                             && let Some(active) = mode.active.as_mut()
                         {
                             active.picked = None;
+                            active.typed.clear();
                         }
                         // Held on, it glides; see `glide_pointer`.
                         if !glide.held.iter().any(|held| held.keycode == *keycode) {
@@ -373,13 +550,20 @@ pub(crate) fn drive_point_mode(
                             window_manager.right_click(cursor);
                         }
                     }
-                    PointAction::Exit if active.picked.is_some() => {
-                        // Back out of the first letter, staying on. The tap
-                        // let go of the keyboard on Escape; take it back.
+                    PointAction::Exit if active.picked.is_some() || !active.typed.is_empty() => {
+                        // Back out of the first letter (or what is typed of
+                        // a label), staying on. The tap let go of the
+                        // keyboard on Escape; take it back.
                         if let Some(active) = mode.active.as_mut() {
                             active.picked = None;
+                            active.typed.clear();
                         }
                         set_point_capture(true);
+                    }
+                    PointAction::Switch => {
+                        if let Some(active) = mode.active.as_mut() {
+                            switch_overlay(active, &mut source);
+                        }
                     }
                     PointAction::Exit => leave(&mut mode, &mut glide),
                     PointAction::Ignore => (),
@@ -456,6 +640,7 @@ fn start(
     if keys.is_empty() {
         return None;
     }
+    let alphabet = hint_alphabet(&config.point_mode_hint_characters(), &keys);
     Some(ActivePoint {
         display: display.id(),
         frame: display.frame(),
@@ -465,6 +650,10 @@ fn start(
         subgrid: config.point_mode_subgrid(),
         picked: None,
         lit: None,
+        overlay: config.point_mode_overlay(),
+        hints: HintTargets::Unavailable,
+        typed: String::new(),
+        hint_alphabet: alphabet,
     })
 }
 
@@ -517,6 +706,8 @@ struct Label {
     text: Retained<NSAttributedString>,
     /// The cell, in the view's coordinates.
     cell: NSRect,
+    /// A pill behind the text, of this colour and opacity.
+    pill: Option<(u32, f64)>,
 }
 
 struct GridViewIvars {
@@ -551,6 +742,17 @@ define_class!(
                     label.cell.origin.x + (label.cell.size.width - size.width) / 2.0,
                     label.cell.origin.y + (label.cell.size.height - size.height) / 2.0,
                 );
+                if let Some((rgb, alpha)) = label.pill {
+                    let pad = NSSize::new(4.0, 1.5);
+                    let pill = NSRect::new(
+                        NSPoint::new(origin.x - pad.width, origin.y - pad.height),
+                        NSSize::new(size.width + 2.0 * pad.width, size.height + 2.0 * pad.height),
+                    );
+                    let radius = pill.size.height / 2.0;
+                    hex(rgb, alpha).setFill();
+                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(pill, radius, radius)
+                        .fill();
+                }
                 let _: () = unsafe { msg_send![&*label.text, drawAtPoint: origin] };
             }
         }
@@ -645,6 +847,7 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
         labels.push(Label {
             text: label(&letter(index), rgb, alpha, LABEL_SIZE),
             cell: local(cell_rect(frame, rows, cols, index)),
+            pill: None,
         });
     }
     let mut sub_lines = Vec::new();
@@ -656,6 +859,7 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
             labels.push(Label {
                 text: label(&letter(sub), GREY, SUB_LABEL_ALPHA, SUB_LABEL_SIZE),
                 cell: local(cell_rect(cell, sub_rows, sub_cols, sub)),
+                pill: None,
             });
         }
     }
@@ -669,6 +873,7 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
         labels.push(Label {
             text: label(&letter(sub), ACCENT_COLOR, 1.0, SUB_LABEL_SIZE),
             cell: local(sub_cell_rect(frame, keys, zone, sub)),
+            pill: None,
         });
     }
     GridView::new(
@@ -681,6 +886,71 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
         },
     )
 }
+
+/// Hint labels: a dark pill each, just below the middle of its element (as
+/// Neru places them), white; once some of a label is typed, only the ones
+/// that go on that way, in turquoise. The hint just jumped to is turquoise.
+const HINT_LABEL_SIZE: f64 = 11.0;
+const HINT_PILL: u32 = 0x0016_1A1D;
+const HINT_PILL_ALPHA: f64 = 0.85;
+/// How far below its element a hint's label sits.
+const HINT_GAP: i32 = 2;
+
+/// The hints over `active`'s display, in a view of `size`.
+fn hints_view(
+    mtm: MainThreadMarker,
+    active: &ActivePoint,
+    hints: &[Hint],
+    size: NSSize,
+) -> Retained<GridView> {
+    let frame = active.frame;
+    let local = |rect: IRect| {
+        NSRect::new(
+            NSPoint::new(
+                f64::from(rect.min.x - frame.min.x),
+                f64::from(frame.max.y - rect.max.y),
+            ),
+            NSSize::new(f64::from(rect.width()), f64::from(rect.height())),
+        )
+    };
+    let lit = active.lit.map(|lit| lit.zone);
+    let labels = hints
+        .iter()
+        .enumerate()
+        .filter(|(_, hint)| hint.label.starts_with(&active.typed))
+        .map(|(index, hint)| {
+            let (text, pill) = if lit == Some(index) {
+                (PICKED_HINT_TEXT, (ACCENT_COLOR, 1.0))
+            } else if active.typed.is_empty() {
+                (0x00FF_FFFF, (HINT_PILL, HINT_PILL_ALPHA))
+            } else {
+                (ACCENT_COLOR, (HINT_PILL, HINT_PILL_ALPHA))
+            };
+            // A strip as tall as a label, just under the element, kept on
+            // the display.
+            let height = 16;
+            let top = (hint.rect.max.y + HINT_GAP).min(frame.max.y - height);
+            let under = IRect::new(hint.rect.min.x, top, hint.rect.max.x, top + height);
+            Label {
+                text: label(&hint.label.to_ascii_uppercase(), text, 1.0, HINT_LABEL_SIZE),
+                cell: local(under),
+                pill: Some(pill),
+            }
+        })
+        .collect();
+    GridView::new(
+        mtm,
+        NSRect::new(NSPoint::new(0.0, 0.0), size),
+        GridViewIvars {
+            lines: Vec::new(),
+            sub_lines: Vec::new(),
+            labels,
+        },
+    )
+}
+
+/// The letters of the hint just jumped to, dark on its turquoise pill.
+const PICKED_HINT_TEXT: u32 = 0x0004_2228;
 
 /// Owns the panel that draws the edge glow and the grid (and the dim, if
 /// any).
@@ -767,12 +1037,19 @@ impl PointIndicatorManager {
         if let Some(old) = self.grid.take() {
             old.removeFromSuperview();
         }
-        if active.show_grid
+        let view = match (&active.overlay, &active.hints) {
+            (PointOverlay::Hints, HintTargets::Ready(hints)) => {
+                Some(hints_view(mtm, active, hints, size))
+            }
+            // Still reading them: the glow alone, for the moment it takes.
+            (PointOverlay::Hints, _) => None,
+            (PointOverlay::Grid, _) => active.show_grid.then(|| grid_view(mtm, active, size)),
+        };
+        if let Some(view) = view
             && let Some(container) = self.panel.as_ref().and_then(|panel| panel.contentView())
         {
-            let grid = grid_view(mtm, active, size);
-            container.addSubview(&grid);
-            self.grid = Some(grid);
+            container.addSubview(&view);
+            self.grid = Some(view);
         }
         self.shown = Some(active.clone());
     }

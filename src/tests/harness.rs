@@ -87,6 +87,16 @@ impl TestHarness {
         self.app.world_mut()
     }
 
+    /// Point mode finds these clickable things in the focused window.
+    pub(crate) fn with_hints(mut self, targets: Vec<IRect>) -> Self {
+        self.app
+            .world_mut()
+            .insert_resource(crate::hints::Hints::with_collector(
+                crate::hints::HintCollector::fixed(targets),
+            ));
+        self
+    }
+
     pub(crate) fn with_windows(mut self, count: i32) -> Self {
         let pid = TEST_PROCESS_ID;
 
@@ -277,6 +287,11 @@ fn setup_world() -> App {
         .add_plugins((register_triggers, register_systems, register_commands));
 
     bevy_app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
+    // No accessibility tree to read in a test: point mode finds no hints and
+    // shows the grid, unless a test hands it some (`with_hints`).
+    bevy_app.insert_resource(crate::hints::Hints::with_collector(
+        crate::hints::HintCollector::fixed(Vec::new()),
+    ));
 
     bevy_app
 }

@@ -262,8 +262,20 @@ opacity_night = -0.25
 ## Point mode (`[point_mode]`)
 
 Point and click without the mouse. Tap left ⌘ on its own and point mode turns
-on: a soft turquoise glow lines the display's edges, and a faint grey grid
-lays one cell over it per key of the keyboard's three letter rows:
+on: a soft turquoise glow lines the display's edges, and one of two overlays
+shows. Tab switches between them.
+
+**Hints** (the default): a small label under each clickable thing in the
+focused window (buttons, links, fields, tabs, menu items, rows), read off the
+window's accessibility tree, as Neru does. Type a label to jump the pointer to
+its element; it lights up. Labels are made of `hint_characters` (the home row by
+default), one letter each when there are few enough, two (or three) when
+there are more; a key no label goes on with is ignored, and Escape backs out
+of what is typed so far. A window with nothing to label (a game, a canvas)
+shows the grid instead.
+
+**Grid**: the display cut into one cell per key of the keyboard's three letter
+rows:
 
 ```
 q w e r t y u i o p
@@ -307,6 +319,8 @@ show_grid = true          # false: no lines or letters, just the edge glow
 dim = 0.0                 # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
 subgrid = true            # false: one letter per jump, to its cell's middle
+overlay = "hints"         # or "grid": which shows first
+hint_characters = "asdfghjkl"  # the letters hint labels are made of
 ```
 
 Keys are matched by the key that types them on your keyboard layout. To start

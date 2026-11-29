@@ -469,3 +469,141 @@ fn an_arrow_after_a_first_letter_drops_the_second() {
         })
         .run(commands);
 }
+
+/// The key that types `letter`.
+fn letter(letter: char) -> Event {
+    let (_, code) = keys()
+        .cells
+        .into_iter()
+        .find(|(key, _)| *key == letter)
+        .expect("a key for it");
+    press(code)
+}
+
+fn overlay(world: &World) -> Option<crate::point_mode::PointOverlay> {
+    world
+        .resource::<PointMode>()
+        .active
+        .as_ref()
+        .map(|active| active.overlay)
+}
+
+fn typed(world: &World) -> String {
+    world
+        .resource::<PointMode>()
+        .active
+        .as_ref()
+        .map(|active| active.typed.clone())
+        .unwrap_or_default()
+}
+
+/// A row of `count` buttons across the top of the display.
+fn buttons(count: i32) -> Vec<IRect> {
+    (0..count)
+        .map(|i| IRect::new(20 + 60 * i, 40, 70 + 60 * i, 60))
+        .collect()
+}
+
+/// One quiet step first, so the window has focus before point mode starts.
+fn settle() -> Event {
+    Event::Command {
+        command: Command::PrintState,
+    }
+}
+
+/// With hints, a letter is a label: typing one jumps to its element and
+/// lights it, and Space clicks there.
+#[test]
+fn a_hint_label_jumps_to_its_element() {
+    let targets = buttons(3);
+    let commands = vec![settle(), start(), letter('s'), press(SPACE)];
+
+    TestHarness::new()
+        .with_windows(1)
+        .with_hints(targets.clone())
+        .on_iteration(1, |world, _state| {
+            assert_eq!(overlay(world), Some(crate::point_mode::PointOverlay::Hints));
+        })
+        .on_iteration(2, move |world, state| {
+            // Three hints: one home-row letter each, a, s and d.
+            assert_eq!(state.cursor_position(), targets[1].center());
+            let lit = world.resource::<PointMode>().active.as_ref().unwrap().lit;
+            assert_eq!(lit.map(|lit| lit.zone), Some(1));
+        })
+        .on_iteration(3, |world, state| {
+            assert!(!active(world));
+            assert_eq!(state.clicks(), vec![buttons(3)[1].center()]);
+        })
+        .run(commands);
+}
+
+/// More hints than home-row letters: two letters each. What is typed so
+/// far can be backed out of with Escape, and a letter no label goes on
+/// with is ignored.
+#[test]
+fn two_letter_hint_labels_narrow_as_they_are_typed() {
+    let targets = buttons(12);
+    let commands = vec![
+        settle(),
+        start(),
+        letter('s'),
+        press(ESCAPE),
+        letter('s'),
+        letter('q'),
+        letter('a'),
+    ];
+    let before = std::rc::Rc::new(std::cell::Cell::new(Origin::ZERO));
+    let after = before.clone();
+
+    TestHarness::new()
+        .with_windows(1)
+        .with_hints(targets.clone())
+        .on_iteration(1, move |_world, state| before.set(state.cursor_position()))
+        .on_iteration(2, move |world, state| {
+            assert_eq!(typed(world), "s");
+            assert_eq!(state.cursor_position(), after.get(), "no jump yet");
+        })
+        .on_iteration(3, |world, _state| {
+            assert!(active(world), "escape backs out of the label");
+            assert_eq!(typed(world), "");
+        })
+        .on_iteration(5, |world, _state| {
+            assert_eq!(typed(world), "s", "q starts no label: ignored");
+        })
+        .on_iteration(6, move |world, state| {
+            // "sa": the tenth label (a, s, d, ... in the first place, then
+            // the second).
+            assert_eq!(state.cursor_position(), targets[9].center());
+            assert_eq!(typed(world), "");
+        })
+        .run(commands);
+}
+
+/// A window with nothing to click on shows the grid instead, and Tab
+/// switches between the two.
+#[test]
+fn no_hints_shows_the_grid_and_tab_switches() {
+    use crate::point_mode::PointOverlay;
+    const TAB: u8 = 0x30;
+
+    TestHarness::new()
+        .with_windows(1)
+        .on_iteration(1, |world, _state| {
+            assert_eq!(overlay(world), Some(PointOverlay::Grid), "nothing to hint");
+        })
+        .run(vec![settle(), start()]);
+
+    TestHarness::new()
+        .with_windows(1)
+        .with_hints(buttons(3))
+        .on_iteration(2, |world, _state| {
+            assert_eq!(overlay(world), Some(PointOverlay::Grid));
+        })
+        .on_iteration(3, |world, _state| {
+            assert_eq!(overlay(world), Some(PointOverlay::Hints), "and back");
+        })
+        .on_iteration(4, |_world, state| {
+            assert_eq!(state.cursor_position(), buttons(3)[0].center());
+        })
+        .run(vec![settle(), start(), press(TAB), press(TAB), letter('a')]);
+}

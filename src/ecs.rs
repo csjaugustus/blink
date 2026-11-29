@@ -213,10 +213,14 @@ pub fn register_systems(app: &mut bevy::app::App) {
     app.add_message::<InputEvent>();
     app.init_resource::<crate::point_mode::PointMode>();
     app.init_resource::<crate::point_mode::PointGlide>();
+    app.init_resource::<crate::hints::Hints>();
     app.add_systems(
         Update,
         (
             crate::point_mode::drive_point_mode.run_if(on_message::<Event>),
+            crate::point_mode::receive_hints
+                .after(crate::point_mode::drive_point_mode)
+                .run_if(|hints: Res<crate::hints::Hints>| hints.pending.is_some()),
             crate::point_mode::glide_pointer
                 .run_if(|glide: Res<crate::point_mode::PointGlide>| glide.gliding()),
         )

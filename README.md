@@ -46,6 +46,8 @@ need one window always there? pin it, it hold one column at left, rest of strip 
 
 hand on keyboard, no want touch mouse? tap left ⌘ alone
 
+first see little label on every button and link of window, type label, pointer go there. tab = grid instead (window with no label get grid by itself)
+
 screen edge glow a little, faint grey grid show, one letter per box, same as keyboard:
 
 ```

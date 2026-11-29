@@ -1001,6 +1001,23 @@ impl Config {
         )
     }
 
+    /// The letters point mode's hint labels are made of.
+    pub fn point_mode_hint_characters(&self) -> Vec<char> {
+        self.inner().point_mode.as_ref().map_or_else(
+            || point_mode::PointModeOptions::default().hint_characters(),
+            point_mode::PointModeOptions::hint_characters,
+        )
+    }
+
+    /// What point mode shows first.
+    pub fn point_mode_overlay(&self) -> point_mode::PointOverlay {
+        self.inner()
+            .point_mode
+            .as_ref()
+            .map(point_mode::PointModeOptions::overlay)
+            .unwrap_or_default()
+    }
+
     /// Whether point mode jumps take a second letter, for a spot within the
     /// first one's cell.
     pub fn point_mode_subgrid(&self) -> bool {
