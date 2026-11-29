@@ -261,14 +261,9 @@ opacity_night = -0.25
 
 ## Point mode (`[point_mode]`)
 
-Point and click without the mouse. Point mode has two layers:
-
-- **Movement layer.** Tap left ⌘ on its own and point mode turns on here: the
-  display dims a little and a soft turquoise glow lines its edges. The arrow
-  keys move the pointer anywhere on the display; letters do nothing.
-- **Grid layer.** Tap ⌘ again and the display dims further and is cut into a
-  grid with one cell per key of the keyboard's three letter rows. Tap ⌘ once
-  more to go back to the movement layer.
+Point and click without the mouse. Tap left ⌘ on its own and point mode turns
+on: a soft turquoise glow lines the display's edges, and a faint grey grid
+lays one cell over it per key of the keyboard's three letter rows:
 
 ```
 q w e r t y u i o p
@@ -276,22 +271,19 @@ a s d f g h j k l ;
 z x c v b n m , . /
 ```
 
-In the grid layer, a letter jumps the pointer to the middle of its cell and
-lights the cell. Point mode stays on, so you can jump to another cell, or
-fine-tune with the arrow keys. While a cell is lit, the arrow keys keep the
-pointer inside it.
-
-In both layers:
-
-- The arrow keys nudge the pointer. A tap moves it `nudge` points (10 by
-  default). Held, it glides, gently gathering speed up to a cap, and stops the
-  moment you let go. Hold two at once to glide diagonally.
+- A letter jumps the pointer to the middle of its cell, and the letter lights
+  up turquoise until the pointer moves off that spot. Point mode stays on, so
+  you can jump again or fine-tune with the arrow keys.
+- The arrow keys move the pointer anywhere on the display. A tap moves it
+  `nudge` points (10 by default). Held, it glides, gently gathering speed up
+  to a cap, and stops the moment you let go. Hold two at once to glide
+  diagonally.
 - **Space** left-clicks where the pointer is and turns point mode off.
 - **⌘-Space** (either ⌘) right-clicks where the pointer is and turns point mode
   off.
-- **Escape** un-lights the cell, freeing the pointer to roam the whole display
-  again; with no cell lit, it turns point mode off, leaving the pointer where it
-  is. A real mouse click, a Space switch or a display change also turn it off.
+- **Escape** turns point mode off, leaving the pointer where it is. A real
+  mouse click, a Space switch or a display change also turn it off. Tapping ⌘
+  again leaves it on.
 
 While point mode is on it takes every key, so nothing you type reaches the app
 underneath. Keys typed with ⌘, ⌃ or ⌥ held do nothing at all (but ⌘-Space): ⌃⌥← neither
@@ -306,15 +298,14 @@ Everything is optional; these are the defaults:
 trigger = "lcmd"          # or "rcmd", or "none" to use a binding instead
 tap_timeout_ms = 300      # release within this long for it to count as a tap
 rows = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"]  # any rows of equal length
-show_grid = true          # false: the grid layer draws no lines or letters, just the dim
-dim = 0.35                # how dark the grid layer makes the screen: 0 none, 1 black
-movement_dim = 0.12       # how dark the movement layer makes it
+show_grid = true          # false: no lines or letters, just the edge glow
+dim = 0.0                 # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
 ```
 
 Keys are matched by the key that types them on your keyboard layout. To start
 point mode with a key combination instead of a tap, set `trigger = "none"` and
-bind `mouse_point` (for example `mouse_point = "cmd - semicolon"`). Pressing that binding again while point mode is on flips the layer, just like a second tap. From Lua,
+bind `mouse_point` (for example `mouse_point = "cmd - semicolon"`). From Lua,
 use `blink.mouse.point()`.
 
 ## 5. Keybindings (`[bindings]`)

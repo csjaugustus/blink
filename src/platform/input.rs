@@ -630,20 +630,9 @@ impl InputHandler {
         let cmd = point_mode_cmd_space(keycode, modifiers);
         if !cmd && !point_mode_takes(modifiers) {
             // A chord does nothing in point mode: not a nudge, and not the
-            // hotkey it would be outside it. All but the one that starts
-            // point mode, which flips its layer, as a second tap would.
+            // hotkey it would be outside it.
             if let Ok(code @ 0..128) = u8::try_from(keycode) {
                 self.swallowed_keys |= 1 << code;
-                if self.config.find_keybind(code, modifiers)
-                    == Some(Command::Mouse(MouseMove::Point))
-                    && let Some(events) = &self.events
-                {
-                    _ = events
-                        .send(Event::Command {
-                            command: Command::Mouse(MouseMove::Point),
-                        })
-                        .inspect_err(|err| error!("Error sending command: {err}"));
-                }
             }
             return true;
         }
@@ -663,7 +652,7 @@ impl InputHandler {
             self.swallowed_keys |= 1 << keycode;
         }
         // Escape always gives the keyboard back, even if the ECS never
-        // answers. When it only un-picks a cell, the ECS takes it back.
+        // answers.
         if keycode == KEYCODE_ESCAPE {
             set_point_capture(false);
         }

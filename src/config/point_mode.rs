@@ -1,6 +1,5 @@
 //! The `[point_mode]` table: how point mode opens, how it looks, and the
-//! keys that name the cells of its grid layer. The arrow keys nudge the
-//! pointer.
+//! keys that name the cells of its grid. The arrow keys nudge the pointer.
 
 use serde::Deserialize;
 
@@ -10,8 +9,7 @@ use crate::errors::{Error, Result};
 /// one key per cell.
 const DEFAULT_ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"];
 const DEFAULT_NUDGE: i32 = 10;
-const DEFAULT_DIM: f64 = 0.35;
-const DEFAULT_MOVEMENT_DIM: f64 = 0.12;
+const DEFAULT_DIM: f64 = 0.0;
 const DEFAULT_TAP_TIMEOUT_MS: u64 = 300;
 
 /// The modifier whose tap on its own starts point mode.
@@ -39,11 +37,9 @@ pub struct PointModeOptions {
     pub rows: Option<Vec<String>>,
     /// Whether the grid's lines and letters are drawn. Default: true.
     pub show_grid: Option<bool>,
-    /// How dark the display goes in the grid layer, from 0 (not at all) to
-    /// 1 (black). Default: 0.35.
+    /// How dark the display goes, from 0 (not at all) to 1 (black).
+    /// Default: 0, no dim.
     pub dim: Option<f64>,
-    /// How dark it goes in the movement layer. Default: 0.12.
-    pub movement_dim: Option<f64>,
     /// How far a tapped arrow key moves the pointer, in points. Default: 10.
     pub nudge: Option<i32>,
 }
@@ -67,10 +63,6 @@ impl PointModeOptions {
 
     pub fn dim(&self) -> f64 {
         unit(self.dim, DEFAULT_DIM)
-    }
-
-    pub fn movement_dim(&self) -> f64 {
-        unit(self.movement_dim, DEFAULT_MOVEMENT_DIM)
     }
 }
 
@@ -210,7 +202,7 @@ mod tests {
         // Parsed against the layout-independent keymap: the live one goes
         // through TIS, which aborts off the main thread.
         let inner = crate::config::InnerConfig::parse_config_with_virtual_keys(
-            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\nmovement_dim = 0.2\n",
+            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\n",
             &[],
         )
         .unwrap();
@@ -226,7 +218,6 @@ mod tests {
         assert_eq!(config.point_mode_keys().cells.len(), 30);
         assert!(!config.point_mode_show_grid());
         assert_eq!(config.point_mode_dim(), 0.5);
-        assert_eq!(config.point_mode_movement_dim(), 0.2);
 
         let bare = crate::config::Config::try_from("").unwrap();
         assert_eq!(
@@ -237,6 +228,5 @@ mod tests {
         assert_eq!(bare.point_mode_nudge(), 10);
         assert!(bare.point_mode_show_grid());
         assert_eq!(bare.point_mode_dim(), DEFAULT_DIM);
-        assert_eq!(bare.point_mode_movement_dim(), DEFAULT_MOVEMENT_DIM);
     }
 }

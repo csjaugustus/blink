@@ -1,16 +1,10 @@
-//! Point mode: drive the pointer from the keyboard. It has two layers:
-//!
-//! * The **movement layer**, where it starts: the arrow keys move the pointer
-//!   anywhere on the display, and nothing else is drawn but a light dim and a
-//!   soft glow round the display's edges. Letters do nothing.
-//! * The **grid layer**, a second tap of the trigger away (a third goes back):
-//!   the display is cut into a grid with one cell per key of the keyboard's
-//!   three letter rows (`qwertyuiop`, `asdfghjkl;`, `zxcvbnm,./`). A key jumps
-//!   the pointer to its cell's middle, and the arrow keys nudge it within that
-//!   cell. Escape un-picks the cell.
-//!
-//! In both, Space left-clicks and leaves, ⌘-Space (either ⌘) right-clicks and
-//! leaves, and Escape (with no cell picked) leaves.
+//! Point mode: drive the pointer from the keyboard. The display is cut into a
+//! faint grey grid with one cell per key of the keyboard's three letter rows
+//! (`qwertyuiop`, `asdfghjkl;`, `zxcvbnm,./`). A key jumps the pointer to its
+//! cell's middle and lights its letter, until the pointer moves off that
+//! spot. The arrow keys move the pointer anywhere on the display, Space
+//! left-clicks and leaves, ⌘-Space (either ⌘) right-clicks and leaves, and
+//! Escape leaves.
 //!
 //! The event tap hands point mode every key while it is on
 //! ([`crate::platform::input::set_point_capture`]); this module holds the
@@ -80,16 +74,6 @@ pub(crate) fn nudge(point: Origin, delta: IVec2, frame: IRect) -> Origin {
     (point + delta).clamp(frame.min, frame.max - IVec2::ONE)
 }
 
-/// Which of point mode's layers is up.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PointLayer {
-    /// Arrow keys only; no grid drawn, and letters do nothing.
-    #[default]
-    Movement,
-    /// The grid: letters jump to their cells, as well as the arrow keys.
-    Grid,
-}
-
 /// What a key does in point mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointAction {
@@ -101,19 +85,14 @@ pub enum PointAction {
     Click,
     /// Right-click where the pointer is, and leave.
     RightClick,
-    /// Back out: un-pick the picked cell, or leave if none is picked.
+    /// Leave, the pointer where it is.
     Exit,
     /// Not one of point mode's keys; swallowed all the same.
     Ignore,
 }
 
-/// What `keycode` (typed with ⌘ held if `cmd`) does in `layer`.
-pub(crate) fn action_for(
-    keys: &PointKeys,
-    layer: PointLayer,
-    keycode: u8,
-    cmd: bool,
-) -> PointAction {
+/// What `keycode` (typed with ⌘ held if `cmd`) does.
+pub(crate) fn action_for(keys: &PointKeys, keycode: u8, cmd: bool) -> PointAction {
     match keycode {
         KEYCODE_SPACE if cmd => return PointAction::RightClick,
         _ if cmd => return PointAction::Ignore,
@@ -121,9 +100,7 @@ pub(crate) fn action_for(
         KEYCODE_ESCAPE => return PointAction::Exit,
         _ => (),
     }
-    if layer == PointLayer::Grid
-        && let Some(zone) = keys.cells.iter().position(|(_, code)| *code == keycode)
-    {
+    if let Some(zone) = keys.cells.iter().position(|(_, code)| *code == keycode) {
         return PointAction::Zone(zone);
     }
     match keycode {
@@ -135,6 +112,14 @@ pub(crate) fn action_for(
     }
 }
 
+/// A cell just jumped to, its letter lit while the pointer stays put.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lit {
+    pub zone: usize,
+    /// Where the jump put the pointer.
+    pub at: Origin,
+}
+
 /// Point mode while it is on, on one display.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivePoint {
@@ -143,50 +128,32 @@ pub struct ActivePoint {
     pub frame: IRect,
     /// The grid's keys.
     pub keys: PointKeys,
-    /// The layer that is up.
-    pub layer: PointLayer,
-    /// Whether the grid layer draws its grid.
+    /// Whether the grid is drawn.
     pub show_grid: bool,
-    /// How dark the display goes in the grid layer, from 0 to 1.
+    /// How dark the display goes, from 0 to 1.
     pub dim: f64,
-    /// How dark it goes in the movement layer.
-    pub movement_dim: f64,
-    /// The cell last jumped to. While one is picked, the arrow keys keep the
-    /// pointer inside it. Only ever set in the grid layer.
-    pub selected: Option<usize>,
-}
-
-impl ActivePoint {
-    /// How dark the display is in the layer that is up.
-    pub fn dim_level(&self) -> f64 {
-        match self.layer {
-            PointLayer::Movement => self.movement_dim,
-            PointLayer::Grid => self.dim,
-        }
-    }
-
-    /// Switches to the other layer. Back in the movement layer, no cell is
-    /// picked.
-    fn toggle_layer(&mut self) {
-        self.layer = match self.layer {
-            PointLayer::Movement => PointLayer::Grid,
-            PointLayer::Grid => PointLayer::Movement,
-        };
-        self.selected = None;
-    }
-
-    /// Where the arrow keys may take the pointer: the picked cell, or else
-    /// the whole display.
-    pub fn bounds(&self) -> IRect {
-        self.selected.map_or(self.frame, |index| {
-            cell_rect(self.frame, self.keys.rows(), self.keys.cols, index)
-        })
-    }
+    /// The cell last jumped to, until the pointer moves off the spot.
+    pub lit: Option<Lit>,
 }
 
 #[derive(Debug, Default, Resource)]
 pub struct PointMode {
     pub active: Option<ActivePoint>,
+}
+
+/// Puts the lit letter out if the pointer is no longer where the jump put
+/// it. Reads through `Deref` first and writes only when it does unlight, so
+/// pointer motion alone does not mark `PointMode` changed and redraw the
+/// indicator.
+fn unlight_unless_at(mode: &mut ResMut<PointMode>, pointer: Origin) {
+    let stale = mode
+        .active
+        .as_ref()
+        .and_then(|active| active.lit)
+        .is_some_and(|lit| lit.at != pointer);
+    if stale && let Some(active) = mode.active.as_mut() {
+        active.lit = None;
+    }
 }
 
 /// A held nudge key does one nudge at once, then, after this long, starts the
@@ -285,11 +252,10 @@ pub(crate) fn drive_point_mode(
             Event::Command {
                 command: Command::Mouse(MouseMove::Point),
             } => {
-                // Starts it in the movement layer; already on, it flips to
-                // the other layer (only Space and Escape end it).
-                match mode.active.as_mut() {
-                    Some(active) => active.toggle_layer(),
-                    None => mode.active = start(&displays, &window_manager, &config),
+                // Starts it; already on, it stays on (only Space and Escape
+                // end it).
+                if mode.active.is_none() {
+                    mode.active = start(&displays, &window_manager, &config);
                 }
                 // Nowhere to point: give the keyboard straight back.
                 set_point_capture(mode.active.is_some());
@@ -302,18 +268,20 @@ pub(crate) fn drive_point_mode(
                     continue;
                 };
                 let cursor = window_manager.cursor_position().map(origin_from);
-                match action_for(&active.keys, active.layer, *keycode, *cmd) {
+                match action_for(&active.keys, *keycode, *cmd) {
                     PointAction::Zone(zone) => {
-                        window_manager.warp_mouse(zone_center(active.frame, &active.keys, zone));
+                        let at = zone_center(active.frame, &active.keys, zone);
+                        window_manager.warp_mouse(at);
                         if let Some(active) = mode.active.as_mut() {
-                            active.selected = Some(zone);
+                            active.lit = Some(Lit { zone, at });
                         }
                     }
                     PointAction::Nudge(direction) => {
-                        let bounds = active.bounds();
-                        let from = cursor.unwrap_or_else(|| bounds.center());
+                        let from = cursor.unwrap_or_else(|| active.frame.center());
                         let step = direction * config.point_mode_nudge();
-                        window_manager.warp_mouse(nudge(from, step, bounds));
+                        let to = nudge(from, step, active.frame);
+                        window_manager.warp_mouse(to);
+                        unlight_unless_at(&mut mode, to);
                         // Held on, it glides; see `glide_pointer`.
                         if !glide.held.iter().any(|held| held.keycode == *keycode) {
                             glide.held.push(Held {
@@ -337,16 +305,6 @@ pub(crate) fn drive_point_mode(
                             window_manager.right_click(cursor);
                         }
                     }
-                    PointAction::Exit if active.selected.is_some() => {
-                        // Back to the whole grid, the pointer where it is.
-                        // The tap let go of the keyboard on Escape; take it
-                        // back.
-                        if let Some(active) = mode.active.as_mut() {
-                            active.selected = None;
-                        }
-                        *glide = PointGlide::default();
-                        set_point_capture(true);
-                    }
                     PointAction::Exit => leave(&mut mode, &mut glide),
                     PointAction::Ignore => (),
                 }
@@ -357,6 +315,8 @@ pub(crate) fn drive_point_mode(
                     glide.carry = DVec2::ZERO;
                 }
             }
+            // The mouse itself moved the pointer off the jumped-to spot.
+            Event::MouseMoved { point, .. } => unlight_unless_at(&mut mode, origin_from(*point)),
             // The screen changed under it, or the user went for the mouse.
             Event::MouseDown { .. }
             | Event::SpaceChanged
@@ -379,12 +339,12 @@ pub(crate) fn drive_point_mode(
 
 /// Glides the pointer while nudge keys are held, faster the longer they are.
 pub(crate) fn glide_pointer(
-    mode: Res<PointMode>,
+    mut mode: ResMut<PointMode>,
     mut glide: ResMut<PointGlide>,
     window_manager: Res<WindowManager>,
     time: Res<Time>,
 ) {
-    let Some(active) = &mode.active else {
+    let Some(frame) = mode.active.as_ref().map(|active| active.frame) else {
         *glide = PointGlide::default();
         return;
     };
@@ -395,7 +355,9 @@ pub(crate) fn glide_pointer(
     let Some(cursor) = window_manager.cursor_position().map(origin_from) else {
         return;
     };
-    window_manager.warp_mouse(nudge(cursor, delta, active.bounds()));
+    let to = nudge(cursor, delta, frame);
+    window_manager.warp_mouse(to);
+    unlight_unless_at(&mut mode, to);
 }
 
 /// Point mode on the display with the cursor, or failing that the active one.
@@ -420,11 +382,9 @@ fn start(
         display: display.id(),
         frame: display.frame(),
         keys,
-        layer: PointLayer::Movement,
         show_grid: config.point_mode_show_grid(),
         dim: config.point_mode_dim(),
-        movement_dim: config.point_mode_movement_dim(),
-        selected: None,
+        lit: None,
     })
 }
 
@@ -444,15 +404,14 @@ pub(crate) fn update_point_indicator(
 
 // ── AppKit ──────────────────────────────────────────────────────────────
 
-/// The dim's colour: a deep teal, so the whole overlay reads faintly
-/// turquoise.
-const DIM_COLOR: u32 = 0x0004_2228;
-/// Turquoise: the picked cell, and the movement layer's edge glow.
+/// The dim's colour, if `dim` is set above 0.
+const DIM_COLOR: u32 = 0x0000_0000;
+/// Turquoise: the edge glow, and the letter just jumped to.
 const ACCENT_COLOR: u32 = 0x0030_D5C8;
-/// The movement layer's glow: how far in from the display's edges it fades
-/// out, and how bright it is at the edge.
+/// The glow round the display's edges that says point mode is on: how far
+/// in it fades out, and how bright it is at the edge.
 const GLOW_RADIUS: f64 = 22.0;
-const GLOW_OPACITY: f32 = 0.85;
+const GLOW_OPACITY: f32 = 0.6;
 /// Matches the rounded corners of a Mac's screen.
 const GLOW_CORNER_RADIUS: f64 = 12.0;
 
@@ -460,34 +419,23 @@ fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
     crate::minimap::hex(rgb, alpha).CGColor()
 }
 
-/// The grid's look: pale aqua hairlines, white letters on deep teal pills so
-/// they read over anything, and the picked cell lit turquoise.
-const LINE_ALPHA: f64 = 0.12;
+/// The grid's look: no tint, just faint grey hairlines and translucent grey
+/// letters, mid-grey so they read over light and dark alike. The letter just
+/// jumped to turns turquoise.
+const GREY: u32 = 0x0080_8080;
+const LINE_ALPHA: f64 = 0.18;
 const LABEL_SIZE: f64 = 13.0;
-const LABEL_ALPHA: f64 = 1.0;
-/// Labels other than the picked one, once a cell is picked.
-const LABEL_DIM_ALPHA: f64 = 0.45;
-const PILL_ALPHA: f64 = 0.78;
-/// The letters' pills: a deep teal, with the letters white on top.
-const PILL_COLOR: u32 = 0x0007_5E63;
-/// Grid lines, a pale aqua.
-const LINE_COLOR: u32 = 0x009C_F5EC;
-/// The picked cell's letter, dark on its bright turquoise pill.
-const PICKED_TEXT_COLOR: u32 = 0x0004_2228;
-const PICKED_FILL_ALPHA: f64 = 0.10;
-const PICKED_STROKE_ALPHA: f64 = 0.7;
+const LABEL_ALPHA: f64 = 0.55;
 
 struct Label {
     text: Retained<NSAttributedString>,
     /// The cell, in the view's coordinates.
     cell: NSRect,
-    picked: bool,
 }
 
 struct GridViewIvars {
     lines: Vec<NSRect>,
     labels: Vec<Label>,
-    picked: Option<NSRect>,
 }
 
 define_class!(
@@ -501,40 +449,16 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
             let ivars = self.ivars();
-            if let Some(cell) = ivars.picked {
-                hex(ACCENT_COLOR, PICKED_FILL_ALPHA).setFill();
-                NSBezierPath::fillRect(cell);
-                hex(ACCENT_COLOR, PICKED_STROKE_ALPHA).setStroke();
-                let path = NSBezierPath::bezierPathWithRect(cell);
-                path.setLineWidth(1.0);
-                path.stroke();
-            }
-            hex(LINE_COLOR, LINE_ALPHA).setFill();
+            hex(GREY, LINE_ALPHA).setFill();
             for line in &ivars.lines {
                 NSBezierPath::fillRect(*line);
             }
             for label in &ivars.labels {
                 let size: NSSize = unsafe { msg_send![&*label.text, size] };
-                let pad = NSSize::new(6.0, 2.0);
-                let pill = NSRect::new(
-                    NSPoint::new(
-                        label.cell.origin.x + (label.cell.size.width - size.width) / 2.0
-                            - pad.width,
-                        label.cell.origin.y + (label.cell.size.height - size.height) / 2.0
-                            - pad.height,
-                    ),
-                    NSSize::new(size.width + 2.0 * pad.width, size.height + 2.0 * pad.height),
+                let origin = NSPoint::new(
+                    label.cell.origin.x + (label.cell.size.width - size.width) / 2.0,
+                    label.cell.origin.y + (label.cell.size.height - size.height) / 2.0,
                 );
-                let radius = pill.size.height / 2.0;
-                let fill = if label.picked {
-                    hex(ACCENT_COLOR, 1.0)
-                } else {
-                    hex(PILL_COLOR, PILL_ALPHA)
-                };
-                fill.setFill();
-                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(pill, radius, radius)
-                    .fill();
-                let origin = NSPoint::new(pill.origin.x + pad.width, pill.origin.y + pad.height);
                 let _: () = unsafe { msg_send![&*label.text, drawAtPoint: origin] };
             }
         }
@@ -597,51 +521,38 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
             NSSize::new(hairline, size.height),
         ));
     }
+    let lit = active.lit.map(|lit| lit.zone);
     let labels = active
         .keys
         .cells
         .iter()
         .enumerate()
         .map(|(index, (letter, _))| {
-            let picked = active.selected == Some(index);
-            let alpha = match active.selected {
-                Some(_) if !picked => LABEL_DIM_ALPHA,
-                _ => LABEL_ALPHA,
+            let (rgb, alpha) = if lit == Some(index) {
+                (ACCENT_COLOR, 1.0)
+            } else {
+                (GREY, LABEL_ALPHA)
             };
             Label {
-                text: label(
-                    &letter.to_ascii_uppercase().to_string(),
-                    if picked {
-                        PICKED_TEXT_COLOR
-                    } else {
-                        0x00FF_FFFF
-                    },
-                    alpha,
-                ),
+                text: label(&letter.to_ascii_uppercase().to_string(), rgb, alpha),
                 cell: local(cell_rect(frame, rows, cols, index)),
-                picked,
             }
         })
         .collect();
-    let picked = active
-        .selected
-        .map(|index| local(cell_rect(frame, rows, cols, index)));
     GridView::new(
         mtm,
         NSRect::new(NSPoint::new(0.0, 0.0), size),
-        GridViewIvars {
-            lines,
-            labels,
-            picked,
-        },
+        GridViewIvars { lines, labels },
     )
 }
 
-/// Owns the panel that draws the dim, and the grid or the glow.
+/// Owns the panel that draws the edge glow and the grid (and the dim, if
+/// any).
 pub struct PointIndicatorManager {
     mtm: MainThreadMarker,
     panel: Option<Retained<NSPanel>>,
-    /// The grid drawn now, swapped for a new one when a cell is picked.
+    /// The grid drawn now, swapped for a new one when a letter lights up or
+    /// goes out.
     grid: Option<Retained<GridView>>,
     /// What is shown, if anything.
     shown: Option<ActivePoint>,
@@ -672,12 +583,11 @@ impl PointIndicatorManager {
         let display = active.frame;
         let size = NSSize::new(f64::from(display.width()), f64::from(display.height()));
         let mtm = self.mtm;
-        // The backdrop (dim, and glow) changes with the display and the layer.
-        let same_backdrop = self
+        let same_display = self
             .shown
             .as_ref()
-            .is_some_and(|shown| shown.frame == display && shown.layer == active.layer);
-        if !same_backdrop {
+            .is_some_and(|shown| shown.frame == display);
+        if !same_display {
             // From screen coordinates (y down) to Cocoa's (y up).
             let screen_height = crate::overlay::primary_screen_height(mtm);
             let frame = NSRect::new(
@@ -703,14 +613,13 @@ impl PointIndicatorManager {
                 panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
                 panel
             });
-            // A fresh backdrop each time, sized to the display.
+            // A fresh container each time it comes up, sized to the display.
             let container = NSView::initWithFrame(
                 NSView::alloc(mtm),
                 NSRect::new(NSPoint::new(0.0, 0.0), size),
             );
             container.setWantsLayer(true);
-            let glow = active.layer == PointLayer::Movement;
-            if let Some(backdrop) = backdrop_view(mtm, size, active.dim_level(), glow) {
+            if let Some(backdrop) = backdrop_view(mtm, size, active.dim) {
                 container.addSubview(&backdrop);
             }
             panel.setContentView(Some(&container));
@@ -718,12 +627,11 @@ impl PointIndicatorManager {
             panel.orderFrontRegardless();
             self.grid = None;
         }
-        // Only the grid changes when a cell is picked.
+        // Only the grid changes when a letter lights up or goes out.
         if let Some(old) = self.grid.take() {
             old.removeFromSuperview();
         }
-        if active.layer == PointLayer::Grid
-            && active.show_grid
+        if active.show_grid
             && let Some(container) = self.panel.as_ref().and_then(|panel| panel.contentView())
         {
             let grid = grid_view(mtm, active, size);
@@ -745,25 +653,20 @@ impl PointIndicatorManager {
     }
 }
 
-/// The dim over a display of `size`, with a soft glow round its edges if
-/// `glow`.
-fn backdrop_view(
-    mtm: MainThreadMarker,
-    size: NSSize,
-    dim_level: f64,
-    glow: bool,
-) -> Option<Retained<NSView>> {
+/// The glow round the edges of a display of `size`, over a dim if
+/// `dim_level` is above 0.
+fn backdrop_view(mtm: MainThreadMarker, size: NSSize, dim_level: f64) -> Option<Retained<NSView>> {
     let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size.width, size.height));
     let view = NSView::initWithFrame(NSView::alloc(mtm), bounds);
     view.setWantsLayer(true);
     let root = view.layer()?;
-    let dim = CALayer::layer();
-    dim.setFrame(bounds);
-    dim.setBackgroundColor(Some(&cg_color(DIM_COLOR, dim_level)));
-    root.addSublayer(&dim);
-    if glow {
-        root.addSublayer(&edge_glow(bounds));
+    if dim_level > 0.0 {
+        let dim = CALayer::layer();
+        dim.setFrame(bounds);
+        dim.setBackgroundColor(Some(&cg_color(DIM_COLOR, dim_level)));
+        root.addSublayer(&dim);
     }
+    root.addSublayer(&edge_glow(bounds));
     Some(view)
 }
 
@@ -894,8 +797,7 @@ mod tests {
     #[test]
     fn keys_map_to_their_actions() {
         let keys = keys();
-        let action_for =
-            |keys: &PointKeys, keycode| action_for(keys, PointLayer::Grid, keycode, false);
+        let action_for = |keys: &PointKeys, keycode| action_for(keys, keycode, false);
         assert_eq!(action_for(&keys, 3), PointAction::Zone(3));
         assert_eq!(action_for(&keys, 29), PointAction::Zone(29));
         assert_eq!(
@@ -920,22 +822,13 @@ mod tests {
     }
 
     #[test]
-    fn letters_only_jump_in_the_grid_layer_and_cmd_space_right_clicks() {
+    fn cmd_space_right_clicks_and_other_cmd_keys_do_nothing() {
         let keys = keys();
-        let movement = |keycode, cmd| action_for(&keys, PointLayer::Movement, keycode, cmd);
-        assert_eq!(movement(3, false), PointAction::Ignore);
         assert_eq!(
-            movement(KEYCODE_LEFT, false),
-            PointAction::Nudge(IVec2::NEG_X)
+            action_for(&keys, KEYCODE_SPACE, true),
+            PointAction::RightClick
         );
-        assert_eq!(movement(KEYCODE_SPACE, false), PointAction::Click);
-        assert_eq!(movement(KEYCODE_ESCAPE, false), PointAction::Exit);
-        for layer in [PointLayer::Movement, PointLayer::Grid] {
-            assert_eq!(
-                action_for(&keys, layer, KEYCODE_SPACE, true),
-                PointAction::RightClick
-            );
-            assert_eq!(action_for(&keys, layer, 3, true), PointAction::Ignore);
-        }
+        assert_eq!(action_for(&keys, 3, true), PointAction::Ignore);
+        assert_eq!(action_for(&keys, KEYCODE_LEFT, true), PointAction::Ignore);
     }
 }

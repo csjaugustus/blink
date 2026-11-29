@@ -46,9 +46,7 @@ need one window always there? pin it, it hold one column at left, rest of strip 
 
 hand on keyboard, no want touch mouse? tap left ⌘ alone
 
-screen go little dark, edge glow. this movement layer: arrow key move pointer, hold arrow go faster, letter do nothing
-
-tap ⌘ again: grid layer. screen go more dark, become grid, one letter per box, same as keyboard:
+screen edge glow a little, faint grey grid show, one letter per box, same as keyboard:
 
 ```
 q w e r t y u i o p
@@ -56,11 +54,11 @@ a s d f g h j k l ;
 z x c v b n m , . /
 ```
 
-press letter, pointer jump to that box, arrow key move pointer little, pointer stay in box. tap ⌘ again = back to movement layer
+press letter, pointer jump to that box, letter light up till pointer move. arrow key move pointer anywhere, hold arrow go faster
 
-space = click, ⌘ space = right click, esc = let go of box, esc again = done
+space = click, ⌘ space = right click, esc = done
 
-no want see grid? `show_grid = false`, grid layer only dark
+no want see grid? `show_grid = false`, only edge glow stay
 
 ## strip map
 
