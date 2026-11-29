@@ -2,8 +2,8 @@
 //! grid with one cell per key of the keyboard's three letter rows
 //! (`qwertyuiop`, `asdfghjkl;`, `zxcvbnm,./`). A key jumps the pointer to its
 //! cell's middle, the arrow keys nudge it within that cell, Space clicks and
-//! leaves, and Escape un-picks the cell (or, with none picked, leaves). While it is on, a thin soft outline breathes round
-//! the display's edges, and the grid's letters show (unless turned off).
+//! leaves, and Escape un-picks the cell (or, with none picked, leaves). While
+//! it is on, the display dims and the grid's letters show (unless turned off).
 //!
 //! The event tap hands point mode every key while it is on
 //! ([`crate::platform::input::set_point_capture`]); this module holds the
@@ -23,14 +23,9 @@ use objc2_app_kit::{
     NSWindowAnimationBehavior, NSWindowCollectionBehavior,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGDirectDisplayID, CGPath};
-use objc2_foundation::{
-    NSAttributedString, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString,
-};
-use objc2_quartz_core::{
-    CABasicAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction, CAShapeLayer, CATransaction,
-    kCAMediaTimingFunctionEaseInEaseOut,
-};
+use objc2_core_graphics::CGDirectDisplayID;
+use objc2_foundation::{NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use objc2_quartz_core::{CALayer, CATransaction};
 use tracing::debug;
 
 use crate::commands::{Command, MouseMove};
@@ -385,43 +380,18 @@ pub(crate) fn update_point_indicator(
 
 // ── AppKit ──────────────────────────────────────────────────────────────
 
-/// The outline round the display's edges, from the edge in: (width,
-/// opacity). A thin line over a faint wider one, so it reads as a soft glow.
-const GLOW_BANDS: [(f64, f32); 2] = [(1.5, 1.0), (6.0, 0.22)];
 /// The dim's colour: a deep teal, so the whole overlay reads faintly
 /// turquoise.
 const DIM_COLOR: u32 = 0x0004_2228;
-/// Matches the rounded corners of a Mac's screen.
-const CORNER_RADIUS: f64 = 12.0;
-/// Turquoise: the outline, and the picked cell.
-const GLOW_COLOR: u32 = 0x0030_D5C8;
-/// One slow breath of the outline, in seconds, between these opacities.
-const BREATH: f64 = 2.2;
-const BREATH_LOW: f64 = 0.45;
-const BREATH_HIGH: f64 = 0.85;
+/// Turquoise: the picked cell.
+const ACCENT_COLOR: u32 = 0x0030_D5C8;
 
 fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
     crate::minimap::hex(rgb, alpha).CGColor()
 }
 
-fn number(value: f64) -> Retained<NSNumber> {
-    NSNumber::numberWithDouble(value)
-}
-
-/// An animation of `key_path` from `from` to `to` over `duration`.
-fn animate(key_path: &str, from: f64, to: f64, duration: f64) -> Retained<CABasicAnimation> {
-    let animation = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(key_path)));
-    let (from, to) = (number(from), number(to));
-    unsafe {
-        animation.setFromValue(Some(&*from as &AnyObject));
-        animation.setToValue(Some(&*to as &AnyObject));
-    }
-    animation.setDuration(duration);
-    animation
-}
-
 /// The grid's look: pale aqua hairlines, white letters on deep teal pills so
-/// they read over anything, and the picked cell lit in the outline's turquoise.
+/// they read over anything, and the picked cell lit turquoise.
 const LINE_ALPHA: f64 = 0.12;
 const LABEL_SIZE: f64 = 13.0;
 const LABEL_ALPHA: f64 = 1.0;
@@ -462,9 +432,9 @@ define_class!(
         fn draw_rect(&self, _dirty_rect: NSRect) {
             let ivars = self.ivars();
             if let Some(cell) = ivars.picked {
-                hex(GLOW_COLOR, PICKED_FILL_ALPHA).setFill();
+                hex(ACCENT_COLOR, PICKED_FILL_ALPHA).setFill();
                 NSBezierPath::fillRect(cell);
-                hex(GLOW_COLOR, PICKED_STROKE_ALPHA).setStroke();
+                hex(ACCENT_COLOR, PICKED_STROKE_ALPHA).setStroke();
                 let path = NSBezierPath::bezierPathWithRect(cell);
                 path.setLineWidth(1.0);
                 path.stroke();
@@ -487,7 +457,7 @@ define_class!(
                 );
                 let radius = pill.size.height / 2.0;
                 let fill = if label.picked {
-                    hex(GLOW_COLOR, 1.0)
+                    hex(ACCENT_COLOR, 1.0)
                 } else {
                     hex(PILL_COLOR, PILL_ALPHA)
                 };
@@ -597,7 +567,7 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
     )
 }
 
-/// Owns the panel that draws the outline and the grid.
+/// Owns the panel that draws the dim and the grid.
 pub struct PointIndicatorManager {
     mtm: MainThreadMarker,
     panel: Option<Retained<NSPanel>>,
@@ -662,23 +632,21 @@ impl PointIndicatorManager {
                 panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
                 panel
             });
-            // A fresh outline each time it comes up: sized to the display,
-            // its animations starting from the beginning.
+            // A fresh dim each time it comes up, sized to the display.
             let container = NSView::initWithFrame(
                 NSView::alloc(mtm),
                 NSRect::new(NSPoint::new(0.0, 0.0), size),
             );
             container.setWantsLayer(true);
-            if let Some(outline) = glow_view(mtm, size, active.dim) {
-                container.addSubview(&outline);
+            if let Some(dim) = dim_view(mtm, size, active.dim) {
+                container.addSubview(&dim);
             }
             panel.setContentView(Some(&container));
             panel.setFrame_display(frame, true);
             panel.orderFrontRegardless();
             self.grid = None;
         }
-        // Only the grid changes when a cell is picked; the outline keeps
-        // breathing undisturbed.
+        // Only the grid changes when a cell is picked.
         if let Some(old) = self.grid.take() {
             old.removeFromSuperview();
         }
@@ -697,51 +665,23 @@ impl PointIndicatorManager {
             && let Some(panel) = &self.panel
         {
             panel.orderOut(None::<&AnyObject>);
-            // Drop the views, and with them the running animations.
+            // Drop the views.
             panel.setContentView(None);
             self.grid = None;
         }
     }
 }
 
-/// The dim, and the soft outline round the edges, of a display of `size`.
-fn glow_view(mtm: MainThreadMarker, size: NSSize, dim_level: f64) -> Option<Retained<NSView>> {
+/// The dim over a display of `size`.
+fn dim_view(mtm: MainThreadMarker, size: NSSize, dim_level: f64) -> Option<Retained<NSView>> {
     let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size.width, size.height));
     let view = NSView::initWithFrame(NSView::alloc(mtm), bounds);
     view.setWantsLayer(true);
     let root = view.layer()?;
-
-    // Steady, under the outline's breathing.
     let dim = CALayer::layer();
     dim.setFrame(bounds);
     dim.setBackgroundColor(Some(&cg_color(DIM_COLOR, dim_level)));
     root.addSublayer(&dim);
-
-    let outline = CALayer::layer();
-    outline.setFrame(bounds);
-    let edge = unsafe {
-        CGPath::with_rounded_rect(bounds, CORNER_RADIUS, CORNER_RADIUS, std::ptr::null())
-    };
-    for (width, opacity) in GLOW_BANDS {
-        let band = CAShapeLayer::layer();
-        band.setFrame(bounds);
-        band.setPath(Some(&edge));
-        band.setFillColor(None);
-        band.setStrokeColor(Some(&cg_color(GLOW_COLOR, 1.0)));
-        // Half the stroke falls off the screen.
-        band.setLineWidth(2.0 * width);
-        band.setOpacity(opacity);
-        outline.addSublayer(&band);
-    }
-    let breath = animate("opacity", BREATH_HIGH, BREATH_LOW, BREATH);
-    breath.setAutoreverses(true);
-    breath.setRepeatCount(f32::INFINITY);
-    breath.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe {
-        kCAMediaTimingFunctionEaseInEaseOut
-    })));
-    outline.addAnimation_forKey(&breath, Some(&NSString::from_str("breath")));
-    root.addSublayer(&outline);
-
     Some(view)
 }
 

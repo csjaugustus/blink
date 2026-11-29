@@ -58,7 +58,7 @@ press letter, pointer jump to that box, arrow key move pointer little, hold arro
 
 space = click, esc = let go of box, esc again = done
 
-no want see grid? `show_grid = false`, only dark and thin line stay
+no want see grid? `show_grid = false`, only dark stay
 
 ## strip map
 

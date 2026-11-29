@@ -262,9 +262,8 @@ opacity_night = -0.25
 ## Point mode (`[point_mode]`)
 
 Point and click without the mouse. Tap left ⌘ on its own and point mode turns
-on: the display dims a little, a thin, softly breathing outline appears round
-its edges, and it is cut into a grid with one cell per key of the keyboard's three letter
-rows:
+on: the display dims and is cut into a grid with one cell per key of the
+keyboard's three letter rows:
 
 ```
 q w e r t y u i o p
@@ -296,7 +295,7 @@ Everything is optional; these are the defaults:
 trigger = "lcmd"          # or "rcmd", or "none" to use a binding instead
 tap_timeout_ms = 300      # release within this long for it to count as a tap
 rows = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"]  # any rows of equal length
-show_grid = true          # false: no lines or letters, just the dim and outline
+show_grid = true          # false: no lines or letters, just the dim
 dim = 0.35                # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
 ```
