@@ -30,7 +30,7 @@ use crate::ecs::{
     ResizeMarker, Scrolling, SendMessageTrigger, SpawnCommandsExt, StrayFocusEvent,
     VerifyWindowSize,
 };
-use crate::events::Event;
+use crate::events::{Event, InputEvent};
 use crate::manager::{Application, Display, Origin, Window, WindowManager, origin_from};
 use crate::platform::WorkspaceId;
 use crate::util::round_px;
@@ -118,6 +118,8 @@ impl Plugin for FocusEventsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FocusHistory>();
         app.init_resource::<KeyboardIntent>();
+        app.init_resource::<LastPointer>();
+        app.init_resource::<PointerReturn>();
         app.add_message::<PageHapticRequest>();
         app.add_systems(
             Update,
@@ -127,9 +129,9 @@ impl Plugin for FocusEventsPlugin {
                 note_keybinds
                     .in_set(super::UpdateSet::Events)
                     .run_if(bevy::ecs::schedule::common_conditions::on_message::<Event>),
-                record_pointer_place
-                    .in_set(super::UpdateSet::Layout)
-                    .before(super::layout::layout_strip_changed),
+                remember_pointer
+                    .in_set(super::UpdateSet::Input)
+                    .run_if(bevy::ecs::schedule::common_conditions::on_message::<InputEvent>),
                 autocenter_window_on_focus
                     .in_set(super::UpdateSet::Layout)
                     .after(super::layout::layout_strip_changed)
@@ -150,6 +152,10 @@ impl Plugin for FocusEventsPlugin {
                     ),
                 clear_pending_focus_layout.in_set(super::PostUpdateSet::Bookkeeping),
                 mouse_follows_focus.in_set(super::PostUpdateSet::Ui),
+                finish_pointer_return
+                    .in_set(super::PostUpdateSet::Ui)
+                    .after(mouse_follows_focus)
+                    .run_if(|pending: Res<PointerReturn>| pending.0.is_some()),
                 recover_lost_focus
                     .in_set(super::PostUpdateSet::Bookkeeping)
                     .run_if(on_timer(Duration::from_millis(
@@ -163,6 +169,7 @@ impl Plugin for FocusEventsPlugin {
             .add_observer(maintain_verify_focus_singleton)
             .add_observer(virtual_strip_activated)
             .add_observer(stray_focus_observer)
+            .add_observer(remember_pointer_on_leaving)
             .add_observer(focus_window_trigger)
             .add_observer(raise_window_trigger);
     }
@@ -544,6 +551,8 @@ fn mouse_follows_focus(
     restored: Query<&RestoreFocusMarker>,
     memories: Query<&PointerMemory>,
     keyboard: KeyboardNavigation,
+    mut last: ResMut<LastPointer>,
+    mut pending: ResMut<PointerReturn>,
 ) {
     let entity = *focused;
     // Only focus moved from the keyboard brings the pointer along: closing a
@@ -613,6 +622,15 @@ fn mouse_follows_focus(
             );
             debug!("moving the pointer to {} {origin}", window.id());
             window_manager.warp_mouse(origin);
+            last.0 = Some(origin);
+            // Aimed at where the window is headed; once it is there, put the
+            // pointer exactly in place (see `finish_pointer_return`).
+            pending.0 = Some(PendingReturn {
+                entity,
+                warped_to: origin,
+                frame: None,
+                since: keyboard.clock.elapsed(),
+            });
         }
     }
 }
@@ -736,44 +754,193 @@ fn note_keybinds(
     }
 }
 
-/// Remembers where the pointer is on the window it rests on as focus moves
-/// to another, while every window is still where the user last saw it.
-fn record_pointer_place(
-    focused: Single<Entity, Added<FocusedMarker>>,
+/// The pointer's position as of the last real mouse event, or of blink's
+/// own last warp. An event at the same position is not the user moving the
+/// mouse (scrolling sends one when the fingers lift, for focus follows
+/// mouse), so it is not remembered.
+#[derive(Debug, Default, Resource)]
+pub struct LastPointer(Option<Origin>);
+
+impl LastPointer {
+    /// Notes that blink itself put the pointer at `at`.
+    pub(crate) fn warped(&mut self, at: Origin) {
+        self.0 = Some(at);
+    }
+}
+
+/// Whether windows are moving or resizing, and whether strips are.
+type WindowMotion<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Has<RepositionMarker>,
+        Has<ResizeMarker>,
+        Has<PendingFocusLayout>,
+    ),
+>;
+type StripMotion<'w, 's> =
+    Query<'w, 's, (&'static LayoutStrip, Has<RepositionMarker>, Has<Scrolling>)>;
+
+/// Whether `entity` sits still where its frame says: neither it nor its strip
+/// is moving, scrolling, resizing or waiting to be laid out. While it is
+/// not, a pointer over it says nothing about where on it the user put it.
+fn at_rest(entity: Entity, windows: &WindowMotion, strips: &StripMotion) -> bool {
+    windows
+        .get(entity)
+        .is_ok_and(|(moving, resizing, pending)| !moving && !resizing && !pending)
+        && strips
+            .iter()
+            .filter(|(strip, _, _)| strip.contains(entity))
+            .all(|(_, moving, scrolling)| !moving && !scrolling)
+}
+
+/// Remembers where the user puts the pointer on the focused window, as they
+/// move the mouse over it.
+#[allow(clippy::too_many_arguments)]
+fn remember_pointer(
+    mut input: MessageReader<InputEvent>,
+    focused: Query<Entity, With<FocusedMarker>>,
     windows: Windows,
-    workspaces: MouseFocusStrips,
-    window_manager: Res<WindowManager>,
+    motion: WindowMotion,
+    strips: StripMotion,
+    memories: Query<&PointerMemory>,
     config: Res<Config>,
+    mut last: ResMut<LastPointer>,
     mut commands: Commands,
 ) {
+    let Some(point) = input
+        .read()
+        .filter_map(|InputEvent(event)| match event {
+            Event::MouseMoved { point, .. }
+            | Event::MouseDown { point, .. }
+            | Event::MouseDragged { point, .. } => Some(origin_from(*point)),
+            _ => None,
+        })
+        .last()
+    else {
+        return;
+    };
+    if last.0 == Some(point) {
+        return;
+    }
+    last.0 = Some(point);
     if !config.mouse_follows_focus() {
         return;
     }
-    let Some(pointer) = window_manager.cursor_position().map(origin_from) else {
+    let Ok(entity) = focused.single() else {
         return;
     };
-    if let Some((entity, memory)) = pointer_on(pointer, *focused, &windows, &workspaces) {
+    if !at_rest(entity, &motion, &strips) {
+        return;
+    }
+    if let Some(memory) = windows
+        .frame(entity)
+        .and_then(|frame| PointerMemory::of(point, frame))
+        && memories.get(entity).ok() != Some(&memory)
+    {
         commands.entity(entity).try_insert(memory);
     }
 }
 
-/// The window of the active strip, other than `focused`, that `pointer` is
-/// on, and where on it.
-fn pointer_on(
-    pointer: Origin,
-    focused: Entity,
-    windows: &Windows,
-    workspaces: &MouseFocusStrips,
-) -> Option<(Entity, PointerMemory)> {
-    workspaces
-        .iter()
-        .filter(|(_, _, _, active, _, _)| *active)
-        .flat_map(|(strip, _, _, _, _, _)| strip.all_windows())
-        .filter(|other| *other != focused)
-        .find_map(|other| {
-            let memory = PointerMemory::of(pointer, windows.frame(other)?)?;
-            Some((other, memory))
-        })
+/// Remembers where the pointer is on a window as the keyboard moves focus off
+/// it, which also catches a pointer moved without the mouse (point mode). A
+/// focus change of any other kind (a scroll, a click) does not count: the
+/// pointer is not where the user put it on this window then.
+#[allow(clippy::too_many_arguments)]
+fn remember_pointer_on_leaving(
+    trigger: On<Remove, FocusedMarker>,
+    windows: Windows,
+    motion: WindowMotion,
+    strips: StripMotion,
+    window_manager: Res<WindowManager>,
+    config: Res<Config>,
+    keyboard: KeyboardNavigation,
+    mut commands: Commands,
+) {
+    let entity = trigger.event().entity;
+    if !config.mouse_follows_focus() || !keyboard.recent() || !at_rest(entity, &motion, &strips) {
+        return;
+    }
+    if let Some(memory) = window_manager
+        .cursor_position()
+        .map(origin_from)
+        .zip(windows.frame(entity))
+        .and_then(|(pointer, frame)| PointerMemory::of(pointer, frame))
+    {
+        commands.entity(entity).try_insert(memory);
+    }
+}
+
+/// A pointer sent to a window that was still on its way.
+#[derive(Clone, Copy, Debug)]
+pub struct PendingReturn {
+    entity: Entity,
+    /// Where the pointer was sent.
+    warped_to: Origin,
+    /// The window's frame as last seen at rest: it has to hold still for
+    /// two frames running before the pointer is put in place.
+    frame: Option<IRect>,
+    since: Duration,
+}
+
+#[derive(Debug, Default, Resource)]
+pub struct PointerReturn(Option<PendingReturn>);
+
+/// How long a pointer return waits for its window to settle.
+const POINTER_RETURN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Puts the pointer exactly where it belongs on the window keyboard focus
+/// sent it to, once that window has come to rest: the first warp could only
+/// aim at where the window was headed. Leaves it alone if the user has moved
+/// the mouse since, or focus has moved on.
+#[allow(clippy::too_many_arguments)]
+fn finish_pointer_return(
+    mut pending: ResMut<PointerReturn>,
+    focused: Query<Entity, With<FocusedMarker>>,
+    windows: Windows,
+    motion: WindowMotion,
+    strips: StripMotion,
+    memories: Query<&PointerMemory>,
+    active_display: ActiveDisplay,
+    window_manager: Res<WindowManager>,
+    clock: Res<Time>,
+    mut last: ResMut<LastPointer>,
+) {
+    let Some(mut task) = pending.0 else {
+        return;
+    };
+    let cursor = window_manager.cursor_position().map(origin_from);
+    if clock.elapsed().saturating_sub(task.since) > POINTER_RETURN_TIMEOUT
+        || cursor != Some(task.warped_to)
+        || focused.single().ok() != Some(task.entity)
+    {
+        pending.0 = None;
+        return;
+    }
+    let frame = windows.frame(task.entity);
+    if !at_rest(task.entity, &motion, &strips) || frame.is_none() || frame != task.frame {
+        // Not still yet, or not for long enough.
+        task.frame = frame.filter(|_| at_rest(task.entity, &motion, &strips));
+        pending.0 = Some(task);
+        return;
+    }
+    pending.0 = None;
+    let Some(frame) = frame else {
+        return;
+    };
+    let visible = active_display.bounds().intersect(frame);
+    if visible.is_empty() {
+        return;
+    }
+    let target = memories.get(task.entity).map_or_else(
+        |_| visible.center(),
+        |memory| land_on(memory.recall(frame), visible),
+    );
+    if Some(target) != cursor {
+        debug!("settling the pointer on {} at {target}", task.entity);
+        window_manager.warp_mouse(target);
+        last.0 = Some(target);
+    }
 }
 
 /// `target`, kept on `visible` (the part of the window on screen) and a

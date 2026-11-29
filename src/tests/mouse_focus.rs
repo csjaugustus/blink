@@ -558,3 +558,137 @@ fn focus_from_outside_the_keyboard_leaves_the_pointer_alone() {
             Event::WindowFocused { window_id: 1 },
         ]);
 }
+
+fn frame_of(world: &mut bevy::ecs::world::World, id: crate::platform::WinID) -> bevy::math::IRect {
+    let entity = find_window_entity(id, world);
+    world.get::<Window>(entity).unwrap().frame()
+}
+
+/// Scrolling slides windows under a pointer that is resting still, and moves
+/// focus as it goes. None of that is the user putting the pointer anywhere,
+/// so it must not overwrite what the windows remember.
+#[test]
+fn scrolling_under_a_resting_pointer_keeps_every_window_memory() {
+    let config = Config::try_from(
+        "[options]\nmouse_follows_focus = true\nfocus_follows_mouse = false\nauto_center = false\n\
+         [swipe.gesture]\nfingers_count = 3\n",
+    )
+    .unwrap();
+    let mut h = TestHarness::new().with_config(config).with_windows(5);
+    h.run(vec![Event::Command {
+        command: Command::PrintState,
+    }]);
+    let frame = frame_of(h.world(), 0);
+    let spot = Origin::new(frame.width() / 4, frame.height() * 3 / 4);
+    h.mock_state.set_cursor_position(frame.min + spot);
+    h.world().write_message::<Event>(Event::MouseMoved {
+        point: crate::manager::origin_to(frame.min + spot),
+        modifiers: Modifiers::empty(),
+    });
+    h.advance(Duration::from_millis(50));
+    h.run(vec![focus(Direction::East)]);
+    assert_focused!(h.world(), 1);
+
+    // Scroll the strip a long way and back, the pointer resting still.
+    for delta in [0.3, 0.3, 0.3, -0.3, -0.2] {
+        h.world().write_message::<Event>(Event::Swipe {
+            delta,
+            fingers: 3,
+            distance_cm: delta * 10.0,
+        });
+        h.advance(Duration::from_millis(60));
+    }
+    h.advance(Duration::from_millis(2000));
+    let mut focused = h
+        .world()
+        .query_filtered::<&Window, bevy::ecs::query::With<crate::ecs::FocusedMarker>>();
+    let now = focused.single(h.world()).unwrap().id();
+    assert_ne!(now, 1, "the scroll moved focus");
+    for id in 1..5 {
+        let entity = find_window_entity(id, h.world());
+        assert!(
+            h.world()
+                .get::<crate::ecs::focus::PointerMemory>(entity)
+                .is_none(),
+            "window {id} only slid under the pointer, but remembers it"
+        );
+    }
+
+    h.run(vec![
+        focus(Direction::First),
+        Event::Command {
+            command: Command::PrintState,
+        },
+    ]);
+    assert_focused!(h.world(), 0);
+    let frame = frame_of(h.world(), 0);
+    let cursor = h.mock_state.cursor_position();
+    assert!(
+        (cursor - (frame.min + spot)).abs().max_element() <= 1,
+        "pointer {cursor:?} should be back at {:?} on window 0 at {frame:?}",
+        frame.min + spot
+    );
+}
+
+/// Every window keeps its own spot through a tour of the strip: the pointer
+/// put somewhere different on each, pages swiped back and forth, then focus
+/// sent around by the keyboard in a jumbled order, windows sliding in from
+/// off screen. Each landing is checked once the window has settled.
+#[test]
+fn every_window_keeps_its_spot_through_scrolling_and_jumping_about() {
+    let config = Config::try_from(
+        "[options]\nmouse_follows_focus = true\nfocus_follows_mouse = false\nauto_center = false\n\
+         [swipe]\nsnap = true\n\
+         [swipe.gesture]\nfingers_count = 4\npaging = true\npages_per_swipe = 1\n",
+    )
+    .unwrap();
+    let count = 6;
+    let spot = |id: crate::platform::WinID| Origin::new(30 + 50 * id, 100 + 90 * id);
+    let mut h = TestHarness::new().with_config(config).with_windows(count);
+    h.run(vec![Event::Command {
+        command: Command::PrintState,
+    }]);
+    let settle = |h: &mut TestHarness| h.advance(Duration::from_millis(1500));
+
+    for index in 0..6 {
+        let id = crate::platform::WinID::try_from(index).unwrap();
+        h.run(vec![focus(Direction::Nth(index))]);
+        settle(&mut h);
+        assert_focused!(h.world(), id);
+        // The user moves the mouse to a spot of its own on each window.
+        let at = frame_of(h.world(), id).min + spot(id);
+        h.mock_state.set_cursor_position(at);
+        h.world().write_message::<Event>(Event::MouseMoved {
+            point: crate::manager::origin_to(at),
+            modifiers: Modifiers::empty(),
+        });
+        h.advance(Duration::from_millis(50));
+    }
+
+    // Page back and forth, the pointer resting where it is.
+    for delta in [-0.3, -0.3, -0.3, 0.3, -0.3, 0.3] {
+        h.world().write_message::<Event>(Event::Swipe {
+            delta,
+            fingers: 4,
+            distance_cm: delta * 10.0,
+        });
+        h.advance(Duration::from_millis(100));
+        h.world().write_message::<Event>(Event::TouchpadUp);
+        settle(&mut h);
+        h.world().write_message::<Event>(Event::TouchpadDown);
+    }
+
+    for index in [0, 5, 2, 4, 1, 3, 0, 5] {
+        let id = crate::platform::WinID::try_from(index).unwrap();
+        h.run(vec![focus(Direction::Nth(index))]);
+        settle(&mut h);
+        assert_focused!(h.world(), id);
+        let frame = frame_of(h.world(), id);
+        let cursor = h.mock_state.cursor_position();
+        assert!(
+            (cursor - (frame.min + spot(id))).abs().max_element() <= 1,
+            "window {id}: pointer {cursor:?} should be back at {:?} on {frame:?}",
+            frame.min + spot(id)
+        );
+    }
+}

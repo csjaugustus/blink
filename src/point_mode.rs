@@ -33,6 +33,7 @@ use crate::commands::{Command, MouseMove};
 use crate::config::Config;
 use crate::config::point_mode::PointKeys;
 use crate::ecs::ActiveDisplayMarker;
+use crate::ecs::focus::LastPointer;
 use crate::events::Event;
 use crate::manager::{Display, Origin, WindowManager, origin_from};
 use crate::minimap::hex;
@@ -233,6 +234,7 @@ impl PointGlide {
 /// Turns point mode on and off and follows its keys. One system, so the
 /// command that starts it and the keys typed right after are taken in the
 /// order they came.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_point_mode(
     mut messages: MessageReader<Event>,
     mut mode: ResMut<PointMode>,
@@ -241,6 +243,7 @@ pub(crate) fn drive_point_mode(
     window_manager: Res<WindowManager>,
     config: Res<Config>,
     time: Res<Time>,
+    mut last: ResMut<LastPointer>,
 ) {
     let leave = |mode: &mut PointMode, glide: &mut PointGlide| {
         mode.active = None;
@@ -272,6 +275,7 @@ pub(crate) fn drive_point_mode(
                     PointAction::Zone(zone) => {
                         let at = zone_center(active.frame, &active.keys, zone);
                         window_manager.warp_mouse(at);
+                        last.warped(at);
                         if let Some(active) = mode.active.as_mut() {
                             active.lit = Some(Lit { zone, at });
                         }
@@ -281,6 +285,7 @@ pub(crate) fn drive_point_mode(
                         let step = direction * config.point_mode_nudge();
                         let to = nudge(from, step, active.frame);
                         window_manager.warp_mouse(to);
+                        last.warped(to);
                         unlight_unless_at(&mut mode, to);
                         // Held on, it glides; see `glide_pointer`.
                         if !glide.held.iter().any(|held| held.keycode == *keycode) {
@@ -343,6 +348,7 @@ pub(crate) fn glide_pointer(
     mut glide: ResMut<PointGlide>,
     window_manager: Res<WindowManager>,
     time: Res<Time>,
+    mut last: ResMut<LastPointer>,
 ) {
     let Some(frame) = mode.active.as_ref().map(|active| active.frame) else {
         *glide = PointGlide::default();
@@ -357,6 +363,7 @@ pub(crate) fn glide_pointer(
     };
     let to = nudge(cursor, delta, frame);
     window_manager.warp_mouse(to);
+    last.warped(to);
     unlight_unless_at(&mut mode, to);
 }
 
