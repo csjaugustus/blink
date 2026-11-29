@@ -577,7 +577,7 @@ impl InputHandler {
                 let keycode =
                     CGEvent::integer_value_field(Some(event), CGEventField::KeyboardEventKeycode);
                 if POINT_CAPTURE.load(Ordering::Acquire) {
-                    return self.handle_captured_key(event, keycode, modifiers);
+                    return self.handle_captured_key(event, keycode, flags);
                 }
                 // handle_keypress can intercept the event, so it may return true.
                 return self.handle_keypress(keycode, flags);
@@ -625,16 +625,15 @@ impl InputHandler {
         }
     }
 
-    /// A key-down while point mode holds the keyboard. Always swallowed.
-    fn handle_captured_key(&mut self, event: &CGEvent, keycode: i64, modifiers: Modifiers) -> bool {
+    /// A key-down while point mode holds the keyboard. Point mode takes
+    /// plain keys and ⌘-Space; any other chord goes the usual way.
+    fn handle_captured_key(&mut self, event: &CGEvent, keycode: i64, flags: CGEventFlags) -> bool {
+        let modifiers = get_modifiers(flags);
         let cmd = point_mode_cmd_space(keycode, modifiers);
         if !cmd && !point_mode_takes(modifiers) {
-            // A chord does nothing in point mode: not a nudge, and not the
-            // hotkey it would be outside it.
-            if let Ok(code @ 0..128) = u8::try_from(keycode) {
-                self.swallowed_keys |= 1 << code;
-            }
-            return true;
+            // A hotkey (⌃⌥-arrow and the like) runs as it would outside
+            // point mode, which stays on; any other chord reaches the app.
+            return self.handle_keypress(keycode, flags);
         }
         // Point mode times a held key itself, from its key-down to its
         // key-up, so the system's key repeat is dropped.
@@ -916,10 +915,10 @@ impl InputHandler {
     }
 }
 
-/// Whether point mode acts on a key typed with `modifiers`. A chord with
-/// Command, Control or Option (Control-Option-arrow, say) is swallowed and
-/// does nothing. Shift does not count, nor does the function flag every
-/// arrow key carries.
+/// Whether point mode takes a key typed with `modifiers`. A chord with
+/// Command, Control or Option (Control-Option-arrow, say) is a hotkey, so
+/// it goes the usual way. Shift does not count, nor does the function flag
+/// every arrow key carries.
 fn point_mode_takes(modifiers: Modifiers) -> bool {
     !modifiers.intersects(Modifiers::CMD | Modifiers::CTRL | Modifiers::ALT)
 }
@@ -1035,7 +1034,7 @@ mod tests {
     const TAP: Duration = Duration::from_millis(300);
 
     #[test]
-    fn point_mode_acts_on_plain_keys_only() {
+    fn point_mode_leaves_hotkey_chords_alone() {
         assert!(point_mode_takes(Modifiers::empty()));
         assert!(point_mode_takes(Modifiers::FN), "a plain arrow key");
         assert!(point_mode_takes(Modifiers::LSHIFT));

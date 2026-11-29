@@ -78,6 +78,15 @@ fn lit(world: &World) -> Option<usize> {
         .map(|lit| lit.zone)
 }
 
+/// The focused window's id.
+fn focused(world: &mut World) -> Option<crate::platform::WinID> {
+    world
+        .query_filtered::<&crate::manager::Window, bevy::ecs::query::With<crate::ecs::FocusedMarker>>()
+        .iter(world)
+        .next()
+        .map(|window| window.id())
+}
+
 fn test_display() -> IRect {
     IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT)
 }
@@ -338,6 +347,30 @@ fn cmd_space_right_clicks_and_leaves() {
                 vec![zone_center(test_display(), &keys(), 3)]
             );
             assert_eq!(state.clicks(), vec![], "never a left click");
+        })
+        .run(commands);
+}
+
+#[test]
+fn a_hotkey_runs_under_point_mode_and_leaves_it_on() {
+    let commands = vec![
+        start(),
+        Event::Command {
+            command: Command::Window(crate::commands::Operation::Focus(
+                crate::commands::Direction::East,
+            )),
+        },
+    ];
+
+    TestHarness::new()
+        .with_windows(2)
+        .on_iteration(0, |world, _state| {
+            assert!(active(world));
+            assert_eq!(focused(world), Some(0));
+        })
+        .on_iteration(1, |world, _state| {
+            assert_eq!(focused(world), Some(1), "the hotkey moved focus");
+            assert!(active(world), "and point mode is still on");
         })
         .run(commands);
 }
