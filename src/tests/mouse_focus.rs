@@ -374,11 +374,8 @@ fn focus_leaves_a_pointer_already_on_the_window_alone() {
         ]);
 }
 
-/// Keyboard focus carries the pointer to the same relative spot in the new
-/// window, rather than its centre.
-#[test]
-fn keyboard_focus_keeps_the_pointer_relative_place() {
-    let config: Config = (
+fn memory_config() -> Config {
+    (
         MainOptions {
             mouse_follows_focus: Some(true),
             focus_follows_mouse: Some(false),
@@ -387,95 +384,149 @@ fn keyboard_focus_keeps_the_pointer_relative_place() {
         },
         vec![],
     )
-        .into();
+        .into()
+}
+
+fn focused_frame(world: &mut bevy::ecs::world::World) -> bevy::math::IRect {
+    let mut focused =
+        world.query_filtered::<&Window, bevy::ecs::query::With<crate::ecs::FocusedMarker>>();
+    focused.single(world).expect("a focused window").frame()
+}
+
+fn focus(direction: Direction) -> Event {
+    Event::Command {
+        command: Command::Window(Operation::Focus(direction)),
+    }
+}
+
+/// Each window remembers where the pointer last was on it: leaving by the
+/// keyboard and coming back puts the pointer back there. A window the
+/// pointer has never been on gets it in its middle.
+#[test]
+fn keyboard_focus_returns_the_pointer_to_where_it_was_on_the_window() {
     TestHarness::new()
-        .with_config(config)
+        .with_config(memory_config())
         .with_windows(2)
         .on_iteration(0, |world, state| {
-            let mut focused = world
-                .query_filtered::<&Window, bevy::ecs::query::With<crate::ecs::FocusedMarker>>();
-            let frame = focused.single(world).expect("a focused window").frame();
-            // A quarter across, three quarters down.
+            let frame = focused_frame(world);
+            // A quarter across, three quarters down window 0.
             state.set_cursor_position(
                 frame.min + Origin::new(frame.width() / 4, frame.height() * 3 / 4),
             );
         })
-        .on_iteration(2, |world, state| {
-            let mut focused = world
-                .query_filtered::<&Window, bevy::ecs::query::With<crate::ecs::FocusedMarker>>();
-            let frame = focused.single(world).expect("a focused window").frame();
+        .on_iteration(1, |world, state| {
+            assert_focused!(world, 1);
+            let frame = focused_frame(world);
+            let visible = frame.intersect(bevy::math::IRect::new(
+                0,
+                0,
+                TEST_DISPLAY_WIDTH,
+                TEST_DISPLAY_HEIGHT,
+            ));
             let cursor = state.cursor_position();
-            let across = f64::from(cursor.x - frame.min.x) / f64::from(frame.width());
-            let down = f64::from(cursor.y - frame.min.y) / f64::from(frame.height());
             assert!(
-                (across - 0.25).abs() < 0.03 && (down - 0.75).abs() < 0.03,
-                "pointer {cursor:?} should sit a quarter across, three quarters down {frame:?}"
+                (cursor - visible.center()).abs().max_element() <= 2,
+                "never been on window 1: its middle, not {cursor:?} on {frame:?}"
+            );
+            // Somewhere else on window 1 before leaving it.
+            state.set_cursor_position(frame.min + Origin::new(40, 60));
+        })
+        .on_iteration(2, |world, state| {
+            assert_focused!(world, 0);
+            let frame = focused_frame(world);
+            let expected = frame.min + Origin::new(frame.width() / 4, frame.height() * 3 / 4);
+            let cursor = state.cursor_position();
+            assert!(
+                (cursor - expected).abs().max_element() <= 1,
+                "back on window 0 where it was: {expected:?}, not {cursor:?}"
+            );
+        })
+        .on_iteration(3, |world, state| {
+            assert_focused!(world, 1);
+            let frame = focused_frame(world);
+            assert_eq!(state.cursor_position(), frame.min + Origin::new(40, 60));
+        })
+        .run(vec![
+            Event::Command {
+                command: Command::PrintState,
+            },
+            focus(Direction::East),
+            focus(Direction::West),
+            focus(Direction::East),
+        ]);
+}
+
+/// The memory holds even when the window starts off screen and has to
+/// slide into view first.
+#[test]
+fn keyboard_focus_returns_the_pointer_to_a_window_coming_from_off_screen() {
+    let spot = std::rc::Rc::new(std::cell::Cell::new(Origin::ZERO));
+    let set = spot.clone();
+    TestHarness::new()
+        .with_config(memory_config())
+        .with_windows(5)
+        .on_iteration(0, move |world, state| {
+            let frame = focused_frame(world);
+            let offset = Origin::new(frame.width() / 4, frame.height() * 3 / 4);
+            set.set(offset);
+            state.set_cursor_position(frame.min + offset);
+        })
+        .on_iteration(1, |world, _state| assert_focused!(world, 4))
+        .on_iteration(3, move |world, state| {
+            assert_focused!(world, 0);
+            let frame = focused_frame(world);
+            let cursor = state.cursor_position();
+            assert!(
+                (cursor - (frame.min + spot.get())).abs().max_element() <= 1,
+                "pointer {cursor:?} should be back where it was on {frame:?}"
             );
         })
         .run(vec![
             Event::Command {
                 command: Command::PrintState,
             },
+            focus(Direction::Last),
+            focus(Direction::First),
             Event::Command {
-                command: Command::Window(Operation::Focus(Direction::First)),
-            },
-            Event::Command {
-                command: Command::Window(Operation::Focus(Direction::East)),
+                command: Command::PrintState,
             },
         ]);
 }
 
-/// The pointer keeps its relative place even when the new window starts off
-/// screen and has to slide into view first.
+/// A window resized since the pointer was last on it gets the pointer back
+/// at the same place, fitted to its new size.
 #[test]
-fn keyboard_focus_keeps_the_pointer_place_in_an_off_screen_window() {
-    let config: Config = (
-        MainOptions {
-            mouse_follows_focus: Some(true),
-            focus_follows_mouse: Some(false),
-            auto_center: Some(false),
-            ..Default::default()
-        },
-        vec![],
-    )
-        .into();
+fn a_resized_window_gets_its_remembered_place_fitted_to_its_size() {
+    let memory = std::rc::Rc::new(std::cell::Cell::new(None));
+    let set = memory.clone();
     TestHarness::new()
-        .with_config(config)
-        .with_windows(5)
-        .on_iteration(1, |world, state| {
-            let mut focused = world
-                .query_filtered::<&Window, bevy::ecs::query::With<crate::ecs::FocusedMarker>>();
-            let frame = focused.single(world).expect("a focused window").frame();
-            state.set_cursor_position(
-                frame.min + Origin::new(frame.width() / 4, frame.height() * 3 / 4),
-            );
+        .with_config(memory_config())
+        .with_windows(2)
+        .on_iteration(1, move |world, _state| {
+            // Focus is on window 1 now. Window 0 was remembered when it was
+            // twice as wide and a bit taller: 20 in from the right edge, half
+            // way down.
+            let entity = find_window_entity(0, world);
+            let frame = world.get::<Window>(entity).unwrap().frame();
+            let size = Origin::new(frame.width() * 2, frame.height() + 100);
+            let remembered =
+                crate::ecs::focus::PointerMemory::new(Origin::new(size.x - 20, size.y / 2), size);
+            set.set(Some(remembered));
+            world.entity_mut(entity).insert(remembered);
         })
-        .on_iteration(3, |world, state| {
-            assert_focused!(world, 4);
-            let mut focused = world
-                .query_filtered::<&Window, bevy::ecs::query::With<crate::ecs::FocusedMarker>>();
-            let frame = focused.single(world).expect("a focused window").frame();
+        .on_iteration(2, move |world, state| {
+            assert_focused!(world, 0);
+            let frame = focused_frame(world);
             let cursor = state.cursor_position();
-            let across = f64::from(cursor.x - frame.min.x) / f64::from(frame.width());
-            let down = f64::from(cursor.y - frame.min.y) / f64::from(frame.height());
-            assert!(
-                (across - 0.25).abs() < 0.03 && (down - 0.75).abs() < 0.03,
-                "pointer {cursor:?} should sit a quarter across, three quarters down {frame:?}"
-            );
+            assert_eq!(cursor, memory.get().unwrap().recall(frame));
+            assert_eq!(cursor.x, frame.max.x - 20, "still 20 in from the right");
         })
         .run(vec![
             Event::Command {
                 command: Command::PrintState,
             },
-            Event::Command {
-                command: Command::Window(Operation::Focus(Direction::First)),
-            },
-            Event::Command {
-                command: Command::Window(Operation::Focus(Direction::Last)),
-            },
-            Event::Command {
-                command: Command::PrintState,
-            },
+            focus(Direction::East),
+            focus(Direction::West),
         ]);
 }
 

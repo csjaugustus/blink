@@ -12,7 +12,7 @@ use bevy::ecs::query::{Added, Has, With, Without};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::system::{Commands, NonSend, Populated, Query, Res, ResMut, Single, SystemParam};
-use bevy::math::IRect;
+use bevy::math::{IRect, IVec2};
 use bevy::prelude::Event as BevyEvent;
 use bevy::time::Time;
 use bevy::time::common_conditions::on_timer;
@@ -117,7 +117,6 @@ pub(crate) struct PageHapticRequest;
 impl Plugin for FocusEventsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FocusHistory>();
-        app.init_resource::<PointerPlace>();
         app.init_resource::<KeyboardIntent>();
         app.add_message::<PageHapticRequest>();
         app.add_systems(
@@ -543,15 +542,10 @@ fn mouse_follows_focus(
     displays: Query<&Display>,
     workspaces: MouseFocusStrips,
     restored: Query<&RestoreFocusMarker>,
-    mut place: ResMut<PointerPlace>,
+    memories: Query<&PointerMemory>,
     keyboard: KeyboardNavigation,
 ) {
     let entity = *focused;
-    let recorded = place
-        .0
-        .take()
-        .filter(|(focused, _)| *focused == entity)
-        .map(|(_, fraction)| fraction);
     // Only focus moved from the keyboard brings the pointer along: closing a
     // window, clicking, switching apps or using the menu leaves it alone.
     if !keyboard.recent() {
@@ -611,15 +605,11 @@ fn mouse_follows_focus(
         let frame = settle_into_view(frame, display.bounds());
         let visible = display.bounds().intersect(frame);
         if visible.size().length_squared() > 5000 {
-            let origin = pointer.map_or_else(
-                || visible.center(),
-                |pointer| {
-                    // Recorded before the strip moved, when there was a
-                    // chance to; otherwise read off the windows as they are.
-                    let fraction = recorded
-                        .unwrap_or_else(|| pointer_place(pointer, entity, &windows, &workspaces));
-                    follow_pointer(pointer, fraction, frame, visible)
-                },
+            // Back to where the pointer last was on this window, fitted to
+            // its size now; a window it has never been on gets its middle.
+            let origin = memories.get(entity).map_or_else(
+                |_| visible.center(),
+                |memory| land_on(memory.recall(frame), visible),
             );
             debug!("moving the pointer to {} {origin}", window.id());
             window_manager.warp_mouse(origin);
@@ -645,11 +635,67 @@ pub(crate) fn settle_into_view(frame: IRect, viewport: IRect) -> IRect {
     )
 }
 
-/// Where on a window the pointer was when focus moved to another one, as
-/// fractions of its width and height, recorded before the strip starts to
-/// slide; `None` when it was on no window.
-#[derive(Debug, Default, Resource)]
-pub struct PointerPlace(Option<(Entity, Option<(f64, f64)>)>);
+/// Where the pointer last rested on a window: its offset from the window's
+/// top-left corner, and the window's size then. Recorded as keyboard focus
+/// leaves the window, and recalled when it comes back, fitted to whatever
+/// size the window has by then (see [`remap`]).
+#[derive(Clone, Copy, Component, Debug, PartialEq, Eq)]
+pub struct PointerMemory {
+    offset: IVec2,
+    size: IVec2,
+}
+
+impl PointerMemory {
+    /// A memory of `offset` into a window `size` large.
+    #[cfg(test)]
+    pub(crate) fn new(offset: IVec2, size: IVec2) -> Self {
+        Self { offset, size }
+    }
+
+    /// The memory of `pointer` on `frame`, if it is on it.
+    pub(crate) fn of(pointer: Origin, frame: IRect) -> Option<Self> {
+        (frame.contains(pointer) && frame.width() > 0 && frame.height() > 0).then(|| Self {
+            offset: pointer - frame.min,
+            size: frame.size(),
+        })
+    }
+
+    /// Where the pointer goes back to on the window, now at `frame`.
+    pub(crate) fn recall(&self, frame: IRect) -> Origin {
+        frame.min
+            + IVec2::new(
+                remap(self.offset.x, self.size.x, frame.width()),
+                remap(self.offset.y, self.size.y, frame.height()),
+            )
+    }
+}
+
+/// How far in from a window's edge its edge furniture (toolbars, sidebars,
+/// scroll bars, status bars) reaches, at most: what stays put against that
+/// edge when the window is resized.
+const EDGE_BAND: f64 = 240.0;
+
+/// `offset` along a window `from` long, carried over to the window now `to`
+/// long. Near either edge (within [`EDGE_BAND`], or a third of the smaller
+/// of the two lengths if that is less) it keeps its exact distance from that
+/// edge, as the things there do when a window is resized; across the middle
+/// it scales. The three pieces meet, so nearby places stay nearby.
+pub(crate) fn remap(offset: i32, from: i32, to: i32) -> i32 {
+    let last = (to - 1).max(0);
+    if from == to || from <= 0 || to <= 0 {
+        return offset.clamp(0, last);
+    }
+    let (offset, from, to) = (f64::from(offset), f64::from(from), f64::from(to));
+    let band = (from.min(to) / 3.0).min(EDGE_BAND);
+    let mapped = if offset <= band {
+        offset
+    } else if offset >= from - band {
+        to - (from - offset)
+    } else {
+        band + (offset - band) * (to - 2.0 * band) / (from - 2.0 * band)
+    };
+    round_px(mapped).clamp(0, last)
+}
 
 /// When a blink key binding was last pressed, so the focus changes it leads to
 /// can bring the pointer along.
@@ -690,75 +736,50 @@ fn note_keybinds(
     }
 }
 
-/// Records where on its window the pointer is as focus moves, while every
-/// window is still where the user last saw it.
+/// Remembers where the pointer is on the window it rests on as focus moves
+/// to another, while every window is still where the user last saw it.
 fn record_pointer_place(
     focused: Single<Entity, Added<FocusedMarker>>,
     windows: Windows,
     workspaces: MouseFocusStrips,
     window_manager: Res<WindowManager>,
     config: Res<Config>,
-    mut place: ResMut<PointerPlace>,
+    mut commands: Commands,
 ) {
     if !config.mouse_follows_focus() {
         return;
     }
-    let entity = *focused;
-    let fraction = window_manager
-        .cursor_position()
-        .map(origin_from)
-        .and_then(|pointer| pointer_place(pointer, entity, &windows, &workspaces));
-    place.0 = Some((entity, fraction));
+    let Some(pointer) = window_manager.cursor_position().map(origin_from) else {
+        return;
+    };
+    if let Some((entity, memory)) = pointer_on(pointer, *focused, &windows, &workspaces) {
+        commands.entity(entity).try_insert(memory);
+    }
 }
 
-/// Where `pointer` is on whichever window of the active strip it is on,
-/// other than `focused`.
-fn pointer_place(
+/// The window of the active strip, other than `focused`, that `pointer` is
+/// on, and where on it.
+fn pointer_on(
     pointer: Origin,
     focused: Entity,
     windows: &Windows,
     workspaces: &MouseFocusStrips,
-) -> Option<(f64, f64)> {
+) -> Option<(Entity, PointerMemory)> {
     workspaces
         .iter()
         .filter(|(_, _, _, active, _, _)| *active)
         .flat_map(|(strip, _, _, _, _, _)| strip.all_windows())
         .filter(|other| *other != focused)
-        .filter_map(|other| windows.frame(other))
-        .find_map(|frame| place_on(pointer, frame))
+        .find_map(|other| {
+            let memory = PointerMemory::of(pointer, windows.frame(other)?)?;
+            Some((other, memory))
+        })
 }
 
-/// Where `pointer` is on `frame`, as fractions of its width and height, if
-/// it is on it at all.
-pub(crate) fn place_on(pointer: Origin, frame: IRect) -> Option<(f64, f64)> {
-    (frame.contains(pointer) && frame.width() > 0 && frame.height() > 0).then(|| {
-        (
-            f64::from(pointer.x - frame.min.x) / f64::from(frame.width()),
-            f64::from(pointer.y - frame.min.y) / f64::from(frame.height()),
-        )
-    })
-}
-
-/// Where the pointer goes when focus moves to a window at `to`, of which
-/// `visible` is on screen. A pointer that was on a window (at `fraction` of
-/// it) keeps that place on the new one - a third of the way across stays a
-/// third of the way across - and anywhere else it moves just far enough to
-/// be on the new window. Either way it lands on the visible part.
-pub(crate) fn follow_pointer(
-    pointer: Origin,
-    fraction: Option<(f64, f64)>,
-    to: IRect,
-    visible: IRect,
-) -> Origin {
-    // A pixel in from the edge, so the pointer is on the window, not its border.
+/// `target`, kept on `visible` (the part of the window on screen) and a
+/// pixel in from its edge, so the pointer is on the window, not its border.
+pub(crate) fn land_on(target: Origin, visible: IRect) -> Origin {
     const INSET: i32 = 1;
-    let target = match fraction {
-        Some((across, down)) => Origin::new(
-            to.min.x + round_px(across * f64::from(to.width())),
-            to.min.y + round_px(down * f64::from(to.height())),
-        ),
-        None => pointer,
-    };
     let max = (visible.max - Origin::splat(INSET)).max(visible.min);
     target.clamp((visible.min + Origin::splat(INSET)).min(max), max)
 }
@@ -1133,70 +1154,87 @@ mod tests {
 }
 
 #[cfg(test)]
-mod follow_pointer_tests {
+mod pointer_memory_tests {
     use bevy::math::IRect;
 
-    use super::{follow_pointer, place_on};
+    use super::{PointerMemory, land_on, remap};
     use crate::manager::Origin;
 
-    const SCREEN: IRect = IRect {
-        min: Origin::new(0, 0),
-        max: Origin::new(2000, 1000),
-    };
-
     #[test]
-    fn keeps_the_pointer_place_within_the_window() {
-        let from = IRect::new(0, 0, 1000, 1000);
-        let to = IRect::new(1000, 0, 2000, 1000);
-        // 30% across, 70% down stays 30% across, 70% down.
-        assert_eq!(
-            follow_pointer(
-                Origin::new(300, 700),
-                place_on(Origin::new(300, 700), from),
-                to,
-                SCREEN
-            ),
-            Origin::new(1300, 700)
-        );
+    fn the_same_size_gives_the_same_place() {
+        let frame = IRect::new(100, 50, 1100, 850);
+        let memory = PointerMemory::of(Origin::new(400, 600), frame).unwrap();
+        assert_eq!(memory.recall(frame), Origin::new(400, 600));
+        // Moved, not resized: the same place on it.
+        let moved = IRect::new(-500, 0, 500, 800);
+        assert_eq!(memory.recall(moved), Origin::new(-200, 550));
+        assert_eq!(PointerMemory::of(Origin::new(50, 50), frame), None);
     }
 
     #[test]
-    fn scales_between_windows_of_different_widths() {
-        let from = IRect::new(0, 0, 500, 1000);
-        let to = IRect::new(500, 0, 1500, 1000);
-        // Half way across a narrow window is half way across a wide one.
-        assert_eq!(
-            follow_pointer(
-                Origin::new(250, 500),
-                place_on(Origin::new(250, 500), from),
-                to,
-                SCREEN
-            ),
-            Origin::new(1000, 500)
-        );
+    fn near_an_edge_it_keeps_its_distance_from_that_edge() {
+        // A toolbar button 30 in from the left, a scroll bar 10 in from the
+        // right: they stay so after the window halves or doubles.
+        for to in [1000, 4000] {
+            assert_eq!(remap(30, 2000, to), 30);
+            assert_eq!(remap(1990, 2000, to), to - 10);
+        }
     }
 
     #[test]
-    fn a_pointer_off_the_old_window_moves_just_onto_the_new_one() {
-        let from = IRect::new(0, 0, 990, 1000);
-        let to = IRect::new(1000, 0, 2000, 1000);
-        let visible = SCREEN.intersect(to);
-        // In the gap between the two: one step right, onto the new window.
-        assert_eq!(
-            follow_pointer(
-                Origin::new(995, 400),
-                place_on(Origin::new(995, 400), from),
-                to,
-                visible
-            ),
-            Origin::new(1001, 400)
-        );
-        // Already level with it vertically, nothing else changes.
-        assert_eq!(
-            follow_pointer(Origin::new(-50, 400), None, to, visible),
-            Origin::new(1001, 400)
-        );
+    fn across_the_middle_it_scales() {
+        assert_eq!(remap(1000, 2000, 1000), 500);
+        assert_eq!(remap(1000, 2000, 4000), 2000);
+        // A third of the way through the middle stays a third of the way.
+        let (from, to) = (2000, 1000);
+        let middle = |len: i32| (240, len - 240);
+        let (a, b) = middle(from);
+        let (c, d) = middle(to);
+        let offset = a + (b - a) / 3;
+        assert_eq!(remap(offset, from, to), c + (d - c) / 3);
     }
+
+    #[test]
+    fn it_never_jumps_back_and_stays_on_the_window() {
+        for (from, to) in [(2000, 700), (300, 2500), (90, 40), (1500, 1499)] {
+            let mut last = 0;
+            for offset in 0..from {
+                let mapped = remap(offset, from, to);
+                assert!(mapped >= last, "{from}->{to}: {offset} went back");
+                assert!((0..to).contains(&mapped), "{from}->{to}: {offset} off it");
+                last = mapped;
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_window_keeps_its_edges_and_scales_its_middle() {
+        // 300 long: bands of 100, kept as they are; the middle 100 of it
+        // stretches over the middle 400 of the 600.
+        assert_eq!(remap(150, 300, 600), 300);
+        assert_eq!(remap(100, 300, 600), 100);
+        assert_eq!(remap(200, 300, 600), 500);
+        assert_eq!(remap(290, 300, 600), 590);
+    }
+
+    #[test]
+    fn landing_stays_on_the_visible_part() {
+        let visible = IRect::new(1800, 0, 2000, 1000);
+        assert_eq!(
+            land_on(Origin::new(2300, 500), visible),
+            Origin::new(1999, 500)
+        );
+        assert_eq!(
+            land_on(Origin::new(1900, 500), visible),
+            Origin::new(1900, 500)
+        );
+        assert_eq!(land_on(Origin::new(0, -20), visible), Origin::new(1801, 1));
+    }
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use bevy::math::IRect;
 
     #[test]
     fn a_window_off_screen_settles_flush_with_the_edge_it_comes_from() {
@@ -1216,36 +1254,5 @@ mod follow_pointer_tests {
             super::settle_into_view(IRect::new(500, 0, 1500, 1000), screen),
             IRect::new(500, 0, 1500, 1000)
         );
-    }
-
-    #[test]
-    fn keeps_the_pointer_place_in_a_window_coming_from_off_screen() {
-        let from = IRect::new(0, 0, 1000, 1000);
-        let to = super::settle_into_view(IRect::new(2500, 0, 3500, 1000), SCREEN);
-        assert_eq!(
-            follow_pointer(
-                Origin::new(300, 700),
-                place_on(Origin::new(300, 700), from),
-                to,
-                SCREEN.intersect(to)
-            ),
-            Origin::new(1300, 700)
-        );
-    }
-
-    #[test]
-    fn lands_on_the_visible_part_of_the_window() {
-        let from = IRect::new(0, 0, 1000, 1000);
-        // Mostly off the right edge of the screen.
-        let to = IRect::new(1800, 0, 2800, 1000);
-        let visible = SCREEN.intersect(to);
-        let landed = follow_pointer(
-            Origin::new(500, 500),
-            place_on(Origin::new(500, 500), from),
-            to,
-            visible,
-        );
-        assert!(visible.contains(landed), "{landed:?} should be on screen");
-        assert_eq!(landed.y, 500);
     }
 }
