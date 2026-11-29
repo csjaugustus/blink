@@ -25,7 +25,8 @@ use objc2_app_kit::{
     NSAffineTransformNSAppKitAdditions, NSBackingStoreType, NSBezierPath, NSColor,
     NSCompositingOperation, NSEvent, NSFloatingWindowLevel, NSFont, NSFontWeightSemibold,
     NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSPanel, NSRunningApplication,
-    NSShadow, NSView, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSShadow, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+    NSVisualEffectView, NSWindingRule, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     NSAffineTransform, NSArray, NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString,
@@ -798,20 +799,31 @@ pub(crate) fn hex(rgb: u32, alpha: f64) -> Retained<NSColor> {
     srgb(channel(16), channel(8), channel(0), alpha)
 }
 
-/// The HUD's fill, its hairline edge and its text.
+/// The HUD's fill, its hairline edge and its text. The fill is part see
+/// through, over a frosted blur of what is behind (see [`frost_view`]).
 pub(crate) const HUD_FILL: u32 = 0x0016_1618;
+pub(crate) const HUD_FILL_ALPHA: f64 = 0.42;
 pub(crate) const HUD_HAIRLINE: u32 = 0x0030_3036;
 pub(crate) const HUD_TEXT: u32 = 0x00F4_F4F6;
 /// Room around a HUD pill for its shadows.
 pub(crate) const HUD_SHADOW_MARGIN: f64 = SHADOW_MARGIN;
 
-/// Draws the HUD's pill: solid dark with two soft shadows, a wide one and a
-/// close one, and a hairline `hairline` wide just inside its edge. Returns
-/// its outline, to clip what goes inside to it.
+/// Draws the HUD's pill: a dark tint over its frost, with two soft
+/// shadows, a wide one and a close one, and a hairline `hairline` wide just
+/// inside its edge. Returns its outline, to clip what goes inside to it.
 pub(crate) fn draw_hud_pill(rect: NSRect, radius: f64, hairline: f64) -> Retained<NSBezierPath> {
     let pill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
+    // The shadows only outside the pill: a fill casting them inside it too
+    // would darken the frost there, twice over.
+    let outside = NSBezierPath::bezierPathWithRect(NSRect::new(
+        NSPoint::new(rect.origin.x - 200.0, rect.origin.y - 200.0),
+        NSSize::new(rect.size.width + 400.0, rect.size.height + 400.0),
+    ));
+    outside.appendBezierPath(&pill);
+    outside.setWindingRule(NSWindingRule::EvenOdd);
     for (blur, offset, alpha) in [(22.0, -8.0, 0.32), (5.0, -1.5, 0.30)] {
         NSGraphicsContext::saveGraphicsState_class();
+        outside.addClip();
         let shadow = NSShadow::new();
         shadow.setShadowBlurRadius(blur);
         shadow.setShadowOffset(NSSize::new(0.0, offset));
@@ -821,6 +833,8 @@ pub(crate) fn draw_hud_pill(rect: NSRect, radius: f64, hairline: f64) -> Retaine
         pill.fill();
         NSGraphicsContext::restoreGraphicsState_class();
     }
+    hex(HUD_FILL, HUD_FILL_ALPHA).setFill();
+    pill.fill();
     let inset = hairline / 2.0;
     let edge = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
         NSRect::new(
@@ -1125,6 +1139,8 @@ pub struct MinimapManager {
     events: EventSender,
     panel: Option<Retained<NSPanel>>,
     view: Option<Retained<MinimapView>>,
+    /// The panel's content: the capsule's frost, under its drawing.
+    container: Option<(Retained<NSView>, Retained<NSVisualEffectView>)>,
     icons: HashMap<Pid, Option<Retained<NSImage>>>,
     /// What is laid out, so an unchanged frame is not laid out again.
     shown: Option<(MinimapSnapshot, bool)>,
@@ -1148,6 +1164,7 @@ impl MinimapManager {
             events,
             panel: None,
             view: None,
+            container: None,
             icons: HashMap::new(),
             shown: None,
             content: None,
@@ -1355,19 +1372,78 @@ impl MinimapManager {
         // Clickable only while it is up or coming in, not on its way out.
         let interactive = content.interactive && self.presence.target() > 0.0;
 
+        let (container, frost) = self
+            .container
+            .get_or_insert_with(|| {
+                let container =
+                    NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, size));
+                let frost = frost_view(mtm);
+                container.addSubview(&frost);
+                container.addSubview(&view);
+                (container, frost)
+            })
+            .clone();
         let panel = self
             .panel
             .get_or_insert_with(|| make_panel(mtm, panel_frame));
         panel.setIgnoresMouseEvents(!interactive);
         panel.setAlphaValue(self.presence.value().clamp(0.0, 1.0));
-        if panel.contentView().as_deref() != Some(&**view) {
-            panel.setContentView(Some(&view));
+        if panel.contentView().as_deref() != Some(&*container) {
+            panel.setContentView(Some(&container));
         }
         panel.setFrame_display(panel_frame, false);
+        container.setFrame(NSRect::new(NSPoint::ZERO, size));
         view.setFrame(NSRect::new(NSPoint::ZERO, size));
+        let (shown, radius) = capsule_as_drawn(capsule, self.presence.value(), self.reduce_motion);
+        place_frost(&frost, shown, radius);
         view.display();
         panel.orderFront(None::<&AnyObject>);
         moving
+    }
+}
+
+/// Where `capsule` is drawn, and its corner radius, `presence` of the way in:
+/// a touch smaller and lower while it comes in, as `draw_capsule` draws it
+/// (unless under Reduce Motion), so its frost goes with it.
+fn capsule_as_drawn(capsule: NSRect, presence: f64, reduce_motion: bool) -> (NSRect, f64) {
+    let (grow, rise) = if reduce_motion {
+        (1.0, 0.0)
+    } else {
+        let presence = presence.clamp(0.0, 1.0);
+        (
+            REST_SCALE + (1.0 - REST_SCALE) * presence,
+            (1.0 - presence) * RISE,
+        )
+    };
+    let shown = NSRect::new(
+        NSPoint::new(
+            capsule.origin.x + capsule.size.width * (1.0 - grow) / 2.0,
+            capsule.origin.y + capsule.size.height * (1.0 - grow) / 2.0 - rise,
+        ),
+        NSSize::new(capsule.size.width * grow, capsule.size.height * grow),
+    );
+    (shown, CAPSULE_RADIUS.min(capsule.size.height / 2.0) * grow)
+}
+
+/// A frosted backdrop for a HUD pill: a blur of whatever is behind the
+/// panel, in the dark HUD material, laid under the pill's drawing and kept
+/// to its shape with [`place_frost`].
+pub(crate) fn frost_view(mtm: MainThreadMarker) -> Retained<NSVisualEffectView> {
+    let frost = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), NSRect::ZERO);
+    frost.setMaterial(NSVisualEffectMaterial::HUDWindow);
+    frost.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    frost.setState(NSVisualEffectState::Active);
+    frost.setWantsLayer(true);
+    frost
+}
+
+/// Lays `frost` over `rect` (in its superview's points), rounded to
+/// `radius`.
+pub(crate) fn place_frost(frost: &NSVisualEffectView, rect: NSRect, radius: f64) {
+    frost.setFrame(rect);
+    if let Some(layer) = frost.layer() {
+        layer.setCornerRadius(radius);
+        layer.setMasksToBounds(true);
     }
 }
 

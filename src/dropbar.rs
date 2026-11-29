@@ -659,7 +659,22 @@ impl DropBarManager {
         // would land.
         panel.setIgnoresMouseEvents(true);
         panel.setAlphaValue(CGFloat::from(1.0));
-        panel.setContentView(Some(&view));
+        // The bar's frost, under its drawing: the panel less the room for
+        // the bar's shadow, rounded as the bar is.
+        let margin = crate::minimap::HUD_SHADOW_MARGIN;
+        let container = NSView::initWithFrame(
+            NSView::alloc(self.mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), size),
+        );
+        let frost = crate::minimap::frost_view(self.mtm);
+        let bar_rect = NSRect::new(
+            NSPoint::new(margin, margin),
+            NSSize::new(size.width - 2.0 * margin, size.height - 2.0 * margin),
+        );
+        crate::minimap::place_frost(&frost, bar_rect, bar_rect.size.height / 2.0);
+        container.addSubview(&frost);
+        container.addSubview(&view);
+        panel.setContentView(Some(&container));
         panel.setFrame_display(panel_frame, true);
         panel.orderFront(None::<&AnyObject>);
         self.shown = Some(bar.clone());

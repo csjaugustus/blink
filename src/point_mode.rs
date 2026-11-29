@@ -23,8 +23,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBezierPath, NSFont, NSFontWeightSemibold, NSPanel, NSScreenSaverWindowLevel, NSView,
-    NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSBezierPath, NSFont, NSFontWeightSemibold, NSGradient, NSPanel, NSScreenSaverWindowLevel,
+    NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGDirectDisplayID;
@@ -742,18 +742,18 @@ fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
     crate::minimap::hex(rgb, alpha).CGColor()
 }
 
-/// The grid's look: no tint, just faint grey hairlines and translucent grey
-/// letters, mid-grey so they read over light and dark alike. The letter just
-/// jumped to turns turquoise.
-const GREY: u32 = 0x0080_8080;
-const LINE_ALPHA: f64 = 0.18;
+/// The grid's letters, at their largest.
 const LABEL_SIZE: f64 = 13.0;
-const LABEL_ALPHA: f64 = 0.55;
 /// The grid's letters get smaller with its cells, down to this, below which
 /// they are left out.
 const LABEL_MIN_SIZE: f64 = 8.0;
-/// The outline round the part of the display the grid has narrowed to.
-const OUTLINE_ALPHA: f64 = 0.7;
+/// The grid in the hints' blue: its area washed in a gradient, its hairlines
+/// and outline (once it has narrowed) a light blue, and its letters white on
+/// blue pills, as hint labels are.
+const GRID_TINT_TOP: f64 = 0.22;
+const GRID_TINT_BOTTOM: f64 = 0.08;
+const GRID_LINE_ALPHA: f64 = 0.5;
+const OUTLINE_ALPHA: f64 = 0.95;
 
 /// A label's pill: its fill, and a hairline round it, as colour and
 /// opacity.
@@ -772,6 +772,8 @@ struct Label {
 }
 
 struct GridViewIvars {
+    /// Washed in a blue gradient, stronger at the top: the grid's area.
+    tint: Option<NSRect>,
     lines: Vec<NSRect>,
     /// The outline round the grid, once it has narrowed, in turquoise.
     outline: Vec<NSRect>,
@@ -789,11 +791,20 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
             let ivars = self.ivars();
-            hex(GREY, LINE_ALPHA).setFill();
+            if let Some(tint) = ivars.tint
+                && let Some(gradient) = NSGradient::initWithStartingColor_endingColor(
+                    NSGradient::alloc(),
+                    &hex(HINT_BLUE, GRID_TINT_TOP),
+                    &hex(HINT_BLUE, GRID_TINT_BOTTOM),
+                )
+            {
+                gradient.drawInRect_angle(tint, -90.0);
+            }
+            hex(HINT_EDGE, GRID_LINE_ALPHA).setFill();
             for line in &ivars.lines {
                 NSBezierPath::fillRect(*line);
             }
-            hex(ACCENT_COLOR, OUTLINE_ALPHA).setFill();
+            hex(HINT_EDGE, OUTLINE_ALPHA).setFill();
             for line in &ivars.outline {
                 NSBezierPath::fillRect(*line);
             }
@@ -924,14 +935,12 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
             let fits = f64::from(cell.width().min(cell.height())) * 0.5;
             let size = LABEL_SIZE.min(fits);
             (size >= LABEL_MIN_SIZE).then(|| Label {
-                text: label(
-                    &key.to_ascii_uppercase().to_string(),
-                    GREY,
-                    LABEL_ALPHA,
-                    size,
-                ),
+                text: label(&key.to_ascii_uppercase().to_string(), HINT_TEXT, 1.0, size),
                 cell: local(cell),
-                pill: None,
+                pill: Some(Pill {
+                    fill: (HINT_BLUE, HINT_BLUE_ALPHA),
+                    stroke: Some((HINT_EDGE, HINT_EDGE_ALPHA)),
+                }),
             })
         })
         .collect();
@@ -939,6 +948,7 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
         mtm,
         NSRect::new(NSPoint::new(0.0, 0.0), size),
         GridViewIvars {
+            tint: Some(local(area)),
             lines,
             outline,
             labels,
@@ -1032,6 +1042,7 @@ fn hints_view(
         mtm,
         NSRect::new(NSPoint::new(0.0, 0.0), size),
         GridViewIvars {
+            tint: None,
             lines: Vec::new(),
             outline: Vec::new(),
             labels,
