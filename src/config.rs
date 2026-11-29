@@ -1007,6 +1007,14 @@ impl Config {
             .is_none_or(point_mode::PointModeOptions::show_grid)
     }
 
+    /// How dark point mode makes the display, from 0 to 1.
+    pub fn point_mode_dim(&self) -> f64 {
+        self.inner().point_mode.as_ref().map_or_else(
+            || point_mode::PointModeOptions::default().dim(),
+            point_mode::PointModeOptions::dim,
+        )
+    }
+
     /// Point mode's keys, with their keycodes.
     pub fn point_mode_keys(&self) -> point_mode::PointKeys {
         let keys = self.inner().point_mode_keys.clone();

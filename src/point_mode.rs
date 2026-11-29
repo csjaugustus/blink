@@ -121,6 +121,8 @@ pub struct ActivePoint {
     pub keys: PointKeys,
     /// Whether the grid is drawn.
     pub show_grid: bool,
+    /// How dark the display goes, from 0 to 1.
+    pub dim: f64,
     /// The cell last jumped to. While one is picked, the arrow keys keep the
     /// pointer inside it.
     pub selected: Option<usize>,
@@ -362,6 +364,7 @@ fn start(
         frame: display.frame(),
         keys,
         show_grid: config.point_mode_show_grid(),
+        dim: config.point_mode_dim(),
         selected: None,
     })
 }
@@ -385,8 +388,6 @@ pub(crate) fn update_point_indicator(
 /// The outline round the display's edges, from the edge in: (width,
 /// opacity). A thin line over a faint wider one, so it reads as a soft glow.
 const GLOW_BANDS: [(f64, f32); 2] = [(1.5, 1.0), (6.0, 0.22)];
-/// How dark the display goes while point mode is on.
-const DIM: f64 = 0.22;
 /// The dim's colour: a deep teal, so the whole overlay reads faintly
 /// turquoise.
 const DIM_COLOR: u32 = 0x0004_2228;
@@ -668,7 +669,7 @@ impl PointIndicatorManager {
                 NSRect::new(NSPoint::new(0.0, 0.0), size),
             );
             container.setWantsLayer(true);
-            if let Some(outline) = glow_view(mtm, size) {
+            if let Some(outline) = glow_view(mtm, size, active.dim) {
                 container.addSubview(&outline);
             }
             panel.setContentView(Some(&container));
@@ -704,7 +705,7 @@ impl PointIndicatorManager {
 }
 
 /// The dim, and the soft outline round the edges, of a display of `size`.
-fn glow_view(mtm: MainThreadMarker, size: NSSize) -> Option<Retained<NSView>> {
+fn glow_view(mtm: MainThreadMarker, size: NSSize, dim_level: f64) -> Option<Retained<NSView>> {
     let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size.width, size.height));
     let view = NSView::initWithFrame(NSView::alloc(mtm), bounds);
     view.setWantsLayer(true);
@@ -713,7 +714,7 @@ fn glow_view(mtm: MainThreadMarker, size: NSSize) -> Option<Retained<NSView>> {
     // Steady, under the outline's breathing.
     let dim = CALayer::layer();
     dim.setFrame(bounds);
-    dim.setBackgroundColor(Some(&cg_color(DIM_COLOR, DIM)));
+    dim.setBackgroundColor(Some(&cg_color(DIM_COLOR, dim_level)));
     root.addSublayer(&dim);
 
     let outline = CALayer::layer();

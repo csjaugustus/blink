@@ -297,6 +297,7 @@ trigger = "lcmd"          # or "rcmd", or "none" to use a binding instead
 tap_timeout_ms = 300      # release within this long for it to count as a tap
 rows = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"]  # any rows of equal length
 show_grid = true          # false: no lines or letters, just the dim and outline
+dim = 0.35                # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
 ```
 
