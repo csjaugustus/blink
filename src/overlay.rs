@@ -3,8 +3,8 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSCompositingOperation, NSFloatingWindowLevel,
-    NSFont, NSGraphicsContext, NSParagraphStyle, NSScreen, NSView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSFont, NSGraphicsContext, NSNormalWindowLevel, NSParagraphStyle, NSScreen, NSView, NSWindow,
+    NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGFloat;
 use objc2_foundation::{
@@ -230,7 +230,12 @@ fn make_overlay_window(mtm: MainThreadMarker, cocoa_frame: NSRect) -> Retained<N
     window.setBackgroundColor(Some(&NSColor::clearColor()));
     window.setIgnoresMouseEvents(true);
     window.setHasShadow(false);
-    window.setLevel(NSFloatingWindowLevel);
+    // The normal level, ordered just above the focused window (see
+    // `OverlayManager::update`), not floating over everything: a window
+    // coming up over the focused one - a floating window restored from the
+    // Dock, a dialog, a new window - covers the border and the dim, rather
+    // than having last focus's border drawn across it until focus moves.
+    window.setLevel(NSNormalWindowLevel);
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::Transient
             | NSWindowCollectionBehavior::IgnoresCycle
@@ -241,6 +246,21 @@ fn make_overlay_window(mtm: MainThreadMarker, cocoa_frame: NSRect) -> Retained<N
 
     window
 }
+/// Order an overlay just above window `focused_id`, or to the front of its
+/// level when nothing is focused. Done on every update, not only on showing
+/// it: the window it sat above may have lost focus, and the newly focused
+/// one been raised over it.
+fn order_above(window: &NSWindow, focused_id: Option<i32>) {
+    if let Some(id) = focused_id {
+        window.orderWindow_relativeTo(NSWindowOrderingMode::Above, id as isize);
+    }
+    // Nothing focused, or a window number the window server would not order
+    // against: to the front of the level, as ever.
+    if !window.isVisible() {
+        window.orderFront(None::<&AnyObject>);
+    }
+}
+
 // ── OverlayManager ──────────────────────────────────────────────────────
 
 pub struct OverlayManager {
@@ -264,12 +284,15 @@ impl OverlayManager {
 
     /// Update the per-display overlays.
     /// `focused_abs_cg` is the focused window rect in absolute CG coords,
-    /// or `None` if no window is focused.
+    /// or `None` if no window is focused. `focused_id` is that window's
+    /// number: each overlay is ordered just above it, so anything stacked
+    /// over the focused window is drawn over the overlay too.
     pub fn update(
         &mut self,
         dim_opacity: f32,
         dim_color: (f64, f64, f64),
         focused_abs_cg: Option<NSRect>,
+        focused_id: Option<i32>,
         border: Option<&BorderParams>,
     ) {
         let screen_h = primary_screen_height(self.mtm);
@@ -320,14 +343,12 @@ impl OverlayManager {
                     window.setFrame_display(frame, true);
                     *stored = params;
                 }
-                if self.hidden {
-                    window.orderFront(None::<&AnyObject>);
-                }
+                order_above(window, focused_id);
             } else {
                 let window = make_overlay_window(self.mtm, frame);
                 let view = DimView::new(self.mtm, frame, &params);
                 window.setContentView(Some(&view));
-                window.orderFront(None::<&AnyObject>);
+                order_above(&window, focused_id);
                 self.overlays.push((window, params));
             }
         }
