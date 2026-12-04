@@ -1,7 +1,7 @@
-//! Point mode: drive the pointer from the keyboard, with hints (a label on
-//! each clickable thing of the focused window) or a recursive grid, as in
-//! Neru: the display cut 3 × 3, one cell per key of `rtyfghvbn`; a key
-//! narrows the grid to its cell (cut 3 × 3 again) and takes the pointer to
+//! Point mode: drive the pointer from the keyboard, with a recursive grid
+//! (the default) or hints (a label on each clickable thing of the focused
+//! window). The grid works as in Neru: the display cut 3 × 3, one cell per
+//! key of `rtyfghvbn`; a key narrows the grid to its cell (cut 3 × 3 again) and takes the pointer to
 //! its middle, Backspace widens it back. The arrow keys move the pointer
 //! anywhere on the display, Space left-clicks and leaves, ⌘-Space (either ⌘)
 //! right-clicks and leaves, Tab switches between hints and the grid, and

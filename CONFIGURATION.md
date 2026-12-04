@@ -322,7 +322,7 @@ show_grid = true          # false: no lines or letters, just the edge glow
 dim = 0.0                 # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
 grid_keys = "rtyfghvbn"   # the recursive grid's 3 x 3, row by row
-overlay = "hints"         # or "grid": which shows first
+overlay = "grid"          # or "hints": which shows first
 hint_characters = "asdfghjkl"  # the letters hint labels are made of
 ```
 

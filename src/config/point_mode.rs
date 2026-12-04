@@ -35,9 +35,9 @@ pub enum PointTrigger {
 pub enum PointOverlay {
     /// A label on each clickable thing in the focused window, read off its
     /// accessibility tree; the grid when it has none to show.
-    #[default]
     Hints,
     /// The grid of letters over the whole display.
+    #[default]
     Grid,
 }
 
@@ -60,7 +60,7 @@ pub struct PointModeOptions {
     /// The recursive grid's keys, one per cell of its 3 × 3, row by row, as
     /// Neru's `recursive_grid.keys`. Default: `rtyfghvbn`.
     pub grid_keys: Option<String>,
-    /// What shows first: `hints` or `grid`. Default: hints.
+    /// What shows first: `grid` or `hints`. Default: grid.
     pub overlay: Option<PointOverlay>,
     /// The letters hint labels are made of, as Neru's `hint_characters`.
     /// Default: the home row, `asdfghjkl`.
@@ -258,7 +258,7 @@ mod tests {
         // Parsed against the layout-independent keymap: the live one goes
         // through TIS, which aborts off the main thread.
         let inner = crate::config::InnerConfig::parse_config_with_virtual_keys(
-            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\ngrid_keys = \"qweasdzxc\"\noverlay = \"grid\"\n",
+            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\ngrid_keys = \"qweasdzxc\"\noverlay = \"hints\"\n",
             &[],
         )
         .unwrap();
@@ -278,7 +278,7 @@ mod tests {
             config.point_mode_grid_keys(),
             "qweasdzxc".chars().collect::<Vec<_>>()
         );
-        assert_eq!(config.point_mode_overlay(), PointOverlay::Grid);
+        assert_eq!(config.point_mode_overlay(), PointOverlay::Hints);
 
         let bare = crate::config::Config::try_from("").unwrap();
         assert_eq!(
@@ -292,7 +292,7 @@ mod tests {
             bare.point_mode_grid_keys(),
             "rtyfghvbn".chars().collect::<Vec<_>>()
         );
-        assert_eq!(bare.point_mode_overlay(), PointOverlay::Hints);
+        assert_eq!(bare.point_mode_overlay(), PointOverlay::Grid);
         assert_eq!(bare.point_mode_dim(), DEFAULT_DIM);
     }
 }

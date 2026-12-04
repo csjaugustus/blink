@@ -16,6 +16,7 @@ const SPACE: u8 = 0x31;
 const ESCAPE: u8 = 0x35;
 const LEFT: u8 = 0x7B;
 const RIGHT: u8 = 0x7C;
+const TAB: u8 = 0x30;
 
 fn start() -> Event {
     Event::Command {
@@ -312,6 +313,7 @@ fn the_mouse_moving_off_the_spot_puts_the_hint_out() {
     let commands = vec![
         settle(),
         start(),
+        press(TAB),
         letter('a'),
         mouse_to(at),
         mouse_to(at + IVec2::new(40, 0)),
@@ -320,10 +322,10 @@ fn the_mouse_moving_off_the_spot_puts_the_hint_out() {
     TestHarness::new()
         .with_windows(1)
         .with_hints(buttons(3))
-        .on_iteration(3, |world, _state| {
+        .on_iteration(4, |world, _state| {
             assert_eq!(lit(world), Some(0), "still on the spot: still lit");
         })
-        .on_iteration(4, |world, _state| {
+        .on_iteration(5, |world, _state| {
             assert!(active(world), "moving the mouse does not end it");
             assert_eq!(lit(world), None);
         })
@@ -479,21 +481,24 @@ fn settle() -> Event {
 #[test]
 fn a_hint_label_jumps_to_its_element() {
     let targets = buttons(3);
-    let commands = vec![settle(), start(), letter('s'), press(SPACE)];
+    let commands = vec![settle(), start(), press(TAB), letter('s'), press(SPACE)];
 
     TestHarness::new()
         .with_windows(1)
         .with_hints(targets.clone())
         .on_iteration(1, |world, _state| {
+            assert_eq!(overlay(world), Some(crate::point_mode::PointOverlay::Grid));
+        })
+        .on_iteration(2, |world, _state| {
             assert_eq!(overlay(world), Some(crate::point_mode::PointOverlay::Hints));
         })
-        .on_iteration(2, move |world, state| {
+        .on_iteration(3, move |world, state| {
             // Three hints: one home-row letter each, a, s and d.
             assert_eq!(state.cursor_position(), targets[1].center());
             let lit = world.resource::<PointMode>().active.as_ref().unwrap().lit;
             assert_eq!(lit.map(|lit| lit.zone), Some(1));
         })
-        .on_iteration(3, |world, state| {
+        .on_iteration(4, |world, state| {
             assert!(!active(world));
             assert_eq!(state.clicks(), vec![buttons(3)[1].center()]);
         })
@@ -509,6 +514,7 @@ fn two_letter_hint_labels_narrow_as_they_are_typed() {
     let commands = vec![
         settle(),
         start(),
+        press(TAB),
         letter('s'),
         press(ESCAPE),
         letter('s'),
@@ -521,19 +527,19 @@ fn two_letter_hint_labels_narrow_as_they_are_typed() {
     TestHarness::new()
         .with_windows(1)
         .with_hints(targets.clone())
-        .on_iteration(1, move |_world, state| before.set(state.cursor_position()))
-        .on_iteration(2, move |world, state| {
+        .on_iteration(2, move |_world, state| before.set(state.cursor_position()))
+        .on_iteration(3, move |world, state| {
             assert_eq!(typed(world), "s");
             assert_eq!(state.cursor_position(), after.get(), "no jump yet");
         })
-        .on_iteration(3, |world, _state| {
+        .on_iteration(4, |world, _state| {
             assert!(active(world), "escape backs out of the label");
             assert_eq!(typed(world), "");
         })
-        .on_iteration(5, |world, _state| {
+        .on_iteration(6, |world, _state| {
             assert_eq!(typed(world), "s", "q starts no label: ignored");
         })
-        .on_iteration(6, move |world, state| {
+        .on_iteration(7, move |world, state| {
             // "sa": the tenth label (a, s, d, ... in the first place, then
             // the second).
             assert_eq!(state.cursor_position(), targets[9].center());
@@ -542,33 +548,42 @@ fn two_letter_hint_labels_narrow_as_they_are_typed() {
         .run(commands);
 }
 
-/// A window with nothing to click on shows the grid instead, and Tab
-/// switches between the two.
+/// Point mode starts on the grid, and Tab switches between the two; a
+/// window with nothing to click on keeps the grid.
 #[test]
 fn no_hints_shows_the_grid_and_tab_switches() {
     use crate::point_mode::PointOverlay;
-    const TAB: u8 = 0x30;
 
     TestHarness::new()
         .with_windows(1)
-        .on_iteration(1, |world, _state| {
+        .on_iteration(2, |world, _state| {
             assert_eq!(overlay(world), Some(PointOverlay::Grid), "nothing to hint");
         })
-        .run(vec![settle(), start()]);
+        .run(vec![settle(), start(), press(TAB)]);
 
     TestHarness::new()
         .with_windows(1)
         .with_hints(buttons(3))
+        .on_iteration(1, |world, _state| {
+            assert_eq!(overlay(world), Some(PointOverlay::Grid), "the grid first");
+        })
         .on_iteration(2, |world, _state| {
-            assert_eq!(overlay(world), Some(PointOverlay::Grid));
+            assert_eq!(overlay(world), Some(PointOverlay::Hints));
         })
         .on_iteration(3, |world, _state| {
-            assert_eq!(overlay(world), Some(PointOverlay::Hints), "and back");
+            assert_eq!(overlay(world), Some(PointOverlay::Grid), "and back");
         })
-        .on_iteration(4, |_world, state| {
+        .on_iteration(5, |_world, state| {
             assert_eq!(state.cursor_position(), buttons(3)[0].center());
         })
-        .run(vec![settle(), start(), press(TAB), press(TAB), letter('a')]);
+        .run(vec![
+            settle(),
+            start(),
+            press(TAB),
+            press(TAB),
+            press(TAB),
+            letter('a'),
+        ]);
 }
 
 /// Focus moving to another window with hints showing (a ⌃⌥-arrow) takes the
@@ -598,13 +613,20 @@ fn hints_follow_focus_to_another_window() {
     harness
         .on_iteration(1, {
             let reads = reads.clone();
+            move |_world, _state| {
+                let reads = reads.load(std::sync::atomic::Ordering::Relaxed);
+                assert_eq!(reads, 0, "the grid first: nothing read");
+            }
+        })
+        .on_iteration(2, {
+            let reads = reads.clone();
             move |world, _state| {
                 assert_eq!(overlay(world), Some(crate::point_mode::PointOverlay::Hints));
                 let reads = reads.load(std::sync::atomic::Ordering::Relaxed);
-                assert_eq!(reads, 1, "read once on starting");
+                assert_eq!(reads, 1, "read once on switching to hints");
             }
         })
-        .on_iteration(4, move |world, state| {
+        .on_iteration(5, move |world, state| {
             let reads = reads.load(std::sync::atomic::Ordering::Relaxed);
             assert_eq!(reads, 2, "and once more for the new window");
             assert!(active(world), "still on, after the hotkey");
@@ -617,6 +639,7 @@ fn hints_follow_focus_to_another_window() {
         .run(vec![
             settle(),
             start(),
+            press(TAB),
             Event::Command {
                 command: Command::Window(crate::commands::Operation::Focus(
                     crate::commands::Direction::East,
