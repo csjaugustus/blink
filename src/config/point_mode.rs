@@ -1,21 +1,18 @@
 //! The `[point_mode]` table: how point mode opens, how it looks, and the
-//! keys that name the cells of its grid. The arrow keys nudge the pointer.
+//! keys that label its grid. The arrow keys nudge the pointer.
 
 use serde::Deserialize;
 
 use crate::errors::{Error, Result};
 
-/// The grid's rows, top to bottom: the three letter rows of the keyboard,
-/// one key per cell.
+/// The keyboard's rows, top to bottom: its three letter rows, one key per
+/// spot of a picked grid cell.
 const DEFAULT_ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"];
 const DEFAULT_NUDGE: i32 = 10;
 const DEFAULT_DIM: f64 = 0.0;
 const DEFAULT_TAP_TIMEOUT_MS: u64 = 300;
 const DEFAULT_HINT_CHARACTERS: &str = "asdfghjkl";
-/// The recursive grid's default keys: index and middle finger of each hand,
-/// on the top, home and bottom rows, two columns a hand (no inner-column
-/// stretch on a split keyboard).
-const DEFAULT_GRID_KEYS: [&str; 3] = ["erui", "dfjk", "cvm,"];
+const DEFAULT_GRID_CHARACTERS: &str = "abcdefghijklmnopqrstuvwxyz";
 
 /// The modifier whose tap on its own starts point mode.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -51,7 +48,8 @@ pub struct PointModeOptions {
     pub trigger: Option<PointTrigger>,
     /// How quickly the trigger has to be released to count as a tap.
     pub tap_timeout_ms: Option<u64>,
-    /// The grid's rows of keys, top to bottom, all the same length.
+    /// The keyboard's rows of keys, top to bottom, all the same length: the
+    /// keys point mode listens to, and how a picked grid cell is cut.
     pub rows: Option<Vec<String>>,
     /// Whether the grid's lines and letters are drawn. Default: true.
     pub show_grid: Option<bool>,
@@ -60,11 +58,9 @@ pub struct PointModeOptions {
     pub dim: Option<f64>,
     /// How far a tapped arrow key moves the pointer, in points. Default: 10.
     pub nudge: Option<i32>,
-    /// The recursive grid's keys, a row of keys per row of cells, all the
-    /// same length: the grid's shape follows them. Default:
-    /// `["er ui", "df jk", "cv m,"]`. A single string is the keys row by row
-    /// of a square grid (`rtyfghvbn`, as Neru's `recursive_grid.keys`).
-    pub grid_keys: Option<GridKeysOption>,
+    /// The letters the grid's two-letter labels are made of: the first
+    /// letter picks a row, the second a column. Default: `a` to `z`.
+    pub grid_characters: Option<String>,
     /// What shows first: `grid` or `hints`. Default: grid.
     pub overlay: Option<PointOverlay>,
     /// The letters hint labels are made of, as Neru's `hint_characters`.
@@ -89,13 +85,8 @@ impl PointModeOptions {
         self.show_grid.unwrap_or(true)
     }
 
-    /// The configured grid keys, or the default if unset or not a grid: at
-    /// least two cells, every row as long, no key twice.
-    pub fn grid_keys(&self) -> GridKeys {
-        self.grid_keys
-            .as_ref()
-            .and_then(GridKeysOption::grid)
-            .unwrap_or_else(GridKeys::default_keys)
+    pub fn grid_characters(&self) -> Vec<char> {
+        characters(self.grid_characters.as_deref(), DEFAULT_GRID_CHARACTERS)
     }
 
     pub fn overlay(&self) -> PointOverlay {
@@ -103,13 +94,7 @@ impl PointModeOptions {
     }
 
     pub fn hint_characters(&self) -> Vec<char> {
-        self.hint_characters
-            .as_deref()
-            .unwrap_or(DEFAULT_HINT_CHARACTERS)
-            .chars()
-            .map(|c| c.to_ascii_lowercase())
-            .filter(|c| !c.is_whitespace())
-            .collect()
+        characters(self.hint_characters.as_deref(), DEFAULT_HINT_CHARACTERS)
     }
 
     pub fn dim(&self) -> f64 {
@@ -117,62 +102,14 @@ impl PointModeOptions {
     }
 }
 
-/// `grid_keys` as written: rows of keys, or one string for a square grid.
-#[derive(Clone, Debug, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(untagged)]
-pub enum GridKeysOption {
-    Square(String),
-    Rows(Vec<String>),
-}
-
-impl GridKeysOption {
-    fn grid(&self) -> Option<GridKeys> {
-        let keys = |row: &str| -> Vec<char> {
-            row.chars()
-                .filter(|c| !c.is_whitespace())
-                .map(|c| c.to_ascii_lowercase())
-                .collect()
-        };
-        let (keys, cols) = match self {
-            GridKeysOption::Square(all) => {
-                let keys = keys(all);
-                let side = keys.len().isqrt();
-                (side * side == keys.len()).then_some(())?;
-                (keys, side)
-            }
-            GridKeysOption::Rows(rows) => {
-                let rows: Vec<Vec<char>> = rows.iter().map(|row| keys(row)).collect();
-                let cols = rows.first()?.len();
-                rows.iter().all(|row| row.len() == cols).then_some(())?;
-                (rows.concat(), cols)
-            }
-        };
-        let distinct = keys.iter().enumerate().all(|(i, c)| !keys[..i].contains(c));
-        (cols > 0 && keys.len() >= 2 && distinct).then_some(GridKeys { keys, cols })
-    }
-}
-
-/// The recursive grid's keys and its shape: one key per cell, row by row.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GridKeys {
-    pub keys: Vec<char>,
-    /// Cells across.
-    pub cols: usize,
-}
-
-impl GridKeys {
-    fn default_keys() -> Self {
-        GridKeys {
-            keys: DEFAULT_GRID_KEYS.concat().chars().collect(),
-            cols: DEFAULT_GRID_KEYS[0].len(),
-        }
-    }
-
-    /// Cells down.
-    pub fn rows(&self) -> usize {
-        self.keys.len().checked_div(self.cols).unwrap_or(0)
-    }
+/// The letters of `value` (or `default` if unset), lowercase, no spaces.
+fn characters(value: Option<&str>, default: &str) -> Vec<char> {
+    value
+        .unwrap_or(default)
+        .chars()
+        .map(|c| c.to_ascii_lowercase())
+        .filter(|c| !c.is_whitespace())
+        .collect()
 }
 
 /// `value`, or `default` if unset or not a number, kept within 0 to 1.
@@ -236,7 +173,6 @@ impl PointKeys {
     }
 
     /// Cells down.
-    #[cfg(test)]
     pub fn rows(&self) -> usize {
         self.cells.len().checked_div(self.cols).unwrap_or(0)
     }
@@ -308,36 +244,11 @@ mod tests {
     }
 
     #[test]
-    fn grid_keys_are_rows_or_a_square() {
-        let grid = |keys: GridKeysOption| {
-            PointModeOptions {
-                grid_keys: Some(keys),
-                ..PointModeOptions::default()
-            }
-            .grid_keys()
-        };
-        let neru = grid(GridKeysOption::Square("rtyfghvbn".into()));
-        assert_eq!((neru.rows(), neru.cols), (3, 3));
-        let rows = grid(GridKeysOption::Rows(vec!["we io".into(), "sd kl".into()]));
-        assert_eq!((rows.rows(), rows.cols), (2, 4));
-        assert_eq!(rows.keys, "weiosdkl".chars().collect::<Vec<_>>());
-        let default = GridKeys::default_keys();
-        for bad in [
-            GridKeysOption::Square("rtyfghvb".into()),
-            GridKeysOption::Rows(vec!["abc".into(), "de".into()]),
-            GridKeysOption::Rows(vec!["ab".into(), "ca".into()]),
-            GridKeysOption::Rows(vec!["a".into()]),
-        ] {
-            assert_eq!(grid(bad), default);
-        }
-    }
-
-    #[test]
     fn the_table_parses_from_toml() {
         // Parsed against the layout-independent keymap: the live one goes
         // through TIS, which aborts off the main thread.
         let inner = crate::config::InnerConfig::parse_config_with_virtual_keys(
-            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\ngrid_keys = [\"qwe\", \"asd\"]\noverlay = \"hints\"\n",
+            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\ngrid_characters = \"asdf jkl\"\noverlay = \"hints\"\n",
             &[],
         )
         .unwrap();
@@ -353,9 +264,10 @@ mod tests {
         assert_eq!(config.point_mode_keys().cells.len(), 30);
         assert!(!config.point_mode_show_grid());
         assert_eq!(config.point_mode_dim(), 0.5);
-        let grid = config.point_mode_grid_keys();
-        assert_eq!(grid.keys, "qweasd".chars().collect::<Vec<_>>());
-        assert_eq!((grid.rows(), grid.cols), (2, 3));
+        assert_eq!(
+            config.point_mode_grid_characters(),
+            "asdfjkl".chars().collect::<Vec<_>>()
+        );
         assert_eq!(config.point_mode_overlay(), PointOverlay::Hints);
 
         let bare = crate::config::Config::try_from("").unwrap();
@@ -366,9 +278,7 @@ mod tests {
         );
         assert_eq!(bare.point_mode_nudge(), 10);
         assert!(bare.point_mode_show_grid());
-        let grid = bare.point_mode_grid_keys();
-        assert_eq!(grid.keys, "eruidfjkcvm,".chars().collect::<Vec<_>>());
-        assert_eq!((grid.rows(), grid.cols), (3, 4));
+        assert_eq!(bare.point_mode_grid_characters().len(), 26);
         assert_eq!(bare.point_mode_overlay(), PointOverlay::Grid);
         assert_eq!(bare.point_mode_dim(), DEFAULT_DIM);
     }

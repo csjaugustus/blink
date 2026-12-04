@@ -8,17 +8,31 @@ use crate::config::point_mode::PointKeys;
 use crate::events::Event;
 use crate::manager::{Origin, origin_to};
 use crate::platform::Modifiers;
-use crate::point_mode::{PointMode, narrow};
+use crate::point_mode::{LetterGrid, PointMode, cell_rect};
 
-/// `area` narrowed to the cell of the grid key `key`.
-fn cell_of(area: IRect, key: char) -> IRect {
-    let grid = Config::default().point_mode_grid_keys();
-    let index = grid
-        .keys
+/// The grid over `display`, labelled `a` to `z`.
+fn grid_over(display: IRect) -> LetterGrid {
+    LetterGrid::over(display, ('a'..='z').collect())
+}
+
+/// The cell labelled `label` on `display`.
+fn cell_of(display: IRect, label: &str) -> IRect {
+    let grid = grid_over(display);
+    let index = (0..grid.len())
+        .find(|index| grid.label(*index) == label)
+        .expect("a label on the grid");
+    grid.cell(display, index)
+}
+
+/// The spot of `cell` under the key `key`, the cell cut like the keyboard.
+fn spot_of(cell: IRect, key: char) -> IRect {
+    let keys = keys();
+    let index = keys
+        .cells
         .iter()
-        .position(|k| *k == key)
-        .expect("a grid key");
-    narrow(area, &grid, index).expect("room to narrow")
+        .position(|(k, _)| *k == key)
+        .expect("a key");
+    cell_rect(cell, keys.rows(), keys.cols, index)
 }
 
 use super::*;
@@ -69,13 +83,13 @@ fn tap_down(world: &mut World, keycode: u8) {
     world.write_message(press(keycode));
 }
 
-/// The part of the display the grid covers now.
-fn area(world: &World) -> Option<IRect> {
+/// The grid's cell picked by its two letters, if any.
+fn picked(world: &World) -> Option<usize> {
     world
         .resource::<PointMode>()
         .active
         .as_ref()
-        .map(|active| active.area)
+        .and_then(|active| active.cell)
 }
 
 fn active(world: &World) -> bool {
@@ -105,18 +119,23 @@ fn test_display() -> IRect {
     IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT)
 }
 
-/// The grid keys (`er ui / df jk / cv m,`, 4 × 3) narrow the grid a cell at a
-/// time and take the pointer to the cell's middle; the arrows nudge it from
-/// there, and Space clicks.
+/// 1024 × 768: 7 columns of 16 rows, cells of 146 × 48.
 #[test]
-fn grid_keys_narrow_and_take_the_pointer_along() {
+fn the_test_display_has_a_grid_of_seven_by_sixteen() {
+    let grid = grid_over(test_display());
+    assert_eq!((grid.cols, grid.rows), (7, 16));
+}
+
+/// A row's letter, then a column's, pick a cell and take the pointer to its
+/// middle; the arrows nudge it from there, and Space clicks.
+#[test]
+fn two_letters_pick_a_cell_and_take_the_pointer_along() {
     let step = Config::default().point_mode_nudge();
-    let middle = cell_of(test_display(), 'f');
-    let top_of_middle = cell_of(middle, 'r');
+    let cell = cell_of(test_display(), "cd");
     let commands = vec![
         start(),
-        letter('f'), // left of the middle
-        letter('r'), // and the top of that, left of its middle
+        letter('c'), // the third row
+        letter('d'), // its fourth column
         release(LEFT),
         press(SPACE),
     ];
@@ -124,28 +143,27 @@ fn grid_keys_narrow_and_take_the_pointer_along() {
     TestHarness::new()
         .with_windows(1)
         .on_iteration(1, move |world, state| {
-            assert_eq!(area(world), Some(middle));
-            assert_eq!(state.cursor_position(), middle.center());
+            assert_eq!(typed(world), "c");
+            assert_eq!(picked(world), None, "a row, not yet a cell");
+            assert_ne!(state.cursor_position(), cell.center());
         })
         .on_iteration(2, move |world, state| {
-            assert_eq!(area(world), Some(top_of_middle));
-            assert_eq!(state.cursor_position(), top_of_middle.center());
+            assert_eq!(typed(world), "");
+            assert!(picked(world).is_some());
+            assert_eq!(state.cursor_position(), cell.center());
             tap_down(world, LEFT);
         })
         .on_iteration(3, move |_world, state| {
             assert_eq!(
                 state.cursor_position(),
-                top_of_middle.center() - IVec2::new(step, 0),
+                cell.center() - IVec2::new(step, 0),
                 "a tap nudges once"
             );
             assert_eq!(state.clicks(), vec![]);
         })
         .on_iteration(4, move |world, state| {
             assert!(!active(world), "space leaves");
-            assert_eq!(
-                state.clicks(),
-                vec![top_of_middle.center() - IVec2::new(step, 0)]
-            );
+            assert_eq!(state.clicks(), vec![cell.center() - IVec2::new(step, 0)]);
         })
         .run(commands);
 }
@@ -207,27 +225,34 @@ fn the_grid_covers_the_display_with_the_cursor() {
         .set_cursor_position(Origin::new(TEST_DISPLAY_WIDTH + 300, 400));
     let right = RIGHT;
     let step = Config::default().point_mode_nudge();
-    let cell = cell_of(external, 'j');
+    let cell = cell_of(external, "bc");
 
     harness
         .on_iteration(0, move |world, _state| {
             let active = world.resource::<PointMode>().active.clone().unwrap();
             assert_eq!(active.display, EXT_DISPLAY_ID);
             assert_eq!(active.frame, external);
+            assert_eq!(active.grid, grid_over(external));
         })
-        .on_iteration(1, move |world, state| {
+        .on_iteration(2, move |world, state| {
             assert_eq!(state.cursor_position(), cell.center());
             tap_down(world, right);
         })
-        .on_iteration(2, move |world, _state| tap_down(world, right))
-        .on_iteration(3, move |_world, state| {
+        .on_iteration(3, move |world, _state| tap_down(world, right))
+        .on_iteration(4, move |_world, state| {
             assert_eq!(
                 state.cursor_position(),
                 cell.center() + IVec2::new(2 * step, 0),
                 "nudged right twice"
             );
         })
-        .run(vec![start(), letter('j'), release(right), release(right)]);
+        .run(vec![
+            start(),
+            letter('b'),
+            letter('c'),
+            release(right),
+            release(right),
+        ]);
 }
 
 #[test]
@@ -290,15 +315,17 @@ fn a_held_nudge_glides_faster_and_stops_on_release() {
     harness.run(commands);
 }
 
-/// The arrow keys go anywhere, not just within the grid's cell.
+/// The arrow keys go anywhere, not just within the picked cell. Escape
+/// backs out of the cell, and then leaves.
 #[test]
-fn the_arrows_go_beyond_the_grid() {
-    let cell = cell_of(cell_of(test_display(), 'f'), 'f');
+fn the_arrows_go_beyond_the_cell() {
+    let cell = cell_of(test_display(), "cd");
     let commands = vec![
         start(),
-        letter('f'),
-        letter('f'),
+        letter('c'),
+        letter('d'),
         press(LEFT),
+        press(ESCAPE),
         press(ESCAPE),
     ];
 
@@ -311,8 +338,12 @@ fn the_arrows_go_beyond_the_grid() {
             assert_eq!(state.cursor_position().y, cell.center().y);
             world.write_message(release(LEFT));
         })
-        .on_iteration(4, |world, state| {
-            assert!(!active(world), "escape leaves at once");
+        .on_iteration(4, |world, _state| {
+            assert!(active(world), "escape backs out of the cell");
+            assert_eq!(picked(world), None);
+        })
+        .on_iteration(5, |world, state| {
+            assert!(!active(world), "nothing typed: escape leaves");
             assert_eq!(state.clicks(), vec![]);
         })
         .run(commands);
@@ -345,15 +376,15 @@ fn the_mouse_moving_off_the_spot_puts_the_hint_out() {
 
 #[test]
 fn cmd_space_right_clicks_and_leaves() {
-    let commands = vec![start(), letter('f'), press_cmd(SPACE)];
+    let commands = vec![start(), letter('c'), letter('d'), press_cmd(SPACE)];
 
     TestHarness::new()
         .with_windows(1)
-        .on_iteration(2, |world, state| {
+        .on_iteration(3, |world, state| {
             assert!(!active(world), "a right click leaves");
             assert_eq!(
                 state.right_clicks(),
-                vec![cell_of(test_display(), 'f').center()]
+                vec![cell_of(test_display(), "cd").center()]
             );
             assert_eq!(state.clicks(), vec![], "never a left click");
         })
@@ -384,16 +415,15 @@ fn a_hotkey_runs_under_point_mode_and_leaves_it_on() {
         .run(commands);
 }
 
-/// Backspace widens the grid back a step at a time, the pointer going along,
-/// and does nothing once the grid covers the whole display again.
+/// Backspace backs out a step at a time: from the cell to its row, then to
+/// nothing typed, and does nothing after that.
 #[test]
-fn backspace_widens_the_grid_back() {
+fn backspace_backs_out_a_step() {
     const BACKSPACE: u8 = 0x33;
-    let middle = cell_of(test_display(), 'f');
     let commands = vec![
         start(),
-        letter('f'),
-        letter('m'),
+        letter('c'),
+        letter('d'),
         press(BACKSPACE),
         press(BACKSPACE),
         press(BACKSPACE),
@@ -401,47 +431,51 @@ fn backspace_widens_the_grid_back() {
 
     TestHarness::new()
         .with_windows(1)
-        .on_iteration(3, move |world, state| {
-            assert_eq!(area(world), Some(middle));
-            assert_eq!(state.cursor_position(), middle.center());
+        .on_iteration(3, |world, _state| {
+            assert_eq!(picked(world), None);
+            assert_eq!(typed(world), "c", "the row's letter stays");
         })
-        .on_iteration(4, |world, state| {
-            assert_eq!(area(world), Some(test_display()));
-            assert_eq!(state.cursor_position(), test_display().center());
+        .on_iteration(4, |world, _state| {
+            assert_eq!(typed(world), "");
         })
         .on_iteration(5, |world, _state| {
-            assert!(active(world), "nothing left to widen: still on");
-            assert_eq!(area(world), Some(test_display()));
+            assert!(active(world), "nothing left to back out of: still on");
         })
         .run(commands);
 }
 
-/// The grid goes only as far as its letters can be read: the key that
-/// reaches a cell too small to cut again with readable letters clicks its
-/// middle, and ends point mode.
+/// Letters past the grid's last row (or, second, its last column) do
+/// nothing: 1024 × 768 has 16 rows (`a` to `p`) and 7 columns (`a` to `g`).
 #[test]
-fn the_last_grid_key_clicks() {
-    let mut cells = vec![test_display()];
-    let grid = Config::default().point_mode_grid_keys();
-    while crate::point_mode::labelled(*cells.last().unwrap(), &grid) {
-        cells.push(cell_of(*cells.last().unwrap(), 'e'));
-    }
-    // 1024 × 768: two keys narrow, the third clicks.
-    assert_eq!(cells.len(), 4, "{cells:?}");
-    let last = *cells.last().unwrap();
-    let narrowed = cells[2];
-    let commands = vec![start(), letter('e'), letter('e'), letter('e')];
+fn letters_off_the_grid_do_nothing() {
+    let commands = vec![start(), letter('z'), letter('c'), letter('z')];
 
     TestHarness::new()
         .with_windows(1)
-        .on_iteration(2, move |world, state| {
+        .on_iteration(1, |world, _state| assert_eq!(typed(world), ""))
+        .on_iteration(3, |world, _state| {
+            assert_eq!(typed(world), "c");
+            assert_eq!(picked(world), None);
+        })
+        .run(commands);
+}
+
+/// With a cell picked, a key of the keyboard clicks the spot of the cell
+/// where that key sits, and ends point mode.
+#[test]
+fn the_third_key_clicks_its_spot_of_the_cell() {
+    let spot = spot_of(cell_of(test_display(), "cd"), 'p');
+    let commands = vec![start(), letter('c'), letter('d'), letter('p')];
+
+    TestHarness::new()
+        .with_windows(1)
+        .on_iteration(2, |world, state| {
             assert!(active(world));
-            assert_eq!(area(world), Some(narrowed));
             assert_eq!(state.clicks(), vec![]);
         })
         .on_iteration(3, move |world, state| {
             assert!(!active(world), "the click ends point mode");
-            assert_eq!(state.clicks(), vec![last.center()]);
+            assert_eq!(state.clicks(), vec![spot.center()]);
         })
         .run(commands);
 }

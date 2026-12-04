@@ -48,7 +48,7 @@ hand on keyboard, no want touch mouse? tap left ⌘ alone
 
 first see little label on every button and link of window, type label, pointer go there. tab = grid instead (window with no label get grid by itself)
 
-grid: screen cut in 4 x 3, one box per key of e r u i / d f j k / c v m , (two finger each hand, good for split keyboard). press key, pointer go middle of that box, box cut 4 x 3 again. faint line in each box show next cut, so know next key before press. few keys, pointer on anything. backspace = go back out. arrow key move pointer anywhere, hold arrow go faster
+grid: screen cut in many box, each box have two letter. first letter = row, second = column. type two letter, pointer go middle of that box, box cut like keyboard (q to p, a to ;, z to /). press one more key, click that spot. three key, click anything. backspace = go back out. arrow key move pointer anywhere, hold arrow go faster
 
 space = click, ⌘ space = right click, esc = done
 

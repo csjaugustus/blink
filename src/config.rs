@@ -1040,11 +1040,11 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// Point mode's recursive grid keys, one per cell, row by row.
-    pub fn point_mode_grid_keys(&self) -> point_mode::GridKeys {
+    /// The letters point mode's grid labels are made of.
+    pub fn point_mode_grid_characters(&self) -> Vec<char> {
         self.inner().point_mode.as_ref().map_or_else(
-            || point_mode::PointModeOptions::default().grid_keys(),
-            point_mode::PointModeOptions::grid_keys,
+            || point_mode::PointModeOptions::default().grid_characters(),
+            point_mode::PointModeOptions::grid_characters,
         )
     }
 

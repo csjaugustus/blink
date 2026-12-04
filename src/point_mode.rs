@@ -1,13 +1,13 @@
-//! Point mode: drive the pointer from the keyboard, with a recursive grid
-//! (the default) or hints (a label on each clickable thing of the focused
-//! window). The grid works as in Neru: the display cut into a cell per grid
-//! key (4 × 3 by default, `er ui / df jk / cv m,`); a key narrows the grid to
-//! its cell (cut the same way again) and takes the pointer to its middle,
-//! Backspace widens it back. Each cell shows the next cut faintly, so the
-//! key after next can be read off before the grid gets there. The arrow keys move the pointer
-//! anywhere on the display, Space left-clicks and leaves, ⌘-Space (either ⌘)
-//! right-clicks and leaves, Tab switches between hints and the grid, and
-//! Escape leaves.
+//! Point mode: drive the pointer from the keyboard, with a grid (the
+//! default) or hints (a label on each clickable thing of the focused
+//! window). The grid works as in Mouseless: the display cut into cells with
+//! two-letter labels, the first letter a row and the second a column. Two
+//! letters pick a cell and take the pointer to its middle; the cell is then
+//! cut like the keyboard (`qwertyuiop / asdfghjkl; / zxcvbnm,./`), and a
+//! third key clicks its spot. Backspace backs out a step. The arrow keys
+//! move the pointer anywhere on the display, Space left-clicks and leaves,
+//! ⌘-Space (either ⌘) right-clicks and leaves, Tab switches between hints
+//! and the grid, and Escape backs out of a label, or leaves.
 //!
 //! The event tap hands point mode every key while it is on
 //! ([`crate::platform::input::set_point_capture`]); this module holds the
@@ -38,8 +38,8 @@ use tracing::debug;
 
 use crate::commands::{Command, MouseMove};
 use crate::config::Config;
+use crate::config::point_mode::PointKeys;
 pub use crate::config::point_mode::PointOverlay;
-use crate::config::point_mode::{GridKeys, PointKeys};
 use crate::ecs::ActiveDisplayMarker;
 use crate::ecs::FocusedMarker;
 use crate::ecs::focus::{LastPointer, StripMotion, WindowMotion, at_rest};
@@ -78,9 +78,6 @@ pub(crate) fn cell_rect(frame: IRect, rows: usize, cols: usize, index: usize) ->
     )
 }
 
-/// Cells no smaller than this, either way: the grid stops narrowing there.
-const MIN_CELL: i32 = 6;
-
 /// The grid's letters: this size at most, smaller in small cells, and none
 /// in a cell too small for this size. A letter is narrower than it is tall:
 /// half the cell's height, and its width a little over this share of the
@@ -97,23 +94,49 @@ pub(crate) fn label_size(cell: IRect) -> Option<f64> {
     (size >= LABEL_MIN_SIZE).then_some(size)
 }
 
-/// `area`'s cell `index` in `grid`'s cut, row by row.
-pub(crate) fn grid_cell(area: IRect, grid: &GridKeys, index: usize) -> IRect {
-    cell_rect(area, grid.rows(), grid.cols, index)
+/// The size, in points, the grid's cells are at least: room for a label,
+/// and cut ten across and three down by the keyboard, spots of at least
+/// 14 × 16, room for their letters.
+const GRID_CELL: IVec2 = IVec2::new(140, 48);
+
+/// The two-letter grid over a display: as many rows and columns as fit
+/// cells of at least [`GRID_CELL`], at most one per letter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LetterGrid {
+    /// The letters labels are made of: a row's is its first, a column's its
+    /// second.
+    pub letters: Vec<char>,
+    pub cols: usize,
+    pub rows: usize,
 }
 
-/// Whether `grid`'s cut over `area` would have room for its letters: if
-/// not, `area` is as far as the grid goes. How many steps that takes depends
-/// on the display's size in points (its "looks like" resolution).
-pub(crate) fn labelled(area: IRect, grid: &GridKeys) -> bool {
-    label_size(grid_cell(area, grid, 0)).is_some()
-}
+impl LetterGrid {
+    pub(crate) fn over(frame: IRect, letters: Vec<char>) -> Self {
+        let most = letters.len().max(1);
+        let fit = |span: i32, cell: i32| usize::try_from(span / cell).unwrap_or(1).clamp(1, most);
+        LetterGrid {
+            cols: fit(frame.width(), GRID_CELL.x),
+            rows: fit(frame.height(), GRID_CELL.y),
+            letters,
+        }
+    }
 
-/// `area` narrowed to its cell `index` of `grid`, or `None` if that cell
-/// would be too small to narrow to.
-pub(crate) fn narrow(area: IRect, grid: &GridKeys, index: usize) -> Option<IRect> {
-    let cell = grid_cell(area, grid, index);
-    (cell.width() >= MIN_CELL && cell.height() >= MIN_CELL).then_some(cell)
+    /// Cell `index` (row by row) of the grid over `frame`.
+    pub(crate) fn cell(&self, frame: IRect, index: usize) -> IRect {
+        cell_rect(frame, self.rows, self.cols, index)
+    }
+
+    /// Cell `index`'s label: its row's letter, then its column's.
+    pub(crate) fn label(&self, index: usize) -> String {
+        [index / self.cols.max(1), index % self.cols.max(1)]
+            .iter()
+            .filter_map(|at| self.letters.get(*at))
+            .collect()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.cols * self.rows
+    }
 }
 
 /// `point` moved by `delta`, kept on `frame`.
@@ -199,12 +222,10 @@ pub struct ActivePoint {
     pub frame: IRect,
     /// The keys point mode knows: the keyboard's letter rows.
     pub keys: PointKeys,
-    /// The recursive grid's keys, one per cell, row by row, and its shape.
-    pub grid_keys: GridKeys,
-    /// The part of the display the grid covers now, and the wider ones it
-    /// narrowed from (for Backspace).
-    pub area: IRect,
-    pub areas: Vec<IRect>,
+    /// The two-letter grid over the display.
+    pub grid: LetterGrid,
+    /// The grid's cell picked by its two letters, cut like the keyboard.
+    pub cell: Option<usize>,
     /// Whether the grid is drawn.
     pub show_grid: bool,
     /// How dark the display goes, from 0 to 1.
@@ -214,7 +235,7 @@ pub struct ActivePoint {
     /// Hints or the grid.
     pub overlay: PointOverlay,
     pub hints: HintTargets,
-    /// The start of a hint's label, typed so far.
+    /// The start of a hint's (or the grid's) label, typed so far.
     pub typed: String,
     /// The letters hint labels are made of.
     pub hint_alphabet: Vec<char>,
@@ -230,34 +251,56 @@ pub struct PointMode {
     pub rehint: Option<(Entity, std::time::Duration)>,
 }
 
-/// What a grid key does.
+/// What a key does on the grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GridStep {
-    /// The grid narrowed to the key's cell; the pointer goes to its middle.
-    Narrowed(Origin),
-    /// The key's cell is as far as the grid goes (cut again, its letters
-    /// would be too small to read): click its middle.
-    Last(Origin),
+    /// A row's letter, typed: the column's comes next.
+    Row,
+    /// A cell picked: the pointer goes to its middle, and the keyboard cuts
+    /// it.
+    Cell(Origin),
+    /// A spot of the picked cell, by its key: click it.
+    Click(Origin),
 }
 
-/// The grid key `letter` narrows the grid to its cell, or, at the last
-/// step, picks it. `None` for a letter that is no grid key.
+/// `letter` typed on the grid: a row's letter, then a column's (which picks
+/// the cell), then a key of the keyboard (which picks the spot in the cell).
+/// `None` for a letter that does none of these.
 pub(crate) fn grid_key(active: &mut ActivePoint, letter: char) -> Option<GridStep> {
-    let grid = &active.grid_keys;
-    let index = grid.keys.iter().position(|key| *key == letter)?;
-    let cell = narrow(active.area, grid, index)?;
-    if !labelled(cell, grid) {
-        return Some(GridStep::Last(cell.center()));
+    let (frame, grid) = (active.frame, &active.grid);
+    if let Some(cell) = active.cell {
+        let keys = &active.keys;
+        let key = keys.cells.iter().position(|(key, _)| *key == letter)?;
+        let spot = cell_rect(grid.cell(frame, cell), keys.rows(), keys.cols, key);
+        return Some(GridStep::Click(spot.center()));
     }
-    active.areas.push(active.area);
-    active.area = cell;
-    Some(GridStep::Narrowed(cell.center()))
+    let at = grid.letters.iter().position(|c| *c == letter)?;
+    let Some(row) = active.typed.chars().next() else {
+        (at < grid.rows).then_some(())?;
+        active.typed.push(letter);
+        return Some(GridStep::Row);
+    };
+    (at < grid.cols).then_some(())?;
+    let row = grid.letters.iter().position(|c| *c == row)?;
+    let index = row * grid.cols + at;
+    let middle = grid.cell(frame, index).center();
+    active.typed.clear();
+    active.cell = Some(index);
+    Some(GridStep::Cell(middle))
 }
 
-/// Widens the grid back one step: the pointer's new spot, its middle.
-pub(crate) fn grid_back(active: &mut ActivePoint) -> Option<Origin> {
-    active.area = active.areas.pop()?;
-    Some(active.area.center())
+/// Backs out a step on the grid: from the picked cell to its row, or from
+/// the row to nothing typed.
+pub(crate) fn grid_back(active: &mut ActivePoint) {
+    let grid = &active.grid;
+    active.typed = match active.cell.take() {
+        Some(cell) => grid
+            .letters
+            .get(cell / grid.cols.max(1))
+            .into_iter()
+            .collect(),
+        None => String::new(),
+    };
 }
 
 /// Types `letter` toward a hint's label: kept if some label goes on that
@@ -348,8 +391,7 @@ impl HintSource<'_, '_> {
 /// Switches `active` to the other overlay, reading hints afresh when it
 /// switches to them.
 fn switch_overlay(active: &mut ActivePoint, source: &mut HintSource) {
-    active.area = active.frame;
-    active.areas.clear();
+    active.cell = None;
     active.typed.clear();
     active.lit = None;
     match active.overlay {
@@ -596,27 +638,25 @@ pub(crate) fn drive_point_mode(
                             .as_mut()
                             .and_then(|active| grid_key(active, letter))
                         {
-                            Some(GridStep::Narrowed(at)) => {
+                            Some(GridStep::Cell(at)) => {
                                 window_manager.warp_mouse(at);
                                 last.warped(at);
                             }
-                            Some(GridStep::Last(at)) => {
+                            Some(GridStep::Click(at)) => {
                                 window_manager.warp_mouse(at);
                                 last.warped(at);
                                 leave(&mut mode, &mut glide);
                                 debug!("point mode: grid click at {at}");
                                 window_manager.left_click(at);
                             }
-                            None => (),
+                            Some(GridStep::Row) | None => (),
                         }
                     }
                     PointAction::Back => {
                         if let Some(active) = mode.active.as_mut()
                             && active.overlay == PointOverlay::Grid
-                            && let Some(at) = grid_back(active)
                         {
-                            window_manager.warp_mouse(at);
-                            last.warped(at);
+                            grid_back(active);
                         }
                     }
                     PointAction::Nudge(direction) => {
@@ -655,12 +695,13 @@ pub(crate) fn drive_point_mode(
                             window_manager.right_click(cursor);
                         }
                     }
-                    PointAction::Exit if !active.typed.is_empty() => {
-                        // Back out of what is typed of a label, staying on.
-                        // The tap let go of the keyboard on Escape; take it
-                        // back.
+                    PointAction::Exit if !active.typed.is_empty() || active.cell.is_some() => {
+                        // Back out of what is typed of a label (or the cell
+                        // it picked), staying on. The tap let go of the
+                        // keyboard on Escape; take it back.
                         if let Some(active) = mode.active.as_mut() {
                             active.typed.clear();
+                            active.cell = None;
                         }
                         set_point_capture(true);
                     }
@@ -745,15 +786,18 @@ fn start(
         return None;
     }
     let alphabet = hint_alphabet(&config.point_mode_hint_characters(), &keys);
+    let grid = LetterGrid::over(
+        display.frame(),
+        hint_alphabet(&config.point_mode_grid_characters(), &keys),
+    );
     Some(ActivePoint {
         display: display.id(),
         frame: display.frame(),
         keys,
         show_grid: config.point_mode_show_grid(),
         dim: config.point_mode_dim(),
-        grid_keys: config.point_mode_grid_keys(),
-        area: display.frame(),
-        areas: Vec::new(),
+        grid,
+        cell: None,
         lit: None,
         overlay: config.point_mode_overlay(),
         hints: HintTargets::Unavailable,
@@ -795,13 +839,11 @@ fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
 }
 
 /// The grid in the hints' blue: its area washed in a gradient, its hairlines
-/// and outline (once it has narrowed) a light blue, and its letters white on
+/// and outline (round a picked cell) a light blue, and its letters white on
 /// blue pills, as hint labels are.
 const GRID_TINT_TOP: f64 = 0.22;
 const GRID_TINT_BOTTOM: f64 = 0.08;
 const GRID_LINE_ALPHA: f64 = 0.5;
-/// The next cut, inside each cell: fainter than the grid's own lines.
-const PREVIEW_LINE_ALPHA: f64 = 0.2;
 const OUTLINE_ALPHA: f64 = 0.95;
 
 /// A label's pill: its fill, and a hairline round it, as colour and
@@ -824,9 +866,7 @@ struct GridViewIvars {
     /// Washed in a blue gradient, stronger at the top: the grid's area.
     tint: Option<NSRect>,
     lines: Vec<NSRect>,
-    /// The next cut in each cell, fainter.
-    preview: Vec<NSRect>,
-    /// The outline round the grid, once it has narrowed, in turquoise.
+    /// The outline round the picked cell.
     outline: Vec<NSRect>,
     labels: Vec<Label>,
 }
@@ -850,10 +890,6 @@ define_class!(
                 )
             {
                 gradient.drawInRect_angle(tint, -90.0);
-            }
-            hex(HINT_EDGE, PREVIEW_LINE_ALPHA).setFill();
-            for line in &ivars.preview {
-                NSBezierPath::fillRect(*line);
             }
             hex(HINT_EDGE, GRID_LINE_ALPHA).setFill();
             for line in &ivars.lines {
@@ -947,11 +983,11 @@ fn grid_lines(
     lines
 }
 
-/// The recursive grid over `active`'s display, in a view of `size`: the
-/// part it covers now cut a cell per key by faint hairlines, each cell with
-/// its key's letter (smaller as the cells get smaller) and, where a key would
-/// narrow to it, the next cut fainter still; once it has narrowed, a
-/// turquoise outline round it.
+/// The grid over `active`'s display, in a view of `size`. Before a cell is
+/// picked: the display cut by faint hairlines, each cell with its two-letter
+/// label (once a row's letter is typed, only that row's labels, the letter
+/// typed faded). Once picked: that cell alone, outlined, cut like the
+/// keyboard, a key's letter in each spot.
 fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retained<GridView> {
     let frame = active.frame;
     // From screen coordinates (y down) to the view's (y up).
@@ -964,61 +1000,74 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
             NSSize::new(f64::from(rect.width()), f64::from(rect.height())),
         )
     };
-    let area = active.area;
-    let grid = &active.grid_keys;
-    let lines = grid_lines(area, grid.rows(), grid.cols, &local);
-    // Only cells the grid would go on into: the key that reaches any other
-    // clicks.
-    let preview = (0..grid.keys.len())
-        .filter_map(|index| narrow(area, grid, index))
-        .filter(|cell| labelled(*cell, grid))
-        .flat_map(|cell| grid_lines(cell, grid.rows(), grid.cols, &local))
-        .collect();
-    let outline = if active.areas.is_empty() {
-        Vec::new()
-    } else {
-        let whole = local(area);
-        let (x, y, w, h) = (
-            whole.origin.x,
-            whole.origin.y,
-            whole.size.width,
-            whole.size.height,
-        );
-        let line = |x, y, w, h| NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
-        vec![
-            line(x, y, w, 1.0),
-            line(x, y + h - 1.0, w, 1.0),
-            line(x, y, 1.0, h),
-            line(x + w - 1.0, y, 1.0, h),
-        ]
+    let pill = Some(Pill {
+        fill: (HINT_BLUE, HINT_BLUE_ALPHA),
+        stroke: Some((HINT_EDGE, HINT_EDGE_ALPHA)),
+    });
+    let grid = &active.grid;
+    let (area, lines, outline, labels) = match active.cell {
+        None => {
+            let typed = active.typed.len();
+            let labels = (0..grid.len())
+                .filter_map(|index| {
+                    let text = grid.label(index);
+                    text.starts_with(&active.typed).then(|| Label {
+                        text: hint_text(&text, typed, HINT_TEXT),
+                        cell: local(grid.cell(frame, index)),
+                        pill,
+                    })
+                })
+                .collect();
+            let lines = grid_lines(frame, grid.rows, grid.cols, &local);
+            (frame, lines, Vec::new(), labels)
+        }
+        Some(cell) => {
+            let area = grid.cell(frame, cell);
+            let keys = &active.keys;
+            let labels = keys
+                .cells
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (key, _))| {
+                    let spot = cell_rect(area, keys.rows(), keys.cols, index);
+                    label_size(spot).map(|size| Label {
+                        text: label(&key.to_ascii_uppercase().to_string(), HINT_TEXT, 1.0, size),
+                        cell: local(spot),
+                        pill,
+                    })
+                })
+                .collect();
+            let lines = grid_lines(area, keys.rows(), keys.cols, &local);
+            (area, lines, outline(local(area)), labels)
+        }
     };
-    let labels = grid
-        .keys
-        .iter()
-        .enumerate()
-        .filter_map(|(index, key)| {
-            let cell = grid_cell(area, grid, index);
-            label_size(cell).map(|size| Label {
-                text: label(&key.to_ascii_uppercase().to_string(), HINT_TEXT, 1.0, size),
-                cell: local(cell),
-                pill: Some(Pill {
-                    fill: (HINT_BLUE, HINT_BLUE_ALPHA),
-                    stroke: Some((HINT_EDGE, HINT_EDGE_ALPHA)),
-                }),
-            })
-        })
-        .collect();
     GridView::new(
         mtm,
         NSRect::new(NSPoint::new(0.0, 0.0), size),
         GridViewIvars {
             tint: Some(local(area)),
             lines,
-            preview,
             outline,
             labels,
         },
     )
+}
+
+/// Hairlines round `whole`, inside it.
+fn outline(whole: NSRect) -> Vec<NSRect> {
+    let (x, y, w, h) = (
+        whole.origin.x,
+        whole.origin.y,
+        whole.size.width,
+        whole.size.height,
+    );
+    let line = |x, y, w, h| NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
+    vec![
+        line(x, y, w, 1.0),
+        line(x, y + h - 1.0, w, 1.0),
+        line(x, y, 1.0, h),
+        line(x + w - 1.0, y, 1.0, h),
+    ]
 }
 
 /// Hint labels: a blue pill each with a lighter blue hairline round it and
@@ -1109,7 +1158,6 @@ fn hints_view(
         GridViewIvars {
             tint: None,
             lines: Vec::new(),
-            preview: Vec::new(),
             outline: Vec::new(),
             labels,
         },
@@ -1299,83 +1347,48 @@ mod tests {
         }
     }
 
-    /// Neru's 3 × 3.
-    fn square() -> GridKeys {
-        GridKeys {
-            keys: "rtyfghvbn".chars().collect(),
-            cols: 3,
-        }
-    }
-
-    fn default_grid() -> GridKeys {
-        Config::default().point_mode_grid_keys()
+    fn alphabet() -> Vec<char> {
+        ('a'..='z').collect()
     }
 
     #[test]
-    fn the_grid_narrows_a_third_each_way_until_cells_are_tiny() {
-        let grid = square();
-        // 1200 × 900: the middle cell is 400 × 300, its middle 133 × 100.
-        let middle = narrow(FRAME, &grid, 4).unwrap();
-        assert_eq!(middle, IRect::new(400, 300, 800, 600));
-        let centre = narrow(middle, &grid, 4).unwrap().center();
-        assert!(
-            (centre - FRAME.center()).abs().max_element() <= 1,
-            "{centre}"
-        );
-        // The top right corner, narrowed down as far as it goes.
-        let mut area = FRAME;
-        let mut steps = 0;
-        while let Some(cell) = narrow(area, &grid, 2) {
-            assert_eq!(cell.max.x, FRAME.max.x, "always the right edge");
-            assert_eq!(cell.min.y, FRAME.min.y, "always the top");
-            area = cell;
-            steps += 1;
-        }
-        assert!(area.width() >= MIN_CELL && area.height() >= MIN_CELL);
-        assert_eq!(steps, 4, "1200 × 900, cut by three until under {MIN_CELL}");
+    fn the_grid_has_cells_of_at_least_140_by_48_and_a_row_and_column_per_letter_at_most() {
+        let shape = |w, h| {
+            let grid = LetterGrid::over(IRect::new(0, 0, w, h), alphabet());
+            (grid.cols, grid.rows)
+        };
+        assert_eq!(shape(1440, 900), (10, 18));
+        assert_eq!(shape(1200, 900), (8, 18));
+        // 29 rows would fit: one per letter.
+        assert_eq!(shape(2560, 1400), (18, 26));
+        let few = LetterGrid::over(FRAME, vec!['a', 's', 'd']);
+        assert_eq!((few.cols, few.rows), (3, 3));
     }
 
     #[test]
-    fn the_default_grid_is_four_across_three_down() {
-        let grid = default_grid();
-        assert_eq!((grid.rows(), grid.cols), (3, 4));
-        // 1200 × 900: `f`, second row's second cell.
-        let f = grid.keys.iter().position(|key| *key == 'f').unwrap();
+    fn a_cells_label_is_its_rows_letter_then_its_columns() {
+        let grid = LetterGrid::over(FRAME, alphabet());
+        assert_eq!(grid.label(0), "aa");
+        assert_eq!(grid.label(1), "ab");
+        assert_eq!(grid.label(grid.cols), "ba");
         assert_eq!(
-            narrow(FRAME, &grid, f).unwrap(),
-            IRect::new(300, 300, 600, 600)
+            grid.label(grid.len() - 1),
+            "rh",
+            "1200 × 900: 18 rows, 8 columns"
         );
-    }
-
-    /// The cells the grid narrows through, all the way, and the last one,
-    /// which its key clicks.
-    fn cells_down(display: IRect, grid: &GridKeys, index: usize) -> Vec<IRect> {
-        let mut cells = vec![display];
-        while labelled(*cells.last().unwrap(), grid) {
-            cells.push(narrow(*cells.last().unwrap(), grid, index).unwrap());
-        }
-        cells.split_off(1)
+        assert_eq!(grid.cell(FRAME, grid.len() - 1).max, FRAME.max);
     }
 
     #[test]
-    fn how_deep_the_grid_goes_follows_the_display_size_in_points() {
-        let size = |cell: &IRect| (cell.width(), cell.height());
-        let (grid, neru) = (default_grid(), square());
-        // 2560 × 1400: three keys narrow, the fourth clicks, within a
-        // 10 × 17 cell (3 × 3: 32 × 17).
-        let big = IRect::new(0, 0, 2560, 1400);
-        let cells = cells_down(big, &grid, 5);
-        assert_eq!(cells.len(), 4);
-        assert_eq!(size(cells.last().unwrap()), (10, 17));
-        let cells = cells_down(big, &neru, 4);
-        assert_eq!(cells.len(), 4);
-        assert_eq!(size(cells.last().unwrap()), (32, 17));
-        // A 1440 × 900 laptop: one step fewer, within 23 × 33 (3 × 3: 53 × 33).
-        let laptop = IRect::new(0, 0, 1440, 900);
-        let cells = cells_down(laptop, &grid, 5);
-        assert_eq!(cells.len(), 3);
-        assert_eq!(size(cells.last().unwrap()), (23, 33));
-        assert_eq!(cells_down(laptop, &neru, 4).len(), 3);
+    fn the_keyboard_cuts_a_cell_into_spots_with_room_for_their_letters() {
+        // 1440 × 900: cells of 144 × 50, spots of 14 × 16 with an 8 pt letter.
+        let display = IRect::new(0, 0, 1440, 900);
+        let grid = LetterGrid::over(display, alphabet());
+        let cell = grid.cell(display, 0);
+        assert_eq!((cell.width(), cell.height()), (144, 50));
+        let spot = cell_rect(cell, 3, 10, 0);
+        assert_eq!((spot.width(), spot.height()), (14, 16));
+        assert!(label_size(spot).is_some());
     }
 
     #[test]
