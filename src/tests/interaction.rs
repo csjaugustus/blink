@@ -4147,3 +4147,84 @@ fn outward_swipes_reach_both_edge_windows() {
             },
         ]);
 }
+
+/// Four rows of one window each (window `n` on row `n`), showing row 1.
+fn four_rows(config: &str) -> TestHarness {
+    let config = Config::try_from(config).expect("config should parse");
+    let mut harness = TestHarness::new().with_config(config).with_windows(4);
+    harness.advance(Duration::from_millis(500));
+    let mut step = |operation| {
+        harness.world().write_message(Event::Command {
+            command: Command::Window(operation),
+        });
+        harness.advance(Duration::from_millis(500));
+    };
+    for row in 1..4 {
+        // The window after the first one left on row 0 is always second.
+        step(Operation::Focus(Direction::Nth(1)));
+        step(Operation::VirtualMoveNumber(row, MoveFocus::Stay));
+    }
+    step(Operation::VirtualNumber(1));
+    assert_eq!(active_virtual_index(harness.world()), 1, "set-up: on row 1");
+    harness
+}
+
+fn active_virtual_index(world: &mut World) -> u32 {
+    let mut query = world.query_filtered::<&LayoutStrip, With<ActiveWorkspaceMarker>>();
+    query
+        .single(world)
+        .expect("exactly one active strip")
+        .virtual_index
+}
+
+/// One vertical gesture, its events a frame apart: well inside the gesture
+/// timeout, so they all belong to the same gesture. Each frame's delta is
+/// below the switch threshold, two together are above it, and four would be
+/// above it twice.
+fn vertical_gesture(harness: &mut TestHarness, delta: f64) {
+    for _ in 0..4 {
+        harness
+            .world()
+            .write_message(Event::VerticalSwipe { delta, fingers: 3 });
+        harness.app.update();
+    }
+    harness.advance(Duration::from_millis(500));
+}
+
+/// With natural scrolling, fingers moving up (a negative delta) bring the next
+/// row down into view — and one gesture moves one row, however far it goes.
+#[test]
+fn test_vertical_swipe_moves_one_row_per_gesture_naturally() {
+    let mut harness = four_rows("[swipe.gesture]\nfingers_count = 3\n");
+    vertical_gesture(&mut harness, -0.3);
+    assert_eq!(active_virtual_index(harness.world()), 2);
+}
+
+/// Reversed, the same finger movement goes the other way.
+#[test]
+fn test_vertical_swipe_reversed_moves_the_other_way() {
+    let config = "[swipe.gesture]\nfingers_count = 3\ndirection = 'Reversed'\n";
+    let mut harness = four_rows(config);
+    vertical_gesture(&mut harness, -0.3);
+    assert_eq!(active_virtual_index(harness.world()), 0);
+
+    // And the opposite movement moves down one row, not two.
+    let mut harness = four_rows(config);
+    vertical_gesture(&mut harness, 0.3);
+    assert_eq!(active_virtual_index(harness.world()), 2);
+}
+
+/// A gesture with a different number of fingers is not a row switch.
+#[test]
+fn test_vertical_swipe_with_other_finger_count_is_ignored() {
+    let mut harness = four_rows("[swipe.gesture]\nfingers_count = 3\n");
+    for _ in 0..4 {
+        harness.world().write_message(Event::VerticalSwipe {
+            delta: -0.3,
+            fingers: 4,
+        });
+        harness.app.update();
+    }
+    harness.advance(Duration::from_millis(500));
+    assert_eq!(active_virtual_index(harness.world()), 1);
+}

@@ -1099,3 +1099,207 @@ fn the_row_each_space_shows_is_saved_not_only_the_active_ones() {
         .expect("the other display's workspace is saved");
     assert_eq!(ext.active_virtual_index, Some(1));
 }
+
+/// The ids in each column of the active workspace, as a script sees them.
+#[cfg(feature = "lua")]
+fn current_columns(world: &mut World) -> Vec<Vec<WinID>> {
+    let set = extract_window_set(world).expect("window set extraction");
+    set.current()
+        .expect("an active workspace")
+        .columns
+        .iter()
+        .map(|column| column.windows.iter().map(|window| window.id).collect())
+        .collect()
+}
+
+/// The number a script knows the active workspace by.
+#[cfg(feature = "lua")]
+fn current_number(world: &mut World) -> u32 {
+    let set = extract_window_set(world).expect("window set extraction");
+    set.current().expect("an active workspace").number
+}
+
+/// The number of the workspace whose strip holds window `id`.
+#[cfg(feature = "lua")]
+fn workspace_of(world: &mut World, id: WinID) -> Option<u32> {
+    let set = extract_window_set(world).expect("window set extraction");
+    set.workspaces()
+        .find(|workspace| workspace.windows().any(|window| window.id == id))
+        .map(|workspace| workspace.number)
+}
+
+#[cfg(feature = "lua")]
+fn apply_layout_ops(
+    harness: &mut crate::tests::harness::TestHarness,
+    ops: Vec<crate::types::windowset::LayoutOp>,
+) {
+    use crate::commands::Command;
+
+    harness.world().write_message(Event::Command {
+        command: Command::Layout(ops),
+    });
+    harness.advance(std::time::Duration::from_millis(500));
+}
+
+#[cfg(feature = "lua")]
+fn settled(windows: i32) -> crate::tests::harness::TestHarness {
+    let mut harness = crate::tests::harness::TestHarness::new().with_windows(windows);
+    harness.advance(std::time::Duration::from_millis(500));
+    harness
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn test_layout_op_move_to_workspace_without_following_stays_put() {
+    use crate::types::windowset::LayoutOp;
+
+    let mut harness = settled(3);
+    let here = current_number(harness.world());
+    let focused = extract_window_set(harness.world())
+        .expect("window set extraction")
+        .focused()
+        .expect("something is focused");
+    let moved = [0, 1, 2]
+        .into_iter()
+        .find(|&id| id != focused)
+        .expect("an unfocused window");
+
+    apply_layout_ops(
+        &mut harness,
+        vec![LayoutOp::MoveToWorkspace {
+            window: moved,
+            workspace: here + 1,
+            follow: false,
+        }],
+    );
+
+    assert_eq!(current_number(harness.world()), here, "the view stays");
+    assert_eq!(workspace_of(harness.world(), moved), Some(here + 1));
+    assert!(
+        current_columns(harness.world())
+            .iter()
+            .flatten()
+            .all(|&id| id != moved),
+        "the moved window left this workspace"
+    );
+    let after = extract_window_set(harness.world()).expect("window set extraction");
+    assert_eq!(after.focused(), Some(focused), "the focus did not move");
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn test_layout_op_move_to_workspace_following_goes_along() {
+    use crate::types::windowset::LayoutOp;
+
+    let mut harness = settled(3);
+    let here = current_number(harness.world());
+
+    apply_layout_ops(
+        &mut harness,
+        vec![LayoutOp::MoveToWorkspace {
+            window: 1,
+            workspace: here + 1,
+            follow: true,
+        }],
+    );
+
+    assert_eq!(
+        current_number(harness.world()),
+        here + 1,
+        "the view follows"
+    );
+    assert_eq!(current_columns(harness.world()), vec![vec![1]]);
+    let after = extract_window_set(harness.world()).expect("window set extraction");
+    assert_eq!(after.focused(), Some(1), "and so does the focus");
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn test_layout_op_view_switches_the_shown_workspace() {
+    use crate::types::windowset::LayoutOp;
+
+    let mut harness = settled(2);
+    let here = current_number(harness.world());
+    // Give the next workspace a window, so there is something to view.
+    apply_layout_ops(
+        &mut harness,
+        vec![LayoutOp::MoveToWorkspace {
+            window: 1,
+            workspace: here + 1,
+            follow: false,
+        }],
+    );
+    assert_eq!(current_number(harness.world()), here);
+
+    apply_layout_ops(
+        &mut harness,
+        vec![LayoutOp::View {
+            workspace: here + 1,
+        }],
+    );
+    assert_eq!(current_number(harness.world()), here + 1);
+    assert_eq!(current_columns(harness.world()), vec![vec![1]]);
+
+    apply_layout_ops(&mut harness, vec![LayoutOp::View { workspace: here }]);
+    assert_eq!(current_number(harness.world()), here, "and back");
+    assert_eq!(current_columns(harness.world()), vec![vec![0]]);
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn test_layout_op_set_managed_puts_a_floating_window_back_in_the_layout() {
+    use crate::types::windowset::LayoutOp;
+
+    let mut harness = settled(3);
+    apply_layout_ops(
+        &mut harness,
+        vec![LayoutOp::SetManaged {
+            window: 1,
+            managed: false,
+        }],
+    );
+    let set = extract_window_set(harness.world()).expect("window set extraction");
+    let record = set.window(1).expect("window 1");
+    assert!(!record.managed && record.floating, "unmanaged first");
+    assert_eq!(current_columns(harness.world()), vec![vec![0], vec![2]]);
+
+    apply_layout_ops(
+        &mut harness,
+        vec![LayoutOp::SetManaged {
+            window: 1,
+            managed: true,
+        }],
+    );
+    let set = extract_window_set(harness.world()).expect("window set extraction");
+    let record = set.window(1).expect("window 1");
+    assert!(record.managed && !record.floating, "managed again");
+    let columns = current_columns(harness.world());
+    assert_eq!(columns.len(), 3, "it has a column again: {columns:?}");
+    assert!(columns.contains(&vec![1]));
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn test_layout_op_unstack_gives_a_stacked_window_its_own_column() {
+    use crate::commands::{Command, Direction, Operation};
+    use crate::types::windowset::LayoutOp;
+
+    let mut harness = settled(3);
+    for operation in [Operation::Focus(Direction::Nth(1)), Operation::Stack(true)] {
+        harness.world().write_message(Event::Command {
+            command: Command::Window(operation),
+        });
+        harness.advance(std::time::Duration::from_millis(500));
+    }
+    assert_eq!(
+        current_columns(harness.world()),
+        vec![vec![0, 1], vec![2]],
+        "set-up: windows 0 and 1 share a stack"
+    );
+
+    // Unstack the window that is *not* focused.
+    apply_layout_ops(&mut harness, vec![LayoutOp::Unstack(0)]);
+    let columns = current_columns(harness.world());
+    assert_eq!(columns.len(), 3, "three columns again: {columns:?}");
+    assert!(columns.iter().all(|column| column.len() == 1));
+}

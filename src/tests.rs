@@ -5,6 +5,7 @@ mod floating;
 mod focus_or_virtual;
 mod harness;
 mod interaction;
+mod lifecycle;
 mod memory;
 mod minimap;
 mod mocks;
