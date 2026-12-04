@@ -45,13 +45,9 @@ impl SessionRestore {
 
 pub(super) fn tick_restore_grace(
     time: Res<Time<Virtual>>,
-    mut session: Option<ResMut<SessionRestore>>,
+    mut session: ResMut<SessionRestore>,
     mut commands: Commands,
 ) {
-    let Some(session) = session.as_mut() else {
-        return;
-    };
-
     session.timer.tick(time.delta());
     if session.timer.is_finished() {
         info!("Session restore grace period ended");

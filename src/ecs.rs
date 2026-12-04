@@ -301,7 +301,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 .run_if(resource_exists::<LowPowerMode>)
                 .run_if(on_timer(LOW_POWER_MODE_CHECK)),
             systems::cleanup_on_exit,
-            restore::tick_restore_grace,
+            restore::tick_restore_grace.run_if(resource_exists::<restore::SessionRestore>),
             memory::remember_window_placements
                 .run_if(not(resource_exists::<Initializing>))
                 .run_if(on_timer(Duration::from_secs(1))),

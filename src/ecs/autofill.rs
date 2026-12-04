@@ -9,7 +9,7 @@
 use bevy::ecs::change_detection::DetectChanges;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::query::{Changed, Or};
+use bevy::ecs::query::{Changed, Or, With};
 use bevy::ecs::system::{Commands, Query, Res};
 use bevy::ecs::world::Ref;
 use bevy::prelude::Component;
@@ -93,7 +93,15 @@ pub(crate) fn plan_auto_fill(columns: &[FillColumn], target: i32) -> Vec<(Entity
 }
 
 /// Strips that changed, or moved to another display.
-type MovedOrChangedStrips<'w, 's> = Query<'w, 's, (), Or<(Changed<LayoutStrip>, Changed<ChildOf>)>>;
+type MovedOrChangedStrips<'w, 's> = Query<
+    'w,
+    's,
+    (),
+    (
+        With<LayoutStrip>,
+        Or<(Changed<LayoutStrip>, Changed<ChildOf>)>,
+    ),
+>;
 
 /// Whether a strip changed or moved display, a window's width intent changed,
 /// or the column choices or config did, since auto-fill last ran.

@@ -303,13 +303,7 @@ impl BlinkState {
             error!("Failed to serialize state: {e}");
             std::io::Error::other(e)
         })?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp_path = path.with_extension("json.tmp");
-        fs::write(&tmp_path, json)?;
-        fs::rename(tmp_path, path)?;
-        Ok(())
+        crate::util::write_atomic(path, &json)
     }
 
     pub fn load_from_file(path: &Path) -> Option<Self> {

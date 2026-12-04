@@ -9,7 +9,7 @@ use bevy::ecs::message::MessageReader;
 use bevy::ecs::observer::On;
 use bevy::ecs::query::{Added, Changed, Has, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
-use bevy::ecs::schedule::common_conditions::{not, resource_exists};
+use bevy::ecs::schedule::common_conditions::{not, on_message, resource_exists};
 use bevy::ecs::system::{Commands, Local, ParamSet, Populated, Query, Res, ResMut, Single};
 use bevy::ecs::world::World;
 use bevy::math::IRect;
@@ -129,7 +129,8 @@ impl Plugin for WorkspaceEventsPlugin {
                 crate::ecs::numbering::switch_numbered_workspace,
                 move_virtual_workspace_bind,
             )
-                .in_set(super::PreUpdateSet::Dispatch),
+                .in_set(super::PreUpdateSet::Dispatch)
+                .run_if(on_message::<Event>),
         );
         app.add_systems(
             PreUpdate,

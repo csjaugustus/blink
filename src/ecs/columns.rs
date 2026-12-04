@@ -87,12 +87,7 @@ impl ColumnChoices {
 
     fn save(&self, path: &Path) -> crate::errors::Result<()> {
         let data = serde_json::to_string_pretty(self)?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let temporary = path.with_extension("json.tmp");
-        std::fs::write(&temporary, data)?;
-        std::fs::rename(temporary, path)?;
+        crate::util::write_atomic(path, &data)?;
         Ok(())
     }
 }

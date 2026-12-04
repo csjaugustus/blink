@@ -155,13 +155,7 @@ impl ScriptStateStore {
             state: self.state.clone(),
         };
         let json = serde_json::to_string_pretty(&saved).map_err(std::io::Error::other)?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp_path = path.with_extension("json.tmp");
-        fs::write(&tmp_path, json)?;
-        fs::rename(tmp_path, path)?;
-        Ok(())
+        crate::util::write_atomic(path, &json)
     }
 
     #[must_use]

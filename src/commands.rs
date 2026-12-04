@@ -279,30 +279,35 @@ pub(crate) fn visible_floating_entities(
     workspace_id: WorkspaceId,
     display_bounds: IRect,
 ) -> Vec<Entity> {
+    // The ECS-only checks first: most workspaces have no floating window on
+    // screen, and then macOS need not be asked anything.
+    let candidates = windows
+        .iter()
+        .filter_map(|(_, entity)| {
+            let (window, _, Some(Unmanaged::Floating)) = windows.get_managed(entity)? else {
+                return None;
+            };
+            let frame = windows.frame(entity)?;
+            (!display_bounds.intersect(frame).is_empty()).then_some((entity, window))
+        })
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
     let workspace_window_ids: std::collections::HashSet<_> = window_manager
         .windows_in_workspace(workspace_id)
         .ok()
         .map(|ids| ids.into_iter().collect())
         .unwrap_or_default();
 
-    windows
-        .iter()
-        .filter_map(|(_, entity)| {
-            let (window, _, Some(Unmanaged::Floating)) = windows.get_managed(entity)? else {
-                return None;
-            };
-            if !workspace_window_ids.contains(&window.id()) {
-                return None;
-            }
-            // Asked of macOS, not of the Unmanaged marker, which a missed
-            // notification can leave stale: focusing a float in the Dock
-            // would bring it back up.
-            if window.is_minimized() {
-                return None;
-            }
-            let frame = windows.frame(entity)?;
-            (!display_bounds.intersect(frame).is_empty()).then_some(entity)
-        })
+    candidates
+        .into_iter()
+        // Asked of macOS, not of the Unmanaged marker, which a missed
+        // notification can leave stale: focusing a float in the Dock
+        // would bring it back up.
+        .filter(|(_, window)| workspace_window_ids.contains(&window.id()) && !window.is_minimized())
+        .map(|(entity, _)| entity)
         .collect()
 }
 
@@ -451,9 +456,6 @@ fn minimize_floats_under_strip(
     if focus_keys + pages == 0 || active_display.fullscreen().is_some() {
         return;
     }
-    let Some(front_to_back) = window_manager.windows_on_screen() else {
-        return;
-    };
 
     let strip = active_display.active_strip();
     let display_bounds = active_display.bounds();
@@ -467,6 +469,13 @@ fn minimize_floats_under_strip(
             Some((entity, window.id(), windows.frame(entity)?))
         })
         .collect::<Vec<_>>();
+    // No float to minimize: spare the window server's stacking order.
+    if floats.is_empty() {
+        return;
+    }
+    let Some(front_to_back) = window_manager.windows_on_screen() else {
+        return;
+    };
     let tiled = strip
         .all_windows()
         .into_iter()

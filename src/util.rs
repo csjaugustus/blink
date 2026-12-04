@@ -432,3 +432,20 @@ where
             .then(|| getter(screen))
     })
 }
+
+/// Writes `data` to `path` whole or not at all: into a temporary file beside
+/// it, flushed to disk, then renamed over it. A crash or power loss mid-save
+/// leaves the old file, never a torn or empty one.
+pub(crate) fn write_atomic(path: &Path, data: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut extension = path.extension().unwrap_or_default().to_os_string();
+    extension.push(".tmp");
+    let temporary = path.with_extension(extension);
+    let mut file = std::fs::File::create(&temporary)?;
+    file.write_all(data.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(temporary, path)
+}
