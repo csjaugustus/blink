@@ -626,10 +626,14 @@ impl InputHandler {
     }
 
     /// A key-down while point mode holds the keyboard. Point mode takes
-    /// plain keys and ⌘-Space; any other chord goes the usual way.
+    /// plain keys, and ⌘ with Space or one of its letters (a right click);
+    /// any other chord goes the usual way.
     fn handle_captured_key(&mut self, event: &CGEvent, keycode: i64, flags: CGEventFlags) -> bool {
         let modifiers = get_modifiers(flags);
-        let cmd = point_mode_cmd_space(keycode, modifiers);
+        let letter = u8::try_from(keycode).is_ok_and(|code| {
+            (self.config.point_mode_keys().cells.iter()).any(|(_, key)| *key == code)
+        });
+        let cmd = point_mode_cmd_key(keycode, letter, modifiers);
         if !cmd && !point_mode_takes(modifiers) {
             // A hotkey (⌃⌥-arrow and the like) runs as it would outside
             // point mode, which stays on; any other chord reaches the app.
@@ -923,10 +927,10 @@ fn point_mode_takes(modifiers: Modifiers) -> bool {
     !modifiers.intersects(Modifiers::CMD | Modifiers::CTRL | Modifiers::ALT)
 }
 
-/// Whether a key is ⌘-Space, with either ⌘ (and nothing but Shift
-/// besides): point mode's right click.
-fn point_mode_cmd_space(keycode: i64, modifiers: Modifiers) -> bool {
-    keycode == i64::from(KEYCODE_SPACE)
+/// Whether a key, Space or one of point mode's letters (`letter`), comes
+/// with either ⌘ (and nothing but Shift besides): point mode's right click.
+fn point_mode_cmd_key(keycode: i64, letter: bool, modifiers: Modifiers) -> bool {
+    (letter || keycode == i64::from(KEYCODE_SPACE))
         && modifiers.intersects(Modifiers::CMD)
         && !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT)
 }
@@ -1046,20 +1050,16 @@ mod tests {
     }
 
     #[test]
-    fn either_cmd_with_space_is_a_right_click() {
+    fn either_cmd_with_space_or_a_letter_is_a_right_click() {
         let space = i64::from(KEYCODE_SPACE);
-        assert!(point_mode_cmd_space(space, Modifiers::LCMD));
-        assert!(point_mode_cmd_space(space, Modifiers::RCMD));
-        assert!(point_mode_cmd_space(
-            space,
-            Modifiers::RCMD | Modifiers::LSHIFT
-        ));
-        assert!(!point_mode_cmd_space(space, Modifiers::empty()));
-        assert!(!point_mode_cmd_space(
-            space,
-            Modifiers::LCMD | Modifiers::LALT
-        ));
-        assert!(!point_mode_cmd_space(0, Modifiers::LCMD));
+        let takes = |keycode, letter, modifiers| point_mode_cmd_key(keycode, letter, modifiers);
+        assert!(takes(space, false, Modifiers::LCMD));
+        assert!(takes(space, false, Modifiers::RCMD));
+        assert!(takes(space, false, Modifiers::RCMD | Modifiers::LSHIFT));
+        assert!(takes(0, true, Modifiers::LCMD), "⌘ with a grid letter");
+        assert!(!takes(space, false, Modifiers::empty()));
+        assert!(!takes(space, false, Modifiers::LCMD | Modifiers::LALT));
+        assert!(!takes(0, false, Modifiers::LCMD), "⌘ with any other key");
     }
 
     #[test]

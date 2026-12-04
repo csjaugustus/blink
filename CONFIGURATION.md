@@ -281,6 +281,11 @@ A 2560 × 1400 display has 26 rows of 18 columns; a 1440 × 900 laptop, 18
 rows of 10. The grid is washed in turquoise, its labels white. Once the row's
 letter is typed, only that row shows, the rest of the display clear.
 
+`theme = "matrix"` draws it instead on a dark wash, in glowing terminal
+green; `"matrix_rain"` adds faint code falling behind the grid. The rain
+is played by Core Animation in the window server, so blink does no work
+while it falls.
+
 The second letter takes the pointer to the cell's middle and cuts the cell
 like the keyboard, a spot under each key of `rows`:
 
@@ -291,7 +296,8 @@ z x c v b n m , . /
 ```
 
 A third key clicks the middle of its spot and ends point mode: three keys
-reach anything, within about 14 × 16 points. Backspace backs out a step (from
+reach anything, within about 14 × 16 points. Hold ⌘ with the third key
+(either ⌘) to right-click it instead. Backspace backs out a step (from
 the cell to its row, from the row to nothing typed); Escape drops all of it.
 
 - The arrow keys move the pointer anywhere on the display. A tap moves it
@@ -307,8 +313,8 @@ the cell to its row, from the row to nothing typed); Escape drops all of it.
   again leaves it on.
 
 While point mode is on it takes every plain key (Shift aside), so nothing you
-type reaches the app underneath. Keys typed with ⌘, ⌃ or ⌥ held (but ⌘-Space)
-go the usual way and point mode stays on: ⌃⌥← still focuses the next window,
+type reaches the app underneath. Keys typed with ⌘, ⌃ or ⌥ held (but ⌘ with
+Space or one of the letters in `rows`) go the usual way and point mode stays on: ⌃⌥← still focuses the next window,
 and a chord blink has no binding for reaches the app. A tap only counts when nothing else happens in between, so Cmd-C,
 Cmd-click and Cmd-scroll never turn it on. The grid covers the display the
 pointer is on when point mode starts.
@@ -325,6 +331,7 @@ dim = 0.0                 # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
 grid_characters = "abcdefghijklmnopqrstuvwxyz"  # the grid's labels: row letter, column letter
 overlay = "grid"          # or "hints": what point mode shows
+theme = "turquoise"       # the grid's look: "turquoise", "matrix" or "matrix_rain"
 hint_characters = "asdfghjkl"  # the letters hint labels are made of
 ```
 

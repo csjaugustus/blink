@@ -120,6 +120,9 @@ objc2-core-foundation = { version = "0.3", features = ["CFRunLoop"] }
 objc2-core-graphics = "0.3"
 objc2-quartz-core = { version = "0.3", features = [
   "CALayer",
+  "CATextLayer",
+  "CAAnimation",
+  "CAMediaTiming",
   "objc2-core-foundation",
   "objc2-core-graphics",
 ] }

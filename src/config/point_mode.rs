@@ -41,6 +41,20 @@ pub enum PointOverlay {
     Grid,
 }
 
+/// How the grid looks.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "snake_case")]
+pub enum PointTheme {
+    /// A turquoise wash, white letters.
+    #[default]
+    Turquoise,
+    /// A dark wash, glowing terminal-green letters.
+    Matrix,
+    /// Matrix, with code falling behind the grid.
+    MatrixRain,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 pub struct PointModeOptions {
@@ -63,6 +77,9 @@ pub struct PointModeOptions {
     pub grid_characters: Option<String>,
     /// What point mode shows: `grid` or `hints`. Default: grid.
     pub overlay: Option<PointOverlay>,
+    /// How the grid looks: `turquoise`, `matrix` or `matrix_rain`. Default:
+    /// turquoise.
+    pub theme: Option<PointTheme>,
     /// The letters hint labels are made of, as Neru's `hint_characters`.
     /// Default: the home row, `asdfghjkl`.
     pub hint_characters: Option<String>,
@@ -91,6 +108,10 @@ impl PointModeOptions {
 
     pub fn overlay(&self) -> PointOverlay {
         self.overlay.unwrap_or_default()
+    }
+
+    pub fn theme(&self) -> PointTheme {
+        self.theme.unwrap_or_default()
     }
 
     pub fn hint_characters(&self) -> Vec<char> {
@@ -248,7 +269,7 @@ mod tests {
         // Parsed against the layout-independent keymap: the live one goes
         // through TIS, which aborts off the main thread.
         let inner = crate::config::InnerConfig::parse_config_with_virtual_keys(
-            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\ngrid_characters = \"asdf jkl\"\noverlay = \"hints\"\n",
+            "[point_mode]\ntrigger = \"rcmd\"\nnudge = 25\ntap_timeout_ms = 250\nshow_grid = false\ndim = 0.5\ngrid_characters = \"asdf jkl\"\noverlay = \"hints\"\ntheme = \"matrix_rain\"\n",
             &[],
         )
         .unwrap();
@@ -269,6 +290,7 @@ mod tests {
             "asdfjkl".chars().collect::<Vec<_>>()
         );
         assert_eq!(config.point_mode_overlay(), PointOverlay::Hints);
+        assert_eq!(config.point_mode_theme(), PointTheme::MatrixRain);
 
         let bare = crate::config::Config::try_from("").unwrap();
         assert_eq!(
@@ -280,6 +302,7 @@ mod tests {
         assert!(bare.point_mode_show_grid());
         assert_eq!(bare.point_mode_grid_characters().len(), 26);
         assert_eq!(bare.point_mode_overlay(), PointOverlay::Grid);
+        assert_eq!(bare.point_mode_theme(), PointTheme::Turquoise);
         assert_eq!(bare.point_mode_dim(), DEFAULT_DIM);
     }
 }

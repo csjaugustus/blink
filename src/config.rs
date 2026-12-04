@@ -1031,6 +1031,15 @@ impl Config {
         )
     }
 
+    /// How point mode's grid looks.
+    pub fn point_mode_theme(&self) -> point_mode::PointTheme {
+        self.inner()
+            .point_mode
+            .as_ref()
+            .map(point_mode::PointModeOptions::theme)
+            .unwrap_or_default()
+    }
+
     /// What point mode shows first.
     pub fn point_mode_overlay(&self) -> point_mode::PointOverlay {
         self.inner()

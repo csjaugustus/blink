@@ -25,21 +25,24 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBezierPath, NSFont, NSFontWeightSemibold, NSPanel, NSScreenSaverWindowLevel, NSView,
-    NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSBezierPath, NSFont, NSFontWeightSemibold, NSPanel, NSScreenSaverWindowLevel, NSShadow,
+    NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGDirectDisplayID;
 use objc2_foundation::{
-    NSAttributedString, NSDictionary, NSMutableAttributedString, NSPoint, NSRect, NSSize, NSString,
+    NSAttributedString, NSDictionary, NSMutableAttributedString, NSNumber, NSPoint, NSRect, NSSize,
+    NSString, ns_string,
 };
-use objc2_quartz_core::{CALayer, CATransaction};
+use objc2_quartz_core::{
+    CABasicAnimation, CACurrentMediaTime, CALayer, CAMediaTiming, CATextLayer, CATransaction,
+};
 use tracing::debug;
 
 use crate::commands::{Command, MouseMove};
 use crate::config::Config;
 use crate::config::point_mode::PointKeys;
-pub use crate::config::point_mode::PointOverlay;
+pub use crate::config::point_mode::{PointOverlay, PointTheme};
 use crate::ecs::ActiveDisplayMarker;
 use crate::ecs::FocusedMarker;
 use crate::ecs::focus::{LastPointer, StripMotion, WindowMotion, at_rest};
@@ -166,7 +169,11 @@ pub enum PointAction {
 pub(crate) fn action_for(keys: &PointKeys, keycode: u8, cmd: bool) -> PointAction {
     match keycode {
         KEYCODE_SPACE if cmd => return PointAction::RightClick,
-        _ if cmd => return PointAction::Ignore,
+        // ⌘ with a letter: the letter, its click a right click.
+        _ if cmd => {
+            return (keys.cells.iter().position(|(_, code)| *code == keycode))
+                .map_or(PointAction::Ignore, PointAction::Zone);
+        }
         KEYCODE_SPACE => return PointAction::Click,
         KEYCODE_ESCAPE => return PointAction::Exit,
         KEYCODE_BACKSPACE => return PointAction::Back,
@@ -224,6 +231,8 @@ pub struct ActivePoint {
     pub cell: Option<usize>,
     /// Whether the grid is drawn.
     pub show_grid: bool,
+    /// How the grid looks.
+    pub theme: PointTheme,
     /// How dark the display goes, from 0 to 1.
     pub dim: f64,
     /// The hint last jumped to, until the pointer moves off the spot.
@@ -627,8 +636,13 @@ pub(crate) fn drive_point_mode(
                                 window_manager.warp_mouse(at);
                                 last.warped(at);
                                 leave(&mut mode, &mut glide);
-                                debug!("point mode: grid click at {at}");
-                                window_manager.left_click(at);
+                                if *cmd {
+                                    debug!("point mode: grid right click at {at}");
+                                    window_manager.right_click(at);
+                                } else {
+                                    debug!("point mode: grid click at {at}");
+                                    window_manager.left_click(at);
+                                }
                             }
                             Some(GridStep::Row) | None => (),
                         }
@@ -771,6 +785,7 @@ fn start(
         frame: display.frame(),
         keys,
         show_grid: config.point_mode_show_grid(),
+        theme: config.point_mode_theme(),
         dim: config.point_mode_dim(),
         grid,
         cell: None,
@@ -806,18 +821,72 @@ fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
     crate::minimap::hex(rgb, alpha).CGColor()
 }
 
-/// The grid: its area washed flat in turquoise (lightly over the display or a
-/// row, more over a picked cell, whose spots are small), hairlines in
-/// half-white (the cut, and an outline round a typed row or a picked cell,
-/// all alike), and white SF Mono letters with nothing behind them.
-const GRID_WASH: u32 = 0x0008_91B2;
-const GRID_WASH_ALPHA: f64 = 0.3;
-const CELL_WASH_ALPHA: f64 = 0.55;
+/// How the grid looks: its area washed flat (lightly over the display or a
+/// row, more over a picked cell, whose spots are small), hairlines (the cut,
+/// and an outline round a typed row or a picked cell, all alike), and SF Mono
+/// letters with nothing behind them.
+struct GridLook {
+    wash: u32,
+    wash_alpha: f64,
+    cell_wash_alpha: f64,
+    line: (u32, f64),
+    text: u32,
+    /// The row's letter, once typed, in each of its labels.
+    typed: (u32, f64),
+    /// A glow round each letter, in this colour.
+    glow: Option<u32>,
+    /// Code falling behind the grid.
+    rain: bool,
+}
+
 const GRID_WHITE: u32 = 0x00FF_FFFF;
-const GRID_LINE_ALPHA: f64 = 0.5;
-/// The first layer's labels, and the row's letter once typed, faded.
+/// Terminal green, and a darker one.
+const MATRIX_GREEN: u32 = 0x0000_FF41;
+const MATRIX_DIM: u32 = 0x0000_B32C;
+
+static TURQUOISE: GridLook = GridLook {
+    wash: 0x0008_91B2,
+    wash_alpha: 0.3,
+    cell_wash_alpha: 0.55,
+    line: (GRID_WHITE, 0.5),
+    text: GRID_WHITE,
+    typed: (GRID_WHITE, 0.55),
+    glow: None,
+    rain: false,
+};
+
+static MATRIX: GridLook = GridLook {
+    wash: 0x0000_0000,
+    wash_alpha: 0.55,
+    cell_wash_alpha: 0.72,
+    line: (MATRIX_GREEN, 0.4),
+    text: MATRIX_GREEN,
+    typed: (MATRIX_DIM, 0.8),
+    glow: Some(MATRIX_GREEN),
+    rain: false,
+};
+
+static MATRIX_RAIN: GridLook = GridLook {
+    wash: 0x0000_0000,
+    wash_alpha: 0.6,
+    cell_wash_alpha: 0.78,
+    line: (MATRIX_GREEN, 0.4),
+    text: MATRIX_GREEN,
+    typed: (MATRIX_DIM, 0.8),
+    glow: Some(MATRIX_GREEN),
+    rain: true,
+};
+
+fn look(theme: PointTheme) -> &'static GridLook {
+    match theme {
+        PointTheme::Turquoise => &TURQUOISE,
+        PointTheme::Matrix => &MATRIX,
+        PointTheme::MatrixRain => &MATRIX_RAIN,
+    }
+}
+
+/// The first layer's labels.
 const GRID_LABEL_SIZE: f64 = 12.0;
-const GRID_TYPED_ALPHA: f64 = 0.55;
 
 /// A label's pill: its fill, and a hairline round it, as colour and
 /// opacity.
@@ -836,8 +905,10 @@ struct Label {
 }
 
 struct GridViewIvars {
-    /// The grid's area, washed flat in turquoise at this opacity.
-    wash: Option<(NSRect, f64)>,
+    /// The grid's area, washed flat in this colour and opacity.
+    wash: Option<(NSRect, u32, f64)>,
+    /// The hairlines' colour and opacity.
+    line: (u32, f64),
     /// The cut, and the outline round a typed row or a picked cell.
     lines: Vec<NSRect>,
     labels: Vec<Label>,
@@ -854,11 +925,11 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
             let ivars = self.ivars();
-            if let Some((area, alpha)) = ivars.wash {
-                hex(GRID_WASH, alpha).setFill();
+            if let Some((area, rgb, alpha)) = ivars.wash {
+                hex(rgb, alpha).setFill();
                 NSBezierPath::fillRect(area);
             }
-            hex(GRID_WHITE, GRID_LINE_ALPHA).setFill();
+            hex(ivars.line.0, ivars.line.1).setFill();
             for line in &ivars.lines {
                 NSBezierPath::fillRect(*line);
             }
@@ -901,13 +972,37 @@ impl GridView {
 }
 
 fn label(text: &str, rgb: u32, alpha: f64, size: f64) -> Retained<NSAttributedString> {
+    glowing(text, rgb, alpha, size, None)
+}
+
+/// `text` in SF Mono, with a glow round it in `glow`'s colour, if any.
+fn glowing(
+    text: &str,
+    rgb: u32,
+    alpha: f64,
+    size: f64,
+    glow: Option<u32>,
+) -> Retained<NSAttributedString> {
     let font = NSFont::monospacedSystemFontOfSize_weight(size, unsafe { NSFontWeightSemibold });
     let color = hex(rgb, alpha);
-    let keys = [
-        &*NSString::from_str("NSFont"),
-        &*NSString::from_str("NSColor"),
-    ];
-    let objects = [&*font as &AnyObject, &*color as &AnyObject];
+    let shadow = glow.map(|glow| {
+        let shadow = NSShadow::new();
+        shadow.setShadowBlurRadius(4.0);
+        shadow.setShadowOffset(NSSize::new(0.0, 0.0));
+        shadow.setShadowColor(Some(&hex(glow, 0.9)));
+        shadow
+    });
+    let (font_key, color_key, shadow_key) = (
+        NSString::from_str("NSFont"),
+        NSString::from_str("NSColor"),
+        NSString::from_str("NSShadow"),
+    );
+    let mut keys = vec![&*font_key, &*color_key];
+    let mut objects = vec![&*font as &AnyObject, &*color as &AnyObject];
+    if let Some(shadow) = &shadow {
+        keys.push(&*shadow_key);
+        objects.push(&**shadow as &AnyObject);
+    }
     let attributes = NSDictionary::from_slices(&keys, &objects);
     unsafe {
         msg_send![
@@ -946,16 +1041,28 @@ fn grid_lines(
     lines
 }
 
-/// The grid over `active`'s display, in a view of `size`. Before anything
-/// is typed: the whole display, cut by hairlines, each cell with its
-/// two-letter label. Once a row's letter is typed: that row alone, outlined,
-/// its letter faded in each label. Once a cell is picked: that cell alone,
-/// outlined and washed more strongly, cut like the keyboard, a key's letter
-/// in each spot.
-fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retained<GridView> {
-    let frame = active.frame;
-    // From screen coordinates (y down) to the view's (y up).
-    let local = |rect: IRect| {
+/// The part of `active`'s display the grid washes, and how strongly: the
+/// whole display before anything is typed, the typed row's band across it,
+/// or the picked cell.
+fn grid_wash(active: &ActivePoint) -> (IRect, f64) {
+    let (frame, grid, look) = (active.frame, &active.grid, look(active.theme));
+    if let Some(cell) = active.cell {
+        return (grid.cell(frame, cell), look.cell_wash_alpha);
+    }
+    let area = match active.typed.chars().next() {
+        Some(row) => {
+            let row = grid.letters.iter().position(|c| *c == row).unwrap_or(0);
+            let cell = grid.cell(frame, row * grid.cols);
+            IRect::new(frame.min.x, cell.min.y, frame.max.x, cell.max.y)
+        }
+        None => frame,
+    };
+    (area, look.wash_alpha)
+}
+
+/// From `frame`'s screen coordinates (y down) to a view's over it (y up).
+fn local_to(frame: IRect) -> impl Fn(IRect) -> NSRect {
+    move |rect: IRect| {
         NSRect::new(
             NSPoint::new(
                 f64::from(rect.min.x - frame.min.x),
@@ -963,84 +1070,164 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
             ),
             NSSize::new(f64::from(rect.width()), f64::from(rect.height())),
         )
-    };
-    let grid = &active.grid;
-    let (wash, lines, labels) = match active.cell {
-        None => {
-            // The typed row's band across the display, or the whole of it.
-            let (area, rows) = match active.typed.chars().next() {
-                Some(row) => {
-                    let row = grid.letters.iter().position(|c| *c == row).unwrap_or(0);
-                    let cell = grid.cell(frame, row * grid.cols);
-                    (
-                        IRect::new(frame.min.x, cell.min.y, frame.max.x, cell.max.y),
-                        1,
-                    )
-                }
-                None => (frame, grid.rows),
-            };
-            let typed = active.typed.len();
-            let labels = (0..grid.len())
-                .filter_map(|index| {
-                    let text = grid.label(index);
-                    text.starts_with(&active.typed).then(|| Label {
-                        text: grid_text(&text, typed),
-                        cell: local(grid.cell(frame, index)),
-                        pill: None,
-                    })
+    }
+}
+
+/// The grid over `active`'s display, in a view of `size`. Before anything
+/// is typed: the whole display, cut by hairlines, each cell with its
+/// two-letter label. Once a row's letter is typed: that row alone, outlined,
+/// its letter faded in each label. Once a cell is picked: that cell alone,
+/// outlined and washed more strongly, cut like the keyboard, a key's letter
+/// in each spot. With rain, the wash is the rain view's, under this one.
+fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retained<GridView> {
+    let frame = active.frame;
+    let local = local_to(frame);
+    let (grid, look) = (&active.grid, look(active.theme));
+    let (area, alpha) = grid_wash(active);
+    let whole = local(area);
+    let (mut lines, labels): (Vec<NSRect>, Vec<Label>) = if active.cell.is_none() {
+        let rows = if active.typed.is_empty() {
+            grid.rows
+        } else {
+            1
+        };
+        let typed = active.typed.len();
+        let labels = (0..grid.len())
+            .filter_map(|index| {
+                let text = grid.label(index);
+                text.starts_with(&active.typed).then(|| Label {
+                    text: grid_text(&text, typed, look),
+                    cell: local(grid.cell(frame, index)),
+                    pill: None,
                 })
-                .collect();
-            let mut lines = grid_lines(area, rows, grid.cols, &local);
-            // A row stands alone: outlined, as a picked cell is.
-            if !active.typed.is_empty() {
-                lines.extend(outline(local(area)));
-            }
-            ((local(area), GRID_WASH_ALPHA), lines, labels)
-        }
-        Some(cell) => {
-            let area = grid.cell(frame, cell);
-            let keys = &active.keys;
-            let labels = keys
-                .cells
-                .iter()
-                .enumerate()
-                .filter_map(|(index, (key, _))| {
-                    let spot = cell_rect(area, keys.rows(), keys.cols, index);
-                    label_size(spot).map(|size| Label {
-                        text: label(&key.to_ascii_uppercase().to_string(), GRID_WHITE, 1.0, size),
-                        cell: local(spot),
-                        pill: None,
-                    })
+            })
+            .collect();
+        (grid_lines(area, rows, grid.cols, &local), labels)
+    } else {
+        let keys = &active.keys;
+        let labels = keys
+            .cells
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (key, _))| {
+                let spot = cell_rect(area, keys.rows(), keys.cols, index);
+                label_size(spot).map(|size| Label {
+                    text: glowing(
+                        &key.to_ascii_uppercase().to_string(),
+                        look.text,
+                        1.0,
+                        size,
+                        look.glow,
+                    ),
+                    cell: local(spot),
+                    pill: None,
                 })
-                .collect();
-            let whole = local(area);
-            let mut lines = grid_lines(area, keys.rows(), keys.cols, &local);
-            lines.extend(outline(whole));
-            ((whole, CELL_WASH_ALPHA), lines, labels)
-        }
+            })
+            .collect();
+        (grid_lines(area, keys.rows(), keys.cols, &local), labels)
     };
+    // A row or a cell stands alone: outlined.
+    if !active.typed.is_empty() || active.cell.is_some() {
+        lines.extend(outline(whole));
+    }
     GridView::new(
         mtm,
         NSRect::new(NSPoint::new(0.0, 0.0), size),
         GridViewIvars {
-            wash: Some(wash),
+            wash: (!look.rain).then_some((whole, look.wash, alpha)),
+            line: look.line,
             lines,
             labels,
         },
     )
 }
 
-/// A grid label: its first `typed` letters faded, the rest white.
-fn grid_text(text: &str, typed: usize) -> Retained<NSAttributedString> {
+/// A grid label: its first `typed` letters faded, the rest in full.
+fn grid_text(text: &str, typed: usize, look: &GridLook) -> Retained<NSAttributedString> {
     let text = text.to_ascii_uppercase();
     let (head, tail) = text.split_at(typed.min(text.len()));
     let whole = NSMutableAttributedString::new();
-    for (part, alpha) in [(head, GRID_TYPED_ALPHA), (tail, 1.0)] {
+    for (part, (rgb, alpha)) in [(head, look.typed), (tail, (look.text, 1.0))] {
         if !part.is_empty() {
-            whole.appendAttributedString(&label(part, GRID_WHITE, alpha, GRID_LABEL_SIZE));
+            whole.appendAttributedString(&glowing(part, rgb, alpha, GRID_LABEL_SIZE, look.glow));
         }
     }
     Retained::into_super(whole)
+}
+
+/// The rain's glyphs, and how they are set: columns of them falling down
+/// the grid's area, over its wash.
+const RAIN_GLYPHS: &str = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789";
+const RAIN_SIZE: f64 = 11.0;
+const RAIN_LINE: f64 = 13.5;
+const RAIN_COLUMN: f64 = 13.0;
+
+/// The rain over `area` (in the view's coordinates), washed in `wash`.
+/// Each column is a text layer sliding down on a repeating Core Animation,
+/// which the window server plays: once built, nothing in blink is redrawn
+/// or recomputed while it falls.
+fn rain_view(
+    mtm: MainThreadMarker,
+    area: NSRect,
+    wash: (u32, f64),
+    scale: f64,
+) -> Retained<NSView> {
+    let view = NSView::initWithFrame(NSView::alloc(mtm), area);
+    view.setWantsLayer(true);
+    let Some(root) = view.layer() else {
+        return view;
+    };
+    root.setMasksToBounds(true);
+    root.setBackgroundColor(Some(&cg_color(wash.0, wash.1)));
+    let glyphs: Vec<char> = RAIN_GLYPHS.chars().collect();
+    // A different fall each time it comes up.
+    let mut seed = CACurrentMediaTime().to_bits() | 1;
+    let mut next = move |below: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).unwrap_or(0) % below.max(1)
+    };
+    let (width, height) = (area.size.width, area.size.height);
+    let mut x = 2.0;
+    while x < width {
+        let count = 4 + next(12);
+        let text: Vec<String> = (0..count)
+            .map(|_| glyphs[next(glyphs.len())].to_string())
+            .collect();
+        let alpha = 0.12 + f64::from(u32::try_from(next(20)).unwrap_or(0)) / 100.0;
+        let string = label(&text.join("\n"), MATRIX_GREEN, alpha, RAIN_SIZE);
+        let column = f64::from(u32::try_from(count).unwrap_or(4)) * RAIN_LINE;
+        let layer = CATextLayer::new();
+        // Just above the top, falling to just below the bottom.
+        layer.setFrame(CGRect::new(
+            CGPoint::new(x, height),
+            CGSize::new(RAIN_COLUMN, column),
+        ));
+        layer.setContentsScale(scale);
+        let string: &AnyObject = &string;
+        unsafe { layer.setString(Some(string)) };
+        let fall = height + column;
+        let pace = 50.0 + f64::from(u32::try_from(next(110)).unwrap_or(0));
+        let duration = fall / pace;
+        let animation =
+            CABasicAnimation::animationWithKeyPath(Some(ns_string!("transform.translation.y")));
+        let (from, to) = (NSNumber::new_f64(0.0), NSNumber::new_f64(-fall));
+        let (from, to): (&AnyObject, &AnyObject) = (&from, &to);
+        unsafe {
+            animation.setFromValue(Some(from));
+            animation.setToValue(Some(to));
+        }
+        animation.setDuration(duration);
+        animation.setRepeatCount(f32::INFINITY);
+        // Mid-fall from the start.
+        let into = f64::from(u32::try_from(next(1000)).unwrap_or(0)) / 1000.0;
+        animation.setTimeOffset(duration * into);
+        layer.addAnimation_forKey(&animation, Some(ns_string!("rain")));
+        root.addSublayer(&layer);
+        x += RAIN_COLUMN + f64::from(u32::try_from(next(6)).unwrap_or(0));
+    }
+    view
 }
 
 /// Hairlines round `whole`, inside it.
@@ -1147,6 +1334,7 @@ fn hints_view(
         NSRect::new(NSPoint::new(0.0, 0.0), size),
         GridViewIvars {
             wash: None,
+            line: (GRID_WHITE, 0.0),
             lines: Vec::new(),
             labels,
         },
@@ -1159,7 +1347,7 @@ pub struct PointIndicatorManager {
     panel: Option<Retained<NSPanel>>,
     /// The grid drawn now, swapped for a new one when a letter lights up or
     /// goes out.
-    grid: Option<Retained<GridView>>,
+    grid: Option<Retained<NSView>>,
     /// What is shown, if anything.
     shown: Option<ActivePoint>,
 }
@@ -1237,13 +1425,33 @@ impl PointIndicatorManager {
         if let Some(old) = self.grid.take() {
             old.removeFromSuperview();
         }
-        let view = match (&active.overlay, &active.hints) {
+        let view: Option<Retained<NSView>> = match (&active.overlay, &active.hints) {
             (PointOverlay::Hints, HintTargets::Ready(hints)) => {
-                Some(hints_view(mtm, active, hints, size))
+                Some(Retained::into_super(hints_view(mtm, active, hints, size)))
             }
             // Still reading them: nothing, for the moment it takes.
             (PointOverlay::Hints, _) => None,
-            (PointOverlay::Grid, _) => active.show_grid.then(|| grid_view(mtm, active, size)),
+            (PointOverlay::Grid, _) if !active.show_grid => None,
+            (PointOverlay::Grid, _) => {
+                let grid = Retained::into_super(grid_view(mtm, active, size));
+                let look = look(active.theme);
+                if look.rain {
+                    // The rain under the grid, the two in one view.
+                    let (area, alpha) = grid_wash(active);
+                    let scale =
+                        (self.panel.as_ref()).map_or(2.0, |panel| panel.backingScaleFactor());
+                    let both = NSView::initWithFrame(
+                        NSView::alloc(mtm),
+                        NSRect::new(NSPoint::new(0.0, 0.0), size),
+                    );
+                    let area = local_to(active.frame)(area);
+                    both.addSubview(&rain_view(mtm, area, (look.wash, alpha), scale));
+                    both.addSubview(&grid);
+                    Some(both)
+                } else {
+                    Some(grid)
+                }
+            }
         };
         if let Some(view) = view
             && let Some(container) = self.panel.as_ref().and_then(|panel| panel.contentView())
@@ -1449,13 +1657,13 @@ mod tests {
     }
 
     #[test]
-    fn cmd_space_right_clicks_and_other_cmd_keys_do_nothing() {
+    fn cmd_space_right_clicks_cmd_letters_are_letters_and_other_cmd_keys_do_nothing() {
         let keys = keys();
         assert_eq!(
             action_for(&keys, KEYCODE_SPACE, true),
             PointAction::RightClick
         );
-        assert_eq!(action_for(&keys, 3, true), PointAction::Ignore);
+        assert_eq!(action_for(&keys, 3, true), PointAction::Zone(3));
         assert_eq!(action_for(&keys, KEYCODE_LEFT, true), PointAction::Ignore);
     }
 }

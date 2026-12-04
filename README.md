@@ -46,13 +46,15 @@ need one window always there? pin it, it hold one column at left, rest of strip 
 
 hand on keyboard, no want touch mouse? tap left ⌘ alone
 
-grid: screen cut in many box, each box have two letter. first letter = row, second = column. type two letter, pointer go middle of that box, box cut like keyboard (q to p, a to ;, z to /). press one more key, click that spot. three key, click anything. backspace = go back out. arrow key move pointer anywhere, hold arrow go faster
+grid: screen cut in many box, each box have two letter. first letter = row, second = column. type two letter, pointer go middle of that box, box cut like keyboard (q to p, a to ;, z to /). press one more key, click that spot (hold ⌘ with it = right click). three key, click anything. backspace = go back out. arrow key move pointer anywhere, hold arrow go faster
 
 space = click, ⌘ space = right click, esc = done
 
 want label on every button and link of window instead? `overlay = "hints"`, type label, pointer go there (window with no label get grid by itself)
 
 no want see grid? `show_grid = false`, nothing drawn, keys still work
+
+want hacker look? `theme = "matrix"` (green on dark) or `theme = "matrix_rain"` (with code falling)
 
 ## strip map
 

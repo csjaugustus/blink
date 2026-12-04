@@ -485,6 +485,24 @@ fn the_third_key_clicks_its_spot_of_the_cell() {
         .run(commands);
 }
 
+#[test]
+fn cmd_with_the_third_key_right_clicks_its_spot() {
+    let spot = spot_of(cell_of(test_display(), "cd"), 'p');
+    let Event::PointKey { keycode, .. } = letter('p') else {
+        unreachable!()
+    };
+    let commands = vec![start(), letter('c'), letter('d'), press_cmd(keycode)];
+
+    TestHarness::new()
+        .with_windows(1)
+        .on_iteration(3, move |world, state| {
+            assert!(!active(world), "the click ends point mode");
+            assert_eq!(state.right_clicks(), vec![spot.center()]);
+            assert_eq!(state.clicks(), vec![], "never a left click");
+        })
+        .run(commands);
+}
+
 /// The key that types `letter`.
 fn letter(letter: char) -> Event {
     let (_, code) = keys()
