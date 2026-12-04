@@ -1315,6 +1315,19 @@ impl Default for Config {
     }
 }
 
+impl Config {
+    /// `input` parsed with the layout-independent keymap: the live one goes
+    /// through TIS, which aborts off the main thread, where tests run.
+    #[cfg(test)]
+    pub(crate) fn for_test(input: &str) -> Result<Self> {
+        Ok(Config {
+            inner: Arc::new(ArcSwap::from_pointee(
+                InnerConfig::parse_config_with_virtual_keys(input, &[])?,
+            )),
+        })
+    }
+}
+
 impl TryFrom<&str> for Config {
     type Error = crate::errors::Error;
 

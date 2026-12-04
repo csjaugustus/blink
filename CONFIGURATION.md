@@ -262,10 +262,9 @@ opacity_night = -0.25
 ## Point mode (`[point_mode]`)
 
 Point and click without the mouse. Tap left ⌘ on its own and point mode turns
-on: a soft turquoise glow lines the display's edges, and one of two overlays
-shows. Tab switches between them.
+on, showing the grid (below), or hints with `overlay = "hints"`.
 
-**Hints** (the default): a small label under each clickable thing in the
+**Hints**: a small label under each clickable thing in the
 focused window (buttons, links, fields, tabs, menu items, rows), read off the
 window's accessibility tree, as Neru does. Type a label to jump the pointer to
 its element; it lights up. Labels are made of `hint_characters` (the home row by
@@ -275,7 +274,7 @@ of what is typed so far. A window with nothing to label (a game, a canvas)
 shows the grid instead. Moving focus to another window while hints show
 (⌃⌥-arrow, say) brings up that window's hints once it is in place.
 
-**Grid**: a two-letter grid, as in Mouseless. The display is cut into cells
+**Grid** (the default): a two-letter grid, as in Mouseless. The display is cut into cells
 of at least 140 × 48 points, each labelled with two letters: the first picks
 its row, the second its column (`a` to `z` by default, `grid_characters`).
 A 2560 × 1400 display has 26 rows of 18 columns; a 1440 × 900 laptop, 18
@@ -320,11 +319,11 @@ Everything is optional; these are the defaults:
 trigger = "lcmd"          # or "rcmd", or "none" to use a binding instead
 tap_timeout_ms = 300      # release within this long for it to count as a tap
 rows = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"]  # the keys point mode listens to, and a grid cell's spots
-show_grid = true          # false: no lines or letters, just the edge glow
+show_grid = true          # false: nothing drawn, the keys still work
 dim = 0.0                 # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
 grid_characters = "abcdefghijklmnopqrstuvwxyz"  # the grid's labels: row letter, column letter
-overlay = "grid"          # or "hints": which shows first
+overlay = "grid"          # or "hints": what point mode shows
 hint_characters = "asdfghjkl"  # the letters hint labels are made of
 ```
 

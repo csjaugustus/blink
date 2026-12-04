@@ -28,7 +28,7 @@ pub enum PointTrigger {
     None,
 }
 
-/// What point mode shows first; Tab switches to the other.
+/// What point mode shows.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "snake_case")]
@@ -61,7 +61,7 @@ pub struct PointModeOptions {
     /// The letters the grid's two-letter labels are made of: the first
     /// letter picks a row, the second a column. Default: `a` to `z`.
     pub grid_characters: Option<String>,
-    /// What shows first: `grid` or `hints`. Default: grid.
+    /// What point mode shows: `grid` or `hints`. Default: grid.
     pub overlay: Option<PointOverlay>,
     /// The letters hint labels are made of, as Neru's `hint_characters`.
     /// Default: the home row, `asdfghjkl`.

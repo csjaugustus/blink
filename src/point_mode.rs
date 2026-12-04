@@ -6,8 +6,8 @@
 //! cut like the keyboard (`qwertyuiop / asdfghjkl; / zxcvbnm,./`), and a
 //! third key clicks its spot. Backspace backs out a step. The arrow keys
 //! move the pointer anywhere on the display, Space left-clicks and leaves,
-//! ⌘-Space (either ⌘) right-clicks and leaves, Tab switches between hints
-//! and the grid, and Escape backs out of a label, or leaves.
+//! ⌘-Space (either ⌘) right-clicks and leaves, and Escape backs out of a
+//! label, or leaves.
 //!
 //! The event tap hands point mode every key while it is on
 //! ([`crate::platform::input::set_point_capture`]); this module holds the
@@ -52,7 +52,6 @@ use crate::platform::input::set_point_capture;
 
 const KEYCODE_SPACE: u8 = 0x31;
 const KEYCODE_ESCAPE: u8 = 0x35;
-const KEYCODE_TAB: u8 = 0x30;
 const KEYCODE_BACKSPACE: u8 = 0x33;
 const KEYCODE_LEFT: u8 = 0x7B;
 const KEYCODE_RIGHT: u8 = 0x7C;
@@ -159,8 +158,6 @@ pub enum PointAction {
     Exit,
     /// Widen the grid back by one step.
     Back,
-    /// Switch between hints and the grid.
-    Switch,
     /// Not one of point mode's keys; swallowed all the same.
     Ignore,
 }
@@ -172,7 +169,6 @@ pub(crate) fn action_for(keys: &PointKeys, keycode: u8, cmd: bool) -> PointActio
         _ if cmd => return PointAction::Ignore,
         KEYCODE_SPACE => return PointAction::Click,
         KEYCODE_ESCAPE => return PointAction::Exit,
-        KEYCODE_TAB => return PointAction::Switch,
         KEYCODE_BACKSPACE => return PointAction::Back,
         _ => (),
     }
@@ -384,21 +380,6 @@ impl HintSource<'_, '_> {
         } else {
             active.hints = HintTargets::Unavailable;
             active.overlay = PointOverlay::Grid;
-        }
-    }
-}
-
-/// Switches `active` to the other overlay, reading hints afresh when it
-/// switches to them.
-fn switch_overlay(active: &mut ActivePoint, source: &mut HintSource) {
-    active.cell = None;
-    active.typed.clear();
-    active.lit = None;
-    match active.overlay {
-        PointOverlay::Hints => active.overlay = PointOverlay::Grid,
-        PointOverlay::Grid => {
-            active.overlay = PointOverlay::Hints;
-            source.request(active);
         }
     }
 }
@@ -705,11 +686,6 @@ pub(crate) fn drive_point_mode(
                         }
                         set_point_capture(true);
                     }
-                    PointAction::Switch => {
-                        if let Some(active) = mode.active.as_mut() {
-                            switch_overlay(active, &mut source);
-                        }
-                    }
                     PointAction::Exit => leave(&mut mode, &mut glide),
                     PointAction::Ignore => (),
                 }
@@ -825,14 +801,6 @@ pub(crate) fn update_point_indicator(
 
 /// The dim's colour, if `dim` is set above 0.
 const DIM_COLOR: u32 = 0x0000_0000;
-/// Turquoise: the edge glow, and the letter just jumped to.
-const ACCENT_COLOR: u32 = 0x0030_D5C8;
-/// The glow round the display's edges that says point mode is on: how far
-/// in it fades out, and how bright it is at the edge.
-const GLOW_RADIUS: f64 = 22.0;
-const GLOW_OPACITY: f32 = 0.6;
-/// Matches the rounded corners of a Mac's screen.
-const GLOW_CORNER_RADIUS: f64 = 12.0;
 
 fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
     crate::minimap::hex(rgb, alpha).CGColor()
@@ -1164,8 +1132,7 @@ fn hints_view(
     )
 }
 
-/// Owns the panel that draws the edge glow and the grid (and the dim, if
-/// any).
+/// Owns the panel that draws the grid or the hints (and the dim, if any).
 pub struct PointIndicatorManager {
     mtm: MainThreadMarker,
     panel: Option<Retained<NSPanel>>,
@@ -1253,7 +1220,7 @@ impl PointIndicatorManager {
             (PointOverlay::Hints, HintTargets::Ready(hints)) => {
                 Some(hints_view(mtm, active, hints, size))
             }
-            // Still reading them: the glow alone, for the moment it takes.
+            // Still reading them: nothing, for the moment it takes.
             (PointOverlay::Hints, _) => None,
             (PointOverlay::Grid, _) => active.show_grid.then(|| grid_view(mtm, active, size)),
         };
@@ -1278,43 +1245,19 @@ impl PointIndicatorManager {
     }
 }
 
-/// The glow round the edges of a display of `size`, over a dim if
-/// `dim_level` is above 0.
+/// The dim over a display of `size`, if `dim_level` is above 0.
 fn backdrop_view(mtm: MainThreadMarker, size: NSSize, dim_level: f64) -> Option<Retained<NSView>> {
+    if dim_level <= 0.0 {
+        return None;
+    }
     let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size.width, size.height));
     let view = NSView::initWithFrame(NSView::alloc(mtm), bounds);
     view.setWantsLayer(true);
-    let root = view.layer()?;
-    if dim_level > 0.0 {
-        let dim = CALayer::layer();
-        dim.setFrame(bounds);
-        dim.setBackgroundColor(Some(&cg_color(DIM_COLOR, dim_level)));
-        root.addSublayer(&dim);
-    }
-    root.addSublayer(&edge_glow(bounds));
+    let dim = CALayer::layer();
+    dim.setFrame(bounds);
+    dim.setBackgroundColor(Some(&cg_color(DIM_COLOR, dim_level)));
+    view.layer()?.addSublayer(&dim);
     Some(view)
-}
-
-/// A glow that fades in from `bounds`' edges: the shadow of a thick ring
-/// that sits just outside them, so only the shadow's inner half shows.
-fn edge_glow(bounds: CGRect) -> Retained<CALayer> {
-    let band = GLOW_RADIUS * 2.0;
-    let ring = CALayer::layer();
-    ring.setFrame(CGRect::new(
-        CGPoint::new(-band, -band),
-        CGSize::new(
-            bounds.size.width + 2.0 * band,
-            bounds.size.height + 2.0 * band,
-        ),
-    ));
-    ring.setBorderWidth(band);
-    ring.setCornerRadius(band + GLOW_CORNER_RADIUS);
-    ring.setBorderColor(Some(&cg_color(ACCENT_COLOR, 1.0)));
-    ring.setShadowColor(Some(&cg_color(ACCENT_COLOR, 1.0)));
-    ring.setShadowOpacity(GLOW_OPACITY);
-    ring.setShadowRadius(GLOW_RADIUS);
-    ring.setShadowOffset(CGSize::new(0.0, 0.0));
-    ring
 }
 
 #[cfg(test)]
