@@ -19,7 +19,7 @@ use tracing::{Level, debug, error, info, instrument, trace, warn};
 use super::{
     ActiveDisplayMarker, BProcess, FloatRuleRecheck, FocusedMarker, FreshMarker,
     MissionControlActive, PreviousManagedStrip, RetryFrontSwitch, SpawnWindowTrigger,
-    StrayFocusEvent, SystemTheme, Timeout, Unmanaged,
+    StrayFocusEvent, SystemTheme, TiledByHand, Timeout, Unmanaged,
 };
 use crate::config::Config;
 use crate::ecs::autofill::WidthIntent;
@@ -1415,6 +1415,54 @@ pub(super) fn recheck_float_rules(
             entity_commands.try_remove::<Unmanaged>();
         }
         done(&mut commands);
+    }
+}
+
+/// Tiled windows that just gained focus and were not tiled by hand.
+type NewlyFocusedTiled<'w, 's> = Populated<
+    'w,
+    's,
+    (Entity, &'static Window, &'static ChildOf),
+    (
+        Added<FocusedMarker>,
+        Without<Unmanaged>,
+        Without<TiledByHand>,
+    ),
+>;
+
+/// Floats a tiled window that a rule floats, when it gains focus.
+///
+/// Rules are otherwise asked only when a window spawns, and some windows slip
+/// past that: an app may finish building a window (e.g. disable its
+/// full-screen button) after macOS first reports it, and settings windows are
+/// often only hidden on close, so reopening one is not a new window. Focus is
+/// the next moment a user sees such a window, so the rules are asked again
+/// then. A window tiled by hand ([`TiledByHand`]) is left alone.
+pub(super) fn float_focused_by_rule(
+    focused: NewlyFocusedTiled,
+    workspaces: Query<&LayoutStrip>,
+    apps: Query<&Application>,
+    config: Res<Config>,
+    mut commands: Commands,
+) {
+    for (entity, window, child) in focused {
+        if workspaces.iter().any(|strip| strip.tabbed(entity)) {
+            continue;
+        }
+        let Ok(app) = apps.get(child.parent()) else {
+            continue;
+        };
+        if !WindowProperties::new(app, window, &config).floating() {
+            continue;
+        }
+        debug!(
+            "window {} now matches a floating rule, floating it",
+            window.id()
+        );
+        if let Ok(mut entity_commands) = commands.get_entity(entity) {
+            mark_floating(window, &mut entity_commands);
+        }
+        watch_float_rule(window, entity, &mut commands);
     }
 }
 

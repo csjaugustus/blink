@@ -1092,6 +1092,82 @@ fn hand_tiled_utility_window_is_not_rechecked() {
         .run(vec![tick(), tick(), tick()]);
 }
 
+/// A tiled window that a rule floats by the time it next gains focus floats
+/// then: e.g. a settings window built with its full-screen button enabled and
+/// disabled a moment later, or one its app only hides on close and shows again.
+#[test]
+fn tiled_window_floats_on_focus_once_a_rule_matches() {
+    TestHarness::new()
+        .with_config(utility_rule_config())
+        .with_windows(2)
+        .on_iteration(0, |_world, state| state.focus_window(0))
+        .on_iteration(1, |world, state| {
+            crate::assert_focused!(world, 0);
+            assert_eq!(
+                floating_rule_state(world, 1),
+                (false, true),
+                "spawned with a full-screen button, it tiles"
+            );
+            state.update_window(1, |window| window.fullscreenable = false);
+            state.focus_window(1);
+        })
+        .on_iteration(3, |world, _state| {
+            crate::assert_focused!(world, 1);
+            assert_eq!(
+                floating_rule_state(world, 1),
+                (true, false),
+                "focused without one, it floats"
+            );
+            assert_eq!(
+                floating_rule_state(world, 0),
+                (false, true),
+                "its neighbour stays tiled"
+            );
+        })
+        .run(vec![tick(), tick(), tick(), tick()]);
+}
+
+/// A window the user tiled by hand out of floating stays tiled on focus, even
+/// though its rule still floats it.
+#[test]
+fn hand_tiled_window_stays_tiled_on_focus() {
+    let manage = Event::Command {
+        command: Command::Window(Operation::Manage),
+    };
+    let commands = vec![tick(), tick(), manage, tick(), tick(), tick()];
+
+    TestHarness::new()
+        .with_config(utility_rule_config())
+        .with_windows(2)
+        .with_window(1, |window| window.fullscreenable = false)
+        .on_iteration(0, |world, state| {
+            assert_eq!(floating_rule_state(world, 1), (true, false));
+            state.focus_window(1);
+        })
+        .on_iteration(1, |world, _state| crate::assert_focused!(world, 1))
+        .on_iteration(3, |world, state| {
+            assert_eq!(
+                floating_rule_state(world, 1),
+                (false, true),
+                "the toggle tiles it"
+            );
+            state.focus_window(0);
+        })
+        .on_iteration(4, |world, state| {
+            crate::assert_focused!(world, 0);
+            state.focus_window(1);
+        })
+        .on_iteration(5, |world, _state| {
+            crate::assert_focused!(world, 1);
+            assert_eq!(
+                floating_rule_state(world, 1),
+                (false, true),
+                "tiled by hand, it stays tiled"
+            );
+        })
+        .run(commands);
+}
+
 /// Regression test: during startup (`Initializing`), `apply_window_defaults` and
 /// `apply_window_positions` must classify floating windows as `Unmanaged::Floating`
 /// *before* `finish_setup` populates the workspace strip and selects the initial

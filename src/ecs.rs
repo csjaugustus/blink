@@ -262,6 +262,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
             systems::auto_discover_unmanaged_focused_windows,
             systems::retry_front_switch,
             triggers::recheck_float_rules,
+            triggers::float_focused_by_rule.run_if(not(resource_exists::<Initializing>)),
         )
             .in_set(UpdateSet::Events),
     );
@@ -632,6 +633,12 @@ impl Timeout {
         });
     }
 }
+
+/// Marks a window the user tiled by hand out of floating, so
+/// [`triggers::float_focused_by_rule`] does not float it again on its next
+/// focus.
+#[derive(Component)]
+pub struct TiledByHand;
 
 /// Re-checks the window rule that floated a window on spawn because its
 /// full-screen button read as disabled. Chromium apps disable that button on a

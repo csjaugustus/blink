@@ -29,8 +29,8 @@ use crate::ecs::scroll::{PageFocusRequest, PageGestureState, PageInFlight};
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, DockPosition, FocusedMarker,
     FullWidthMarker, ManualStripOffset, NativeFullscreenMarker, PinnedWidth, Position, RaiseWindow,
-    RepositionMarker, SelectedVirtualMarker, SendMessageTrigger, SpawnCommandsExt, Timeout,
-    Unmanaged,
+    RepositionMarker, SelectedVirtualMarker, SendMessageTrigger, SpawnCommandsExt, TiledByHand,
+    Timeout, Unmanaged,
 };
 use crate::events::Event;
 use crate::manager::{Application, Display, Origin, Size, Window, WindowManager, origin_from};
@@ -1380,9 +1380,13 @@ fn manage_window(
     let was_unmanaged = unmanaged.is_some();
     if let Ok(mut entity_commands) = commands.get_entity(entity) {
         if was_unmanaged {
-            entity_commands.try_remove::<Unmanaged>();
+            entity_commands
+                .try_remove::<Unmanaged>()
+                .try_insert(TiledByHand);
         } else {
-            entity_commands.try_insert(Unmanaged::Floating);
+            entity_commands
+                .try_remove::<TiledByHand>()
+                .try_insert(Unmanaged::Floating);
         }
     }
 
