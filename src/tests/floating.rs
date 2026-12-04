@@ -246,3 +246,41 @@ floating = true
         .on_iteration(1, |world, _state| assert_floating(world, 2))
         .run(vec![tick(), tick()]);
 }
+
+/// Toggling the floating layer focuses the tier it brings up: a raise alone
+/// cannot lift a window over another app's.
+#[test]
+fn toggling_the_floating_layer_focuses_the_tier_it_brings_up() {
+    fn focused_floats(world: &mut World) -> bool {
+        let mut focused = world.query_filtered::<Entity, With<FocusedMarker>>();
+        let focused = focused.single(world).expect("a focused window");
+        matches!(world.get::<Unmanaged>(focused), Some(Unmanaged::Floating))
+    }
+    let toggle = || Event::Command {
+        command: Command::Window(Operation::ToggleFloatingLayer),
+    };
+    let commands = vec![
+        Event::MenuOpened { window_id: 0 },
+        focus(Direction::Nth(1)),
+        Event::Command {
+            command: Command::Window(Operation::Manage),
+        },
+        // The floats come up (focus already on one).
+        toggle(),
+        // The tiled windows come back up, and focus with them.
+        toggle(),
+        // And the floats again.
+        toggle(),
+    ];
+    TestHarness::new()
+        .with_windows(3)
+        .on_iteration(2, |world, _state| assert_floating(world, 1))
+        .on_iteration(3, |world, _state| assert!(focused_floats(world)))
+        .on_iteration(4, |world, _state| {
+            assert!(!focused_floats(world), "focus is back on a tiled window");
+        })
+        .on_iteration(5, |world, _state| {
+            assert!(focused_floats(world), "focus is on the floating window");
+        })
+        .run(commands);
+}

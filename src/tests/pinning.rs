@@ -860,3 +860,37 @@ fn closing_a_background_window_leaves_focus_alone() {
     close(&mut harness, 4);
     assert_focused!(harness.world(), 2);
 }
+
+#[test]
+fn full_width_leaves_the_pinned_window_a_column() {
+    let (mut harness, pinned) = pinned_in_columns(3, true);
+    step(&mut harness, Operation::FullWidth);
+    assert_eq!(
+        frame(harness.world(), pinned).width(),
+        TEST_DISPLAY_WIDTH / 3
+    );
+    let entity = crate::tests::find_window_entity(pinned, harness.world());
+    assert!(
+        harness
+            .world()
+            .get::<crate::ecs::FullWidthMarker>(entity)
+            .is_none(),
+        "the pin is never full width"
+    );
+    assert!(pin_inset(harness.world()).is_some(), "still pinned");
+}
+
+#[test]
+fn reset_widths_beside_a_pin_sizes_columns_to_what_the_pin_leaves() {
+    // Without auto-fill nothing corrects a wrong width afterwards.
+    let (mut harness, _) = pinned_first(3, 3, false);
+    step(&mut harness, Operation::Focus(Direction::East));
+    step(&mut harness, Operation::FullWidth);
+    step(&mut harness, Operation::ResetWidths);
+    // Two windows share the two columns the pin leaves.
+    let width = focused_width(harness.world());
+    assert!(
+        (width - TEST_DISPLAY_WIDTH / 3).abs() <= 1,
+        "a column beside the pin, got {width}"
+    );
+}

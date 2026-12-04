@@ -4,7 +4,7 @@ use bevy::app::{PostUpdate, PreUpdate};
 use bevy::ecs::entity::{Entity, EntityHashSet};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::message::{MessageReader, MessageWriter};
-use bevy::ecs::query::{Has, With, Without};
+use bevy::ecs::query::{Has, Or, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs as _;
 use bevy::ecs::schedule::common_conditions::{on_message, resource_changed};
 use bevy::ecs::system::{Commands, Query, Res, ResMut, Single, SystemParam};
@@ -802,9 +802,12 @@ fn command_toggle_floating_layer(
             }
         })
         .unwrap_or_else(|| {
-            let layer = FloatingLayer::new(workspace_id);
+            // A workspace without one yet has its tiled tier in front, as a
+            // new one starts: this first toggle brings the floats up.
+            let mut layer = FloatingLayer::new(workspace_id);
+            layer.flip();
             commands.spawn((layer, ChildOf(active_display.entity())));
-            false
+            layer.front
         });
 
     let visible_floats =
@@ -840,6 +843,11 @@ fn command_toggle_floating_layer(
             entity,
             with_strip: true,
         });
+    }
+    // Raised last and focused: a raise alone cannot lift a window over
+    // another app's front window, so the target's app is made frontmost.
+    if let Some(entity) = target {
+        commands.focus_entity(entity, true);
     }
 
     debug!("floating layer -> front: {floating_front}");
@@ -1317,6 +1325,11 @@ fn full_width_window(
     let Some((_, entity)) = windows.focused() else {
         return;
     };
+    // The pinned window stays a column wide, as resizing it does.
+    if active_display.active_strip().is_pinned(entity) {
+        commands.flash_notice("Can't resize while a window is pinned".to_owned());
+        return;
+    }
 
     let viewport = active_display.actual_bounds(&config);
 
@@ -1590,12 +1603,21 @@ fn to_next_display(
     }
 }
 
+/// The strips the Spaces show, not their hidden virtual rows: those share
+/// the Space's id.
+type ShownStrips<'w, 's> = Query<
+    'w,
+    's,
+    (&'static LayoutStrip, Entity),
+    Or<(With<SelectedVirtualMarker>, With<ActiveWorkspaceMarker>)>,
+>;
+
 /// Moves the mouse pointer to the next available display.
 #[instrument(level = Level::DEBUG, skip_all)]
 fn mouse_to_next_display(
     mut messages: MessageReader<Event>,
     windows: Windows,
-    layout_strips: Query<(&LayoutStrip, Entity)>,
+    layout_strips: ShownStrips,
     displays: Query<&Display>,
     window_manager: Res<WindowManager>,
     mut commands: Commands,
@@ -1634,13 +1656,9 @@ fn mouse_to_next_display(
         .all_windows()
         .iter()
         .filter_map(|entity| windows.frame(*entity).zip(Some(*entity)))
-        .max_by(|left, right| {
-            if visible_width(left.0) < visible_width(right.0) {
-                std::cmp::Ordering::Less
-            } else {
-                std::cmp::Ordering::Greater
-            }
-        })
+        // Only a window actually on that display's screen.
+        .filter(|(frame, _)| visible_width(*frame) > 0)
+        .max_by_key(|(frame, _)| visible_width(*frame))
     else {
         debug!("no suitable windows on the other display to move the mouse.");
         window_manager.warp_mouse(other.bounds().center());
@@ -1782,23 +1800,30 @@ fn strip_columns_and_widths(
         .display()
         .edge_bounds(active_display.dock(), &config)
         .width();
-    let viewport_width = active_display.actual_bounds(&config).width();
     let screen = active_display.display().screen();
     let columns = choices.count(active_display.active_strip(), &screen, &config);
     let strip = active_display.active_strip();
+    // A pinned window takes a column's slice, as auto-fill reckons it, and the
+    // viewport is what it leaves.
+    let pin_width = strip.pinned().map_or(0, |_| {
+        crate::util::round_px(f64::from(display_width) / f64::from(columns.max(1)))
+    });
+    let viewport_width = display_width - pin_width;
     let width = fill_width(
         strip.columns().count(),
         columns,
         display_width,
         viewport_width,
-        0,
+        pin_width,
     );
-    // A pixel or two short of the viewport still reads as full width.
+    // A pixel or two short of the display still reads as full width. Not of
+    // the viewport: beside a pin that can be a single column, and a window
+    // that wide is an ordinary column (see `infer_intent`).
     let is_full_width = |entity| {
         windows.full_width(entity).is_some()
             || windows
                 .size(entity)
-                .is_some_and(|size| size.x >= viewport_width - 2)
+                .is_some_and(|size| size.x >= display_width - TOLERANCE)
     };
 
     let is_too_wide = |entity| {

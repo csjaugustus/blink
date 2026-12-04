@@ -1349,6 +1349,18 @@ enum OneOrMore {
 }
 
 impl OneOrMore {
+    /// Drops the bindings whose key did not resolve to a keycode, and says
+    /// whether any are left.
+    fn retain_resolved(&mut self) -> bool {
+        match self {
+            OneOrMore::Single(one) => one.resolved,
+            OneOrMore::Multiple(many) => {
+                many.retain(|binding| binding.resolved);
+                !many.is_empty()
+            }
+        }
+    }
+
     fn all(&self) -> &[Keybinding] {
         match self {
             OneOrMore::Single(one) => std::slice::from_ref(one),
@@ -1453,12 +1465,22 @@ impl InnerConfig {
 
                 if let Some(code) = keycode_for_key_name(&binding.key, virtual_keys) {
                     binding.code = code;
+                    binding.resolved = true;
                     info!("bind: {binding:?}");
                 } else {
-                    error!("{}: invalid key '{}'", function_name!(), &binding.key);
+                    error!(
+                        "{}: invalid key '{}', binding ignored",
+                        function_name!(),
+                        &binding.key
+                    );
                 }
             }
         }
+        // A key that did not resolve is no binding: left in, its code 0 is
+        // the A key, which it would then take over.
+        config
+            .bindings
+            .retain(|_, bindings| bindings.retain_resolved());
 
         // Resolve passthrough keybinding strings into (keycode, modifiers) pairs.
         if let Some(windows) = &mut config.windows {
@@ -1648,6 +1670,8 @@ pub struct Keybinding {
     pub code: u8,
     pub modifiers: Modifiers,
     pub command: Command,
+    /// Whether `key` named a key on the keyboard, and `code` is its code.
+    resolved: bool,
 }
 
 impl<'de> Deserialize<'de> for Keybinding {
@@ -1683,6 +1707,7 @@ impl<'de> Deserialize<'de> for Keybinding {
             code: 0,
             modifiers,
             command: Command::Quit,
+            resolved: false,
         })
     }
 }
@@ -3267,4 +3292,43 @@ fn gesture_page_distance_rejects_nonpositive_and_nonfinite_values() {
             "accepted {value}"
         );
     }
+}
+
+#[test]
+fn a_binding_whose_key_is_no_key_is_dropped_not_bound_to_a() {
+    let input = r#"
+[options]
+
+[bindings]
+quit = "alt-a"
+window_manage = "alt-notakey"
+window_stack = ["alt-alsonotakey", "alt-s"]
+"#;
+    let virtual_keys = test_virtual_keymap();
+    let config = Config {
+        inner: Arc::new(ArcSwap::from_pointee(
+            InnerConfig::parse_config_with_virtual_keys(input, &virtual_keys).unwrap(),
+        )),
+    };
+    let code =
+        |name: &str| keycode_for_key_name(name, &virtual_keys).expect("a key in the test keymap");
+    // `alt-a` is still quit, not taken over by the typo'd binding.
+    assert!(matches!(
+        config.find_keybind(code("a"), Modifiers::ALT),
+        Some(Command::Quit)
+    ));
+    // The good binding beside a bad one in a list is kept.
+    assert!(matches!(
+        config.find_keybind(code("s"), Modifiers::ALT),
+        Some(Command::Window(Operation::Stack(_)))
+    ));
+    // Nothing is bound to A's code but quit.
+    assert!(
+        config
+            .inner()
+            .bindings
+            .values()
+            .flat_map(OneOrMore::all)
+            .all(|binding| binding.code != 0 || matches!(binding.command, Command::Quit))
+    );
 }
