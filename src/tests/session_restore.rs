@@ -973,3 +973,70 @@ fn compaction_waits_until_startup_restore_has_finished() {
         })
         .run((0..6).map(|_| Event::MenuOpened { window_id: 0 }).collect());
 }
+
+/// The row a display other than the active one shows is restored on its
+/// screen, not parked in the corner until that display is focused.
+#[test]
+fn a_restored_row_on_the_other_display_stays_on_its_screen() {
+    let mut harness = TestHarness::new();
+    let ext_bounds = IRect::new(0, -EXT_DISPLAY_HEIGHT, EXT_DISPLAY_WIDTH, 0);
+    harness
+        .mock_state
+        .add_display(EXT_DISPLAY_ID, ext_bounds, vec![EXT_WORKSPACE_ID]);
+
+    let size = Size::new(TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT);
+    let origin = Origin::new(0, -TEST_WINDOW_WIDTH);
+    harness.mock_state.spawn_window(
+        TEST_PROCESS_ID,
+        EXT_WORKSPACE_ID,
+        300,
+        IRect::from_corners(origin, origin + size),
+    );
+
+    harness.world().insert_resource(BlinkState {
+        version: 2,
+        timestamp: 123_456_789,
+        active_display_id: Some(TEST_DISPLAY_ID),
+        displays: vec![
+            saved_display(TEST_DISPLAY_ID, true),
+            saved_display(EXT_DISPLAY_ID, false),
+        ],
+        workspaces: vec![SavedWorkspace {
+            workspace_id: EXT_WORKSPACE_ID,
+            display_id: Some(EXT_DISPLAY_ID),
+            active_virtual_index: Some(0),
+            strips: vec![SavedStrip {
+                virtual_index: 0,
+                columns: vec![SavedColumn::Single(saved_window(300))],
+            }],
+        }],
+    });
+
+    let commands = vec![
+        Event::MenuOpened { window_id: 100 },
+        Event::Command {
+            command: Command::PrintState,
+        },
+    ];
+
+    harness
+        .on_iteration(1, move |world, _state| {
+            let rows = workspace_rows_state(world, EXT_WORKSPACE_ID);
+            let (_, position, _, selected, previous) = rows
+                .iter()
+                .find(|(index, ..)| *index == 0)
+                .copied()
+                .expect("the restored row");
+            assert!(selected, "it is the row its display shows");
+            let mut displays = world.query::<&Display>();
+            let display_min = displays
+                .iter(world)
+                .find(|display| display.id() == EXT_DISPLAY_ID)
+                .expect("the other display")
+                .bounds()
+                .min;
+            assert_eq!(position, display_min, "on its display's screen");
+            assert_eq!(previous, None, "not parked to come back later");
+        })
+        .run(commands);
+}

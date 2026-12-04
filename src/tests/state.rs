@@ -29,6 +29,7 @@ type StateExtractionState<'w, 's> = SystemState<(
             Option<&'static ChildOf>,
             &'static LayoutStrip,
             Has<ActiveWorkspaceMarker>,
+            Has<crate::ecs::SelectedVirtualMarker>,
         ),
     >,
     Query<'w, 's, (&'static Display, Entity, Has<ActiveDisplayMarker>)>,
@@ -1052,4 +1053,49 @@ fn test_set_frame_places_a_floating_window() {
         Some(placed),
         "and sitting exactly where it was put"
     );
+}
+
+/// Every Space's shown virtual row is saved, not only the active Space's: a
+/// display that is not the active one comes back on the row it showed.
+#[test]
+fn the_row_each_space_shows_is_saved_not_only_the_active_ones() {
+    use crate::tests::harness::TestHarness;
+    use crate::tests::{EXT_DISPLAY_HEIGHT, EXT_DISPLAY_ID, EXT_DISPLAY_WIDTH, EXT_WORKSPACE_ID};
+
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.mock_state.add_display(
+        EXT_DISPLAY_ID,
+        IRect::new(0, -EXT_DISPLAY_HEIGHT, EXT_DISPLAY_WIDTH, 0),
+        vec![EXT_WORKSPACE_ID],
+    );
+    harness.advance(std::time::Duration::from_millis(200));
+
+    // The other display shows its second row.
+    let world = harness.world();
+    let mut strips = world.query::<(Entity, &LayoutStrip, &ChildOf)>();
+    let (ext_strip, display) = strips
+        .iter(world)
+        .find(|(_, strip, _)| strip.id() == EXT_WORKSPACE_ID)
+        .map(|(entity, _, child_of)| (entity, child_of.parent()))
+        .expect("the other display's workspace");
+    world
+        .entity_mut(ext_strip)
+        .remove::<SelectedVirtualMarker>();
+    world.spawn((
+        LayoutStrip::new(EXT_WORKSPACE_ID, 1),
+        ChildOf(display),
+        SelectedVirtualMarker,
+    ));
+
+    let mut system_state: StateExtractionState<'_, '_> = SystemState::new(world);
+    let (workspaces, displays, windows, apps) =
+        system_state.get(world).expect("failed to get world state");
+    let state = BlinkState::extract(&workspaces, &displays, &windows, &apps);
+
+    let ext = state
+        .workspaces
+        .iter()
+        .find(|workspace| workspace.workspace_id == EXT_WORKSPACE_ID)
+        .expect("the other display's workspace is saved");
+    assert_eq!(ext.active_virtual_index, Some(1));
 }

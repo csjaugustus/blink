@@ -162,10 +162,23 @@ impl SavedWindow {
     }
 }
 
+/// The strips a save reads: where each is, what it holds, and whether it is
+/// the active one or the one its Space shows.
+pub type SavedStrips<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static ChildOf>,
+        &'static LayoutStrip,
+        Has<ActiveWorkspaceMarker>,
+        Has<SelectedVirtualMarker>,
+    ),
+>;
+
 impl BlinkState {
     #[allow(clippy::too_many_lines)]
     pub fn extract(
-        workspaces: &Query<(Option<&ChildOf>, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+        workspaces: &SavedStrips,
         displays: &Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
         windows: &Windows,
         apps: &Query<&Application>,
@@ -183,7 +196,7 @@ impl BlinkState {
             display_workspace_ids.insert(entity, Vec::new());
         }
 
-        for (child, strip, active_workspace) in workspaces {
+        for (child, strip, active_workspace, selected) in workspaces {
             let display_entity = child.map(ChildOf::parent);
             let display_id =
                 display_entity.and_then(|entity| display_entity_ids.get(&entity).copied());
@@ -258,7 +271,9 @@ impl BlinkState {
             if workspace.display_id.is_none() {
                 workspace.display_id = display_id;
             }
-            if active_workspace {
+            // The row each Space shows, not only the active one's: every
+            // display and Space comes back on the row it was on.
+            if active_workspace || (selected && workspace.active_virtual_index.is_none()) {
                 workspace.active_virtual_index = Some(strip.virtual_index);
             }
             workspace.strips.push(SavedStrip {
@@ -795,7 +810,7 @@ fn now_timestamp() -> u64 {
 }
 
 pub fn periodic_state_save(
-    workspaces: Query<(Option<&ChildOf>, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    workspaces: SavedStrips,
     displays: Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
     windows: Windows,
     apps: Query<&Application>,
@@ -811,7 +826,7 @@ pub fn periodic_state_save(
 
 pub fn cleanup_on_exit(
     mut exit_events: MessageReader<AppExit>,
-    workspaces: Query<(Option<&ChildOf>, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    workspaces: SavedStrips,
     displays: Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
     windows: Windows,
     apps: Query<&Application>,

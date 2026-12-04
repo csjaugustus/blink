@@ -22,7 +22,7 @@ use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Position, RestoreWindowState,
     SelectedVirtualMarker, SpawnCommandsExt, Unmanaged, WindowProperties,
 };
-use crate::manager::{Application, Display, Window};
+use crate::manager::{Application, Display, Window, WindowManager};
 use crate::platform::{Pid, WinID, WorkspaceId};
 
 #[derive(Debug, Resource)]
@@ -398,7 +398,7 @@ pub(crate) fn matches_startup_restore_state(
     saved_windows_in_state(state).any(|saved| saved.hard_match(window.id(), pid, &bundle_id))
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
 pub(super) fn restore_window_state(
     _: On<RestoreWindowState>,
@@ -412,6 +412,7 @@ pub(super) fn restore_window_state(
     apps: Query<&Application>,
     session: Option<Res<SessionRestore>>,
     restoration: Option<Res<BlinkState>>,
+    window_manager: Res<WindowManager>,
     mut ctx: WindowCtx,
 ) {
     let restoration = if let Some(session) = session.as_deref() {
@@ -531,7 +532,14 @@ pub(super) fn restore_window_state(
             .get(&planned.workspace_id)
             .is_some_and(|active| *active == planned.virtual_index);
         let is_global_active = is_active && active_workspace_ids.contains(&planned.workspace_id);
-        let origin = if is_global_active {
+        // The row a display other than the active one shows right now is on
+        // screen there, not parked until that display is focused.
+        let is_shown = is_active
+            && (is_global_active
+                || window_manager
+                    .active_display_space(display.id())
+                    .is_ok_and(|space| space == planned.workspace_id));
+        let origin = if is_shown {
             display.bounds().min
         } else {
             display.bounds().max - PARKED_STRIP_SLIVER
@@ -566,7 +574,7 @@ pub(super) fn restore_window_state(
 
         if is_global_active {
             spawned.insert(RestoredActivation);
-        } else {
+        } else if !is_shown {
             if !is_active {
                 spawned.remove::<SelectedVirtualMarker>();
             }
