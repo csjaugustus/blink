@@ -24,10 +24,10 @@ use objc2_foundation::{
 use tracing::{debug, trace};
 
 use crate::config::Config;
-use crate::ecs::MouseHeldMarker;
 use crate::ecs::numbering::WorkspaceCatalog;
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::workspace::{DropOnWorkspaceTrigger, DropTarget};
+use crate::ecs::{MouseHeldMarker, SystemTheme};
 use crate::events::{Event, InputEvent};
 use crate::manager::{Origin, WindowManager, origin_from};
 use crate::minimap::hex;
@@ -41,13 +41,19 @@ const WINDOW_MOVED: i32 = 3;
 /// Gap between the bar and the top of the usable screen area: the minimap's
 /// gap from the bottom.
 const TOP_MARGIN: i32 = 24;
-/// The slots sit inside the bar's pill as the minimap's marker does inside
-/// its capsule: inset the same on every side, so the curves share a centre.
-/// The bar is the minimap's size: a 64-point pill around 48-point markers.
-const PANEL_PADDING: i32 = 8;
-const SLOT_WIDTH: i32 = 54;
-const SLOT_HEIGHT: i32 = 48;
-const SLOT_GAP: i32 = 6;
+/// The slots are cards inside the bar's panel, as the minimap's columns are:
+/// the bar is the minimap's height, a 70-point panel around 52-point cards.
+const PANEL_PADDING: i32 = 9;
+const PANEL_RADIUS: f64 = 16.0;
+const SLOT_WIDTH: i32 = 56;
+const SLOT_HEIGHT: i32 = 52;
+const SLOT_GAP: i32 = 8;
+const SLOT_RADIUS: f64 = 10.0;
+/// The border of the slot dragged from, and of the one under the pointer.
+const ACCENT_LINE: f64 = 2.0;
+/// The accent's fill on the slot under the pointer: near solid, the drop's
+/// one clear signal.
+const HOVER_FILL_ALPHA: f64 = 0.85;
 /// Room at the left of a display's slots for its screen icon.
 const ICON_WIDTH: i32 = 30;
 const ICON_SIZE: f64 = 20.0;
@@ -57,10 +63,11 @@ const GROUP_GAP: i32 = 16;
 const HIT_BELOW: i32 = 16;
 /// ... and this far above it, over the menu bar.
 const HIT_ABOVE: i32 = 60;
-const LABEL_FONT_SIZE: f64 = 16.0;
-/// Strength of what stands for nothing yet: an empty workspace's number and
-/// the screen icons. The minimap's dimmed alpha.
-const DIM_ALPHA: f64 = 0.42;
+const LABEL_FONT_SIZE: f64 = 15.0;
+/// Strength of a workspace's number, and of what stands for nothing yet: an
+/// empty workspace's number and the screen icons. The minimap's label alphas.
+const LABEL_ALPHA: f64 = 0.9;
+const DIM_ALPHA: f64 = 0.45;
 
 /// One slot on the bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -375,12 +382,20 @@ pub(crate) fn track_pane_drag(
 }
 
 /// Shows the bar while a window is dragged, and takes it down after.
-pub(crate) fn update_drop_bar(drag: Res<PaneDrag>, manager: Option<NonSendMut<DropBarManager>>) {
+pub(crate) fn update_drop_bar(
+    drag: Res<PaneDrag>,
+    config: Res<Config>,
+    theme: Option<Res<SystemTheme>>,
+    manager: Option<NonSendMut<DropBarManager>>,
+) {
     let Some(mut manager) = manager else {
         return;
     };
     match drag.bar() {
-        Some(bar) => manager.show(bar),
+        Some(bar) => manager.show(
+            bar,
+            config.border_color(theme.is_some_and(|theme| theme.is_dark)),
+        ),
         None => manager.hide(),
     }
 }
@@ -405,6 +420,8 @@ struct DropBarViewIvars {
     icons: Vec<ScreenIcon>,
     /// Between one display's slots and the next.
     dividers: Vec<f64>,
+    /// The focus border's colour.
+    accent: (f64, f64, f64),
 }
 
 define_class!(
@@ -421,7 +438,7 @@ define_class!(
             let scale = self.window().map_or(2.0, |window| window.backingScaleFactor());
             let hairline = 1.0 / scale.max(1.0);
 
-            // The minimap's capsule, around the slots.
+            // The minimap's panel, around the slots.
             let margin = crate::minimap::HUD_SHADOW_MARGIN;
             let bounds = self.bounds();
             let bar = NSRect::new(
@@ -431,9 +448,10 @@ define_class!(
                     bounds.size.height - 2.0 * margin,
                 ),
             );
-            crate::minimap::draw_hud_pill(bar, bar.size.height / 2.0, hairline);
+            crate::minimap::draw_hud_panel(bar, PANEL_RADIUS, hairline);
 
-            hex(crate::minimap::HUD_HAIRLINE, 1.0).setFill();
+            let white = |alpha| hex(crate::minimap::HUD_TEXT, alpha);
+            white(crate::minimap::HUD_EDGE_ALPHA).setFill();
             for &x in &ivars.dividers {
                 NSBezierPath::fillRect(NSRect::new(
                     NSPoint::new(x - hairline / 2.0, margin + f64::from(PANEL_PADDING) + 10.0),
@@ -444,36 +462,29 @@ define_class!(
                 draw_screen_icon(icon);
             }
 
-            let white = |alpha| hex(0x00FF_FFFF, alpha);
+            let accent = |alpha| crate::minimap::rgb(ivars.accent, alpha);
             for slot in &ivars.slots {
-                // Hovered, the slot lights up solid, the drop's one clear
-                // signal. Otherwise a workspace with windows reads as the
-                // minimap's marker, and an empty one as just its edge; the
-                // one dragged from has a brighter edge.
-                let (fill, border) = if slot.hovered {
-                    (hex(crate::minimap::HUD_TEXT, 0.92), None)
+                // Under the pointer, the slot fills with the accent. The one
+                // dragged from is the minimap's focused card; the rest are its
+                // cards, an empty workspace's only an edge.
+                let (fill, border, line) = if slot.hovered {
+                    (accent(HOVER_FILL_ALPHA), accent(1.0), ACCENT_LINE)
+                } else if slot.active {
+                    (
+                        accent(crate::minimap::ACCENT_FILL_ALPHA),
+                        accent(1.0),
+                        ACCENT_LINE,
+                    )
                 } else if slot.occupied {
-                    (white(0.10), Some(white(if slot.active { 0.45 } else { 0.16 })))
+                    (
+                        white(crate::minimap::CARD_FILL_ALPHA),
+                        white(crate::minimap::CARD_EDGE_ALPHA),
+                        hairline,
+                    )
                 } else {
-                    (white(0.0), Some(white(if slot.active { 0.45 } else { 0.16 })))
+                    (white(0.0), white(crate::minimap::CARD_EDGE_ALPHA), hairline)
                 };
-                let inset = hairline / 2.0;
-                let rect = NSRect::new(
-                    NSPoint::new(slot.rect.origin.x + inset, slot.rect.origin.y + inset),
-                    NSSize::new(
-                        slot.rect.size.width - hairline,
-                        slot.rect.size.height - hairline,
-                    ),
-                );
-                let radius = rect.size.height / 2.0;
-                let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
-                fill.setFill();
-                path.fill();
-                if let Some(border) = border {
-                    border.setStroke();
-                    path.setLineWidth(hairline);
-                    path.stroke();
-                }
+                crate::minimap::draw_card(slot.rect, SLOT_RADIUS, &fill, &border, line);
 
                 let Some(label) = &slot.label else {
                     continue;
@@ -496,20 +507,20 @@ impl DropBarView {
     }
 }
 
-/// A slot's workspace number: dark on the hovered slot, light on the rest,
-/// dimmed on an empty one.
+/// A slot's workspace number: white, solid on the hovered slot and dimmed
+/// on an empty one.
 fn slot_label(number: u32, hovered: bool, occupied: bool) -> Retained<NSAttributedString> {
     let font = NSFont::monospacedDigitSystemFontOfSize_weight(LABEL_FONT_SIZE, unsafe {
         NSFontWeightSemibold
     });
-    let color = if hovered {
-        hex(crate::minimap::HUD_FILL, 1.0)
+    let alpha = if hovered {
+        1.0
+    } else if occupied {
+        LABEL_ALPHA
     } else {
-        hex(
-            crate::minimap::HUD_TEXT,
-            if occupied { 1.0 } else { DIM_ALPHA },
-        )
+        DIM_ALPHA
     };
+    let color = hex(crate::minimap::HUD_TEXT, alpha);
     let keys = [
         &*NSString::from_str("NSFont"),
         &*NSString::from_str("NSColor"),
@@ -570,8 +581,9 @@ fn draw_screen_icon(icon: &ScreenIcon) {
 pub struct DropBarManager {
     mtm: MainThreadMarker,
     panel: Option<Retained<NSPanel>>,
-    /// What is drawn, so an unchanged bar is not redrawn.
-    shown: Option<DropBar>,
+    /// What is drawn, and in what accent, so an unchanged bar is not
+    /// redrawn.
+    shown: Option<(DropBar, [u64; 3])>,
 }
 
 impl DropBarManager {
@@ -583,8 +595,13 @@ impl DropBarManager {
         }
     }
 
-    fn show(&mut self, bar: &DropBar) {
-        if self.shown.as_ref() == Some(bar) {
+    fn show(&mut self, bar: &DropBar, accent: (f64, f64, f64)) {
+        let accent_bits = [accent.0.to_bits(), accent.1.to_bits(), accent.2.to_bits()];
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|(shown, bits)| shown == bar && *bits == accent_bits)
+        {
             return;
         }
         let frame = bar.geometry.frame;
@@ -650,6 +667,7 @@ impl DropBarManager {
                 slots,
                 icons,
                 dividers,
+                accent,
             },
         );
         let panel = self
@@ -659,25 +677,10 @@ impl DropBarManager {
         // would land.
         panel.setIgnoresMouseEvents(true);
         panel.setAlphaValue(CGFloat::from(1.0));
-        // The bar's frost, under its drawing: the panel less the room for
-        // the bar's shadow, rounded as the bar is.
-        let margin = crate::minimap::HUD_SHADOW_MARGIN;
-        let container = NSView::initWithFrame(
-            NSView::alloc(self.mtm),
-            NSRect::new(NSPoint::new(0.0, 0.0), size),
-        );
-        let frost = crate::minimap::frost_view(self.mtm);
-        let bar_rect = NSRect::new(
-            NSPoint::new(margin, margin),
-            NSSize::new(size.width - 2.0 * margin, size.height - 2.0 * margin),
-        );
-        crate::minimap::place_frost(&frost, bar_rect, bar_rect.size.height / 2.0);
-        container.addSubview(&frost);
-        container.addSubview(&view);
-        panel.setContentView(Some(&container));
+        panel.setContentView(Some(&view));
         panel.setFrame_display(panel_frame, true);
         panel.orderFront(None::<&AnyObject>);
-        self.shown = Some(bar.clone());
+        self.shown = Some((bar.clone(), accent_bits));
     }
 
     fn hide(&mut self) {

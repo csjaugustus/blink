@@ -1,4 +1,4 @@
-//! The strip minimap: a capsule of app icons along the bottom of the screen,
+//! The strip minimap: a panel of app-icon cards along the bottom of the screen,
 //! one per column of the current workspace, labelled with its number. Moving
 //! around the strip, or stepping up or down to another workspace, shows the
 //! workspace you are on. It comes up briefly while navigating
@@ -25,8 +25,7 @@ use objc2_app_kit::{
     NSAffineTransformNSAppKitAdditions, NSBackingStoreType, NSBezierPath, NSColor,
     NSCompositingOperation, NSEvent, NSFloatingWindowLevel, NSFont, NSFontWeightSemibold,
     NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSPanel, NSRunningApplication,
-    NSShadow, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWindingRule, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSShadow, NSView, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     NSAffineTransform, NSArray, NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString,
@@ -37,47 +36,52 @@ use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, DockPosition, FocusedMarker, Position,
-    RepositionMarker, Scrolling,
+    RepositionMarker, Scrolling, SystemTheme,
 };
 use crate::events::{Event, EventSender};
 use crate::manager::{Display, Window};
 use crate::motion::Animated;
 use crate::platform::Pid;
 
-/// Height of one workspace's row: the capsule's height with a single row.
-const ROW_HEIGHT: f64 = 64.0;
+/// Height of one workspace's row: the panel's height with a single row.
+const ROW_HEIGHT: f64 = 70.0;
 /// Gap between the minimap and the bottom of the usable screen area.
 pub(crate) const MINIMAP_BOTTOM_MARGIN: f64 = 24.0;
 /// The minimap never grows past this share of the display width.
 const MAX_WIDTH_RATIO: f64 = 0.8;
-/// Room at the left of each row for its workspace number, from the capsule's edge.
-const LABEL_WIDTH: f64 = 44.0;
-const LABEL_FONT_SIZE: f64 = 16.0;
-/// Each column's room in a row: its icon, centred, and the marker around it.
-const SLOT_WIDTH: f64 = 60.0;
-/// Space after the last slot, so the marker sits as far from the capsule's
-/// end as from its top and bottom.
-const TRAILING_PADDING: f64 = MARKER_INSET - SLOT_INSET;
-const ICON_SIZE: f64 = 34.0;
-/// The marker, a pill inside the capsule's pill: inset the same on every side
-/// so the two curves share a centre.
-const MARKER_INSET: f64 = 8.0;
-/// The marker's inset from either side of its slot.
-const SLOT_INSET: f64 = 3.0;
-const CAPSULE_RADIUS: f64 = ROW_HEIGHT / 2.0;
-const MARKER_RADIUS: f64 = CAPSULE_RADIUS - MARKER_INSET;
-/// Room around the capsule for its shadow and the rise it enters with.
+/// Room at the left of each row for its workspace number, from the panel's
+/// edge: the panel's padding, then the number.
+const LABEL_WIDTH: f64 = PANEL_PADDING + 18.0;
+const LABEL_FONT_SIZE: f64 = 11.0;
+/// Each column's room in a row: its card, and the gap beside it.
+const SLOT_WIDTH: f64 = 77.0;
+/// The panel's padding, inside its edge.
+const PANEL_PADDING: f64 = 5.0;
+/// Space after the last slot: the panel's padding.
+const TRAILING_PADDING: f64 = PANEL_PADDING;
+const ICON_SIZE: f64 = 30.0;
+/// A column's card, and the marker over the focused one, sit this far
+/// inside the row from its top and bottom ...
+const MARKER_INSET: f64 = 9.5;
+/// ... and this far inside its slot from either side: half the gap
+/// between cards.
+const SLOT_INSET: f64 = 4.5;
+const PANEL_RADIUS: f64 = 16.0;
+const CARD_RADIUS: f64 = 10.0;
+/// The focused card's border, in the accent colour.
+const FOCUS_LINE: f64 = 2.0;
+/// Room around the panel for its shadow and the rise it enters with.
 const SHADOW_MARGIN: f64 = 24.0;
 /// Icon strength for a column that is off screen, or on another workspace.
-const OFF_SCREEN_ICON_ALPHA: f64 = 0.42;
-/// The pinned-window colour: an orange that reads apart from the focus teal.
+const OFF_SCREEN_ICON_ALPHA: f64 = 0.4;
+/// The pinned-window colour: an orange that reads apart from the accent.
 const PIN_RED: f64 = 1.0;
 const PIN_GREEN: f64 = 0.62;
 const PIN_BLUE: f64 = 0.04;
 /// Height of the lock drawn on the pinned window's slot.
 const PIN_LOCK_HEIGHT: f64 = 11.0;
 
-/// How the capsule moves, as rough durations in seconds: it comes in a little
+/// How the panel moves, as rough durations in seconds: it comes in a little
 /// slower than it goes, the marker's leading edge outruns its trailing one so
 /// it stretches towards where it is going, and the row's width follows.
 const ENTER_SECONDS: f64 = 0.14;
@@ -85,10 +89,10 @@ const EXIT_SECONDS: f64 = 0.11;
 const MARKER_LEAD_SECONDS: f64 = 0.16;
 const MARKER_TRAIL_SECONDS: f64 = 0.21;
 const WIDTH_SECONDS: f64 = 0.15;
-/// The capsule grows from this scale as it comes in, rising this far.
+/// The panel grows from this scale as it comes in, rising this far.
 const REST_SCALE: f64 = 0.96;
 const RISE: f64 = 6.0;
-/// The longest step the capsule's motion takes in one frame.
+/// The longest step the panel's motion takes in one frame.
 const MAX_STEP_SECONDS: f64 = 1.0 / 60.0;
 
 /// One column of a strip, in absolute screen x.
@@ -134,7 +138,7 @@ pub(crate) struct MinimapGeometry {
 /// Gives every column a [`SLOT_WIDTH`] slot, whatever its width, shrinking
 /// the slots when the longest row would make the minimap wider than
 /// `max_width`. Rows stack downwards from the top, each with room for its
-/// workspace number at the left. Points are from the capsule's bottom left.
+/// workspace number at the left. Points are from the panel's bottom left.
 pub(crate) fn minimap_geometry(snapshot: &MinimapSnapshot, max_width: f64) -> MinimapGeometry {
     if snapshot.layouts {
         return layouts_geometry(snapshot, max_width);
@@ -320,7 +324,7 @@ pub struct MinimapState {
     /// The panel's height while it is on screen. It can be due (`visible`)
     /// yet hidden, e.g. on an empty strip.
     on_screen: Option<f64>,
-    /// The capsule is still moving: coming in, going, or its marker travelling.
+    /// The panel is still moving: coming in, going, or its marker travelling.
     animating: bool,
     /// The workspace it showed is gone from the screen: take it down at
     /// once rather than fade out a strip that is no longer there.
@@ -350,7 +354,7 @@ impl MinimapState {
                 .is_some_and(|timer| !timer.is_finished())
     }
 
-    /// Whether the capsule is still moving, so frames keep coming.
+    /// Whether the panel is still moving, so frames keep coming.
     pub fn animating(&self) -> bool {
         self.animating
     }
@@ -528,6 +532,7 @@ pub(crate) fn update_minimap(
     mut state: ResMut<MinimapState>,
     manager: Option<NonSendMut<MinimapManager>>,
     catalog: crate::ecs::numbering::WorkspaceCatalog,
+    theme: Option<Res<SystemTheme>>,
 ) {
     let Some(mut manager) = manager else {
         return;
@@ -560,6 +565,7 @@ pub(crate) fn update_minimap(
             &geometry,
             bottom_center,
             config.minimap_interactive(),
+            config.border_color(theme.is_some_and(|theme| theme.is_dark)),
         );
         Some(geometry.height)
     } else {
@@ -710,22 +716,24 @@ struct RowLabel {
     number: Retained<NSAttributedString>,
 }
 
-/// One frame of the capsule, as the view draws it.
+/// One frame of the panel, as the view draws it.
 #[derive(Default)]
-struct CapsuleFrame {
-    /// The capsule itself, in view points; its width is the animated one.
-    capsule: NSRect,
+struct PanelFrame {
+    /// The panel itself, in view points; its width is the animated one.
+    panel: NSRect,
     /// Where the laid-out content's bottom left sits in the view.
     content_origin: NSPoint,
     /// The marker, in content points, and how strongly it shows.
     marker: Option<NSRect>,
     marker_alpha: f64,
-    /// How far in the capsule is, from 0 (gone) to 1 (fully up).
+    /// How far in the panel is, from 0 (gone) to 1 (fully up).
     presence: f64,
-    /// Under Reduce Motion the capsule only fades: no rising or growing.
+    /// Under Reduce Motion the panel only fades: no rising or growing.
     reduce_motion: bool,
     /// Each column drawn as a tile as wide as it is, the layouts style.
     layouts: bool,
+    /// The focused card's colour: the focus border's.
+    accent: (f64, f64, f64),
     rows: Vec<RowLabel>,
     tiles: Vec<Tile>,
     /// Where clicks go; `None` when the minimap is not interactive.
@@ -733,7 +741,7 @@ struct CapsuleFrame {
 }
 
 struct MinimapViewIvars {
-    frame: RefCell<CapsuleFrame>,
+    frame: RefCell<PanelFrame>,
 }
 
 define_class!(
@@ -747,7 +755,7 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
             let frame = self.ivars().frame.borrow();
-            draw_capsule(&frame, self.window().map_or(2.0, |window| window.backingScaleFactor()));
+            draw_panel(&frame, self.window().map_or(2.0, |window| window.backingScaleFactor()));
         }
 
         #[unsafe(method(acceptsFirstMouse:))]
@@ -799,62 +807,77 @@ pub(crate) fn hex(rgb: u32, alpha: f64) -> Retained<NSColor> {
     srgb(channel(16), channel(8), channel(0), alpha)
 }
 
-/// The HUD's fill, its hairline edge and its text. The fill is part see
-/// through, over a frosted blur of what is behind (see [`frost_view`]).
-pub(crate) const HUD_FILL: u32 = 0x0016_1618;
-pub(crate) const HUD_FILL_ALPHA: f64 = 0.42;
-pub(crate) const HUD_HAIRLINE: u32 = 0x0030_3036;
-pub(crate) const HUD_TEXT: u32 = 0x00F4_F4F6;
-/// Room around a HUD pill for its shadows.
+/// The HUD's fill, its edge and its text: a near-black panel, nearly
+/// opaque, with a faint white edge.
+pub(crate) const HUD_FILL: u32 = 0x001C_1C1F;
+pub(crate) const HUD_FILL_ALPHA: f64 = 0.9;
+pub(crate) const HUD_EDGE_ALPHA: f64 = 0.12;
+pub(crate) const HUD_TEXT: u32 = 0x00FF_FFFF;
+/// A card standing for a column, or a workspace on the drop bar: a faint
+/// white fill and a fainter white edge.
+pub(crate) const CARD_FILL_ALPHA: f64 = 0.06;
+pub(crate) const CARD_EDGE_ALPHA: f64 = 0.10;
+/// The accent's fill on the focused card, under its solid border.
+pub(crate) const ACCENT_FILL_ALPHA: f64 = 0.16;
+/// Room around a HUD panel for its shadows.
 pub(crate) const HUD_SHADOW_MARGIN: f64 = SHADOW_MARGIN;
 
-/// Draws the HUD's pill: a dark tint over its frost, with two soft
-/// shadows, a wide one and a close one, and a hairline `hairline` wide just
-/// inside its edge. Returns its outline, to clip what goes inside to it.
-pub(crate) fn draw_hud_pill(rect: NSRect, radius: f64, hairline: f64) -> Retained<NSBezierPath> {
-    let pill = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
-    // The shadows only outside the pill: a fill casting them inside it too
-    // would darken the frost there, twice over.
-    let outside = NSBezierPath::bezierPathWithRect(NSRect::new(
-        NSPoint::new(rect.origin.x - 200.0, rect.origin.y - 200.0),
-        NSSize::new(rect.size.width + 400.0, rect.size.height + 400.0),
-    ));
-    outside.appendBezierPath(&pill);
-    outside.setWindingRule(NSWindingRule::EvenOdd);
-    for (blur, offset, alpha) in [(22.0, -8.0, 0.32), (5.0, -1.5, 0.30)] {
-        NSGraphicsContext::saveGraphicsState_class();
-        outside.addClip();
-        let shadow = NSShadow::new();
-        shadow.setShadowBlurRadius(blur);
-        shadow.setShadowOffset(NSSize::new(0.0, offset));
-        shadow.setShadowColor(Some(&srgb(0.0, 0.0, 0.0, alpha)));
-        shadow.set();
-        hex(HUD_FILL, 1.0).setFill();
-        pill.fill();
-        NSGraphicsContext::restoreGraphicsState_class();
-    }
-    hex(HUD_FILL, HUD_FILL_ALPHA).setFill();
-    pill.fill();
-    let inset = hairline / 2.0;
-    let edge = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-        NSRect::new(
-            NSPoint::new(rect.origin.x + inset, rect.origin.y + inset),
-            NSSize::new(rect.size.width - hairline, rect.size.height - hairline),
-        ),
-        radius - inset,
-        radius - inset,
-    );
-    hex(HUD_HAIRLINE, 1.0).setStroke();
-    edge.setLineWidth(hairline);
-    edge.stroke();
-    pill
+/// An sRGB colour from an `(r, g, b)` in 0–1, as the config gives the accent.
+pub(crate) fn rgb(color: (f64, f64, f64), alpha: f64) -> Retained<NSColor> {
+    srgb(color.0, color.1, color.2, alpha)
 }
 
-/// Draws the capsule: a solid dark pill with a hairline edge and two soft
-/// shadows, the marker pill inside it, each row's number and the app icons.
-fn draw_capsule(frame: &CapsuleFrame, scale: f64) {
-    let capsule = frame.capsule;
-    if capsule.size.width <= 0.0 {
+/// Fills and strokes a rounded rectangle, its `line` wide border kept just
+/// inside `rect`.
+pub(crate) fn draw_card(rect: NSRect, radius: f64, fill: &NSColor, border: &NSColor, line: f64) {
+    let inset = line / 2.0;
+    let inner = NSRect::new(
+        NSPoint::new(rect.origin.x + inset, rect.origin.y + inset),
+        NSSize::new(
+            (rect.size.width - line).max(0.0),
+            (rect.size.height - line).max(0.0),
+        ),
+    );
+    let radius = (radius - inset)
+        .min(inner.size.width / 2.0)
+        .min(inner.size.height / 2.0)
+        .max(0.0);
+    let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(inner, radius, radius);
+    fill.setFill();
+    path.fill();
+    border.setStroke();
+    path.setLineWidth(line);
+    path.stroke();
+}
+
+/// Draws the HUD's panel: a dark rounded rectangle with a soft shadow and
+/// a faint edge `hairline` wide just inside it.
+pub(crate) fn draw_hud_panel(rect: NSRect, radius: f64, hairline: f64) {
+    let panel = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
+    NSGraphicsContext::saveGraphicsState_class();
+    let shadow = NSShadow::new();
+    shadow.setShadowBlurRadius(18.0);
+    shadow.setShadowOffset(NSSize::new(0.0, -6.0));
+    shadow.setShadowColor(Some(&srgb(0.0, 0.0, 0.0, 0.3)));
+    shadow.set();
+    hex(HUD_FILL, HUD_FILL_ALPHA).setFill();
+    panel.fill();
+    NSGraphicsContext::restoreGraphicsState_class();
+    let clear = srgb(0.0, 0.0, 0.0, 0.0);
+    draw_card(
+        rect,
+        radius,
+        &clear,
+        &hex(HUD_TEXT, HUD_EDGE_ALPHA),
+        hairline,
+    );
+}
+
+/// Draws the panel, a card per column, the accent marker over the focused
+/// card, each row's number and the app icons.
+fn draw_panel(frame: &PanelFrame, scale: f64) {
+    let panel = frame.panel;
+    if panel.size.width <= 0.0 {
         return;
     }
     NSGraphicsContext::saveGraphicsState_class();
@@ -863,8 +886,8 @@ fn draw_capsule(frame: &CapsuleFrame, scale: f64) {
     if !frame.reduce_motion {
         let presence = frame.presence.clamp(0.0, 1.0);
         let grow = REST_SCALE + (1.0 - REST_SCALE) * presence;
-        let center_x = capsule.origin.x + capsule.size.width / 2.0;
-        let center_y = capsule.origin.y + capsule.size.height / 2.0;
+        let center_x = panel.origin.x + panel.size.width / 2.0;
+        let center_y = panel.origin.y + panel.size.height / 2.0;
         let transform = NSAffineTransform::transform();
         transform.translateXBy_yBy(center_x, center_y - (1.0 - presence) * RISE);
         transform.scaleBy(grow);
@@ -872,20 +895,36 @@ fn draw_capsule(frame: &CapsuleFrame, scale: f64) {
         transform.concat();
     }
 
-    let radius = CAPSULE_RADIUS.min(capsule.size.height / 2.0);
+    let radius = PANEL_RADIUS.min(panel.size.height / 2.0);
     let hairline = 1.0 / scale.max(1.0);
-    let pill = draw_hud_pill(capsule, radius, hairline);
+    draw_hud_panel(panel, radius, hairline);
 
-    // Everything inside stays within the capsule as it grows.
-    pill.addClip();
+    // Everything inside stays within the panel as its width changes.
+    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(panel, radius, radius).addClip();
     draw_contents(frame, hairline);
 
     NSGraphicsContext::restoreGraphicsState_class();
 }
 
-/// Draws what sits inside the capsule: the marker, each row's number and the
-/// app icons.
-fn draw_contents(frame: &CapsuleFrame, hairline: f64) {
+/// Where a column's card sits in its slot.
+fn card_rect(slot: NSRect, layouts: bool) -> NSRect {
+    let (inset_x, inset_y) = if layouts {
+        (TILE_INSET, MARKER_INSET + 3.0)
+    } else {
+        (SLOT_INSET, MARKER_INSET)
+    };
+    NSRect::new(
+        NSPoint::new(slot.origin.x + inset_x, slot.origin.y + inset_y),
+        NSSize::new(
+            (slot.size.width - 2.0 * inset_x).max(1.0),
+            (slot.size.height - 2.0 * inset_y).max(1.0),
+        ),
+    )
+}
+
+/// Draws what sits inside the panel: the cards, the marker, each row's
+/// number and the app icons.
+fn draw_contents(frame: &PanelFrame, hairline: f64) {
     let origin = frame.content_origin;
     let offset = |rect: NSRect| {
         NSRect::new(
@@ -893,58 +932,92 @@ fn draw_contents(frame: &CapsuleFrame, hairline: f64) {
             rect.size,
         )
     };
+    let white = |alpha| hex(HUD_TEXT, alpha);
+    let card_radius = if frame.layouts {
+        LAYOUTS_CARD_RADIUS
+    } else {
+        CARD_RADIUS
+    };
+
+    // A card for every column but the pinned one, which is drawn over the
+    // marker in its own orange.
+    for tile in frame.tiles.iter().filter(|tile| !tile.pinned) {
+        let fill = if frame.layouts && tile.focused {
+            2.0 * CARD_FILL_ALPHA
+        } else {
+            CARD_FILL_ALPHA
+        };
+        draw_card(
+            card_rect(offset(tile.rect), frame.layouts),
+            card_radius,
+            &white(fill),
+            &white(CARD_EDGE_ALPHA),
+            hairline,
+        );
+    }
 
     if let Some(marker) = frame.marker
         && frame.marker_alpha > 0.0
     {
-        let marker = offset(marker);
-        let radius = MARKER_RADIUS
-            .min(marker.size.height / 2.0)
-            .min(marker.size.width / 2.0);
-        let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(marker, radius, radius);
-        srgb(1.0, 1.0, 1.0, 0.10 * frame.marker_alpha).setFill();
-        path.fill();
-        srgb(1.0, 1.0, 1.0, 0.16 * frame.marker_alpha).setStroke();
-        path.setLineWidth(hairline);
-        path.stroke();
+        draw_card(
+            offset(marker),
+            CARD_RADIUS,
+            &rgb(frame.accent, ACCENT_FILL_ALPHA * frame.marker_alpha),
+            &rgb(frame.accent, frame.marker_alpha),
+            FOCUS_LINE,
+        );
+    }
+
+    for tile in frame.tiles.iter().filter(|tile| tile.pinned) {
+        let rect = card_rect(offset(tile.rect), frame.layouts);
+        draw_card(
+            rect,
+            card_radius,
+            &srgb(
+                PIN_RED,
+                PIN_GREEN,
+                PIN_BLUE,
+                if tile.focused { 0.18 } else { 0.08 },
+            ),
+            &srgb(PIN_RED, PIN_GREEN, PIN_BLUE, 1.0),
+            if tile.focused { FOCUS_LINE } else { 1.5 },
+        );
+        draw_pin_lock(rect);
     }
 
     for row in &frame.rows {
         let rect = offset(row.rect);
         let text_size: NSSize = unsafe { msg_send![&row.number, size] };
         let point = NSPoint::new(
-            rect.origin.x + (LABEL_WIDTH - text_size.width) / 2.0 + 2.0,
+            rect.origin.x
+                + PANEL_PADDING
+                + (LABEL_WIDTH - PANEL_PADDING - text_size.width) / 2.0
+                + 2.0,
             rect.origin.y + (rect.size.height - text_size.height) / 2.0,
         );
         let _: () = unsafe { msg_send![&row.number, drawAtPoint: point] };
     }
 
     for tile in &frame.tiles {
-        let rect = offset(tile.rect);
-        if frame.layouts {
-            draw_tile_box(rect, tile.focused);
-        }
-        if tile.pinned {
-            draw_pin_lock(rect);
-        }
         let Some(icon) = &tile.icon else {
             continue;
         };
+        let card = card_rect(offset(tile.rect), frame.layouts);
         let largest = if frame.layouts {
             BOXED_ICON_SIZE
         } else {
             ICON_SIZE
         };
         let size = largest
-            .min(rect.size.width - 4.0)
-            .min(rect.size.height - 8.0);
+            .min(card.size.width - 4.0)
+            .min(card.size.height - 8.0);
         if size < 8.0 {
             continue;
         }
         let icon_rect = NSRect::new(
             NSPoint::new(
-                rect.origin.x + (rect.size.width - size) / 2.0,
-                rect.origin.y + (rect.size.height - size) / 2.0,
+                card.origin.x + (card.size.width - size) / 2.0,
+                card.origin.y + (card.size.height - size) / 2.0,
             ),
             NSSize::new(size, size),
         );
@@ -961,34 +1034,20 @@ fn draw_contents(frame: &CapsuleFrame, hairline: f64) {
     }
 }
 
-/// The largest an icon is drawn on a column's tile, the layouts style.
+/// The largest an icon is drawn on a column's card, the layouts style.
 const BOXED_ICON_SIZE: f64 = 26.0;
-/// Room left on each side of a tile inside its slot.
+/// Room left on each side of a card inside its slot, the layouts style,
+/// where slots sit edge to edge.
 const TILE_INSET: f64 = 1.5;
-
-/// The tile standing for a column in the layouts style: a soft rounded
-/// rectangle filling its slot, brighter for the focused column.
-fn draw_tile_box(slot: NSRect, focused: bool) {
-    let inset_y = MARKER_INSET + 3.0;
-    let rect = NSRect::new(
-        NSPoint::new(slot.origin.x + TILE_INSET, slot.origin.y + inset_y),
-        NSSize::new(
-            (slot.size.width - 2.0 * TILE_INSET).max(1.0),
-            (slot.size.height - 2.0 * inset_y).max(1.0),
-        ),
-    );
-    let radius = 5.0_f64.min(rect.size.width / 2.0);
-    let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
-    srgb(1.0, 1.0, 1.0, if focused { 0.24 } else { 0.11 }).setFill();
-    path.fill();
-}
+/// A card's corners in the layouts style, where cards can be narrow.
+const LAYOUTS_CARD_RADIUS: f64 = 6.0;
 
 /// A row's workspace number, one-based, brighter for the current workspace.
 fn row_label(virtual_index: u32, active: bool) -> Retained<NSAttributedString> {
     let font = NSFont::monospacedDigitSystemFontOfSize_weight(LABEL_FONT_SIZE, unsafe {
         NSFontWeightSemibold
     });
-    let color = hex(HUD_TEXT, if active { 1.0 } else { OFF_SCREEN_ICON_ALPHA });
+    let color = hex(HUD_TEXT, if active { 0.9 } else { 0.45 });
     let keys = [
         &*NSString::from_str("NSFont"),
         &*NSString::from_str("NSColor"),
@@ -1004,9 +1063,9 @@ fn row_label(virtual_index: u32, active: bool) -> Retained<NSAttributedString> {
     }
 }
 
-/// Draws a small orange lock in the top-right corner of `slot`, marking the
+/// Draws a small orange lock in the top-right corner of `card`, marking the
 /// pinned window.
-fn draw_pin_lock(slot: NSRect) {
+fn draw_pin_lock(card: NSRect) {
     let Some(symbol) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str("lock.fill"),
         None,
@@ -1028,11 +1087,11 @@ fn draw_pin_lock(slot: NSRect) {
         PIN_LOCK_HEIGHT * natural.width / natural.height,
         PIN_LOCK_HEIGHT,
     );
-    let inset = MARKER_INSET + 1.0;
+    let inset = 4.0;
     let rect = NSRect::new(
         NSPoint::new(
-            slot.origin.x + slot.size.width - size.width - SLOT_INSET,
-            slot.origin.y + slot.size.height - size.height - inset,
+            card.origin.x + card.size.width - size.width - inset,
+            card.origin.y + card.size.height - size.height - inset,
         ),
         size,
     );
@@ -1047,13 +1106,13 @@ fn draw_pin_lock(slot: NSRect) {
 impl MinimapView {
     fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MinimapViewIvars {
-            frame: RefCell::new(CapsuleFrame::default()),
+            frame: RefCell::new(PanelFrame::default()),
         });
         unsafe { msg_send![super(this), initWithFrame: frame] }
     }
 }
 
-/// What the capsule is laid out to show.
+/// What the panel is laid out to show.
 struct Content {
     /// A new layout, handed to the view on the next frame drawn.
     layout: Option<(Vec<Tile>, Vec<RowLabel>)>,
@@ -1062,6 +1121,19 @@ struct Content {
     bottom_center: NSPoint,
     interactive: bool,
     layouts: bool,
+    accent: (f64, f64, f64),
+}
+
+/// The accent colour, compared by its bits so a layout key holding it can
+/// be compared whole.
+#[derive(Clone, Copy, Debug)]
+struct Accent((f64, f64, f64));
+
+impl PartialEq for Accent {
+    fn eq(&self, other: &Self) -> bool {
+        let bits = |(r, g, b): (f64, f64, f64)| [r.to_bits(), g.to_bits(), b.to_bits()];
+        bits(self.0) == bits(other.0)
+    }
 }
 
 /// The marker's four edges, each on its own spring.
@@ -1139,13 +1211,11 @@ pub struct MinimapManager {
     events: EventSender,
     panel: Option<Retained<NSPanel>>,
     view: Option<Retained<MinimapView>>,
-    /// The panel's content: the capsule's frost, under its drawing.
-    container: Option<(Retained<NSView>, Retained<NSVisualEffectView>)>,
     icons: HashMap<Pid, Option<Retained<NSImage>>>,
     /// What is laid out, so an unchanged frame is not laid out again.
-    shown: Option<(MinimapSnapshot, bool)>,
+    shown: Option<(MinimapSnapshot, bool, Accent)>,
     content: Option<Content>,
-    /// How far in the capsule is: aimed at 1 to show, 0 to go.
+    /// How far in the panel is: aimed at 1 to show, 0 to go.
     presence: Animated,
     width: Animated,
     /// Kept across hides, so the next show starts the marker where it was:
@@ -1164,7 +1234,6 @@ impl MinimapManager {
             events,
             panel: None,
             view: None,
-            container: None,
             icons: HashMap::new(),
             shown: None,
             content: None,
@@ -1193,7 +1262,7 @@ impl MinimapManager {
             .clone()
     }
 
-    /// Lays out `snapshot` and aims the capsule at it, bringing it in if it is
+    /// Lays out `snapshot` and aims the panel at it, bringing it in if it is
     /// not up.
     fn show(
         &mut self,
@@ -1201,6 +1270,7 @@ impl MinimapManager {
         geometry: &MinimapGeometry,
         bottom_center_abs_cg: NSPoint,
         interactive: bool,
+        accent: (f64, f64, f64),
     ) {
         let fresh = self.presence.target() < 1.0 && self.presence.value() <= f64::EPSILON;
         if fresh {
@@ -1212,7 +1282,7 @@ impl MinimapManager {
             self.dirty = true;
         }
 
-        let key = (snapshot.clone(), interactive);
+        let key = (snapshot.clone(), interactive, Accent(accent));
         if self.shown.as_ref() == Some(&key) {
             return;
         }
@@ -1274,12 +1344,13 @@ impl MinimapManager {
             bottom_center: bottom_center_abs_cg,
             interactive,
             layouts: snapshot.layouts,
+            accent,
         });
         self.shown = Some(key);
         self.dirty = true;
     }
 
-    /// Sends the capsule out, at once when `now`; otherwise it goes once it
+    /// Sends the panel out, at once when `now`; otherwise it goes once it
     /// has faded.
     fn hide(&mut self, now: bool) {
         // On its way out it is no target: clicks go to what is underneath.
@@ -1295,7 +1366,7 @@ impl MinimapManager {
         }
     }
 
-    /// Steps the capsule's motion by `dt` seconds and draws it. Returns
+    /// Steps the panel's motion by `dt` seconds and draws it. Returns
     /// whether it is still moving.
     fn tick(&mut self, dt: f64) -> bool {
         // The frame a key press wakes the loop from idle reports the whole
@@ -1330,9 +1401,9 @@ impl MinimapManager {
             return moving;
         };
 
-        let capsule_width = self.width.value().max(1.0);
+        let panel_width = self.width.value().max(1.0);
         let size = NSSize::new(
-            capsule_width.max(content.width) + 2.0 * SHADOW_MARGIN,
+            panel_width.max(content.width) + 2.0 * SHADOW_MARGIN,
             content.height + 2.0 * SHADOW_MARGIN,
         );
         let screen_height = crate::overlay::primary_screen_height(self.mtm);
@@ -1343,9 +1414,9 @@ impl MinimapManager {
             ),
             size,
         );
-        let capsule = NSRect::new(
-            NSPoint::new((size.width - capsule_width) / 2.0, SHADOW_MARGIN),
-            NSSize::new(capsule_width, content.height),
+        let panel_rect = NSRect::new(
+            NSPoint::new((size.width - panel_width) / 2.0, SHADOW_MARGIN),
+            NSSize::new(panel_width, content.height),
         );
         let content_origin = NSPoint::new((size.width - content.width) / 2.0, SHADOW_MARGIN);
 
@@ -1356,13 +1427,14 @@ impl MinimapManager {
             .clone();
         {
             let mut frame = view.ivars().frame.borrow_mut();
-            frame.capsule = capsule;
+            frame.panel = panel_rect;
             frame.content_origin = content_origin;
             frame.marker = self.marker.as_ref().map(MarkerMotion::rect);
             frame.marker_alpha = self.marker_alpha.value();
             frame.presence = self.presence.value();
             frame.reduce_motion = self.reduce_motion;
             frame.layouts = content.layouts;
+            frame.accent = content.accent;
             frame.events = content.interactive.then(|| self.events.clone());
             if let Some((tiles, rows)) = content.layout.take() {
                 frame.tiles = tiles;
@@ -1372,78 +1444,19 @@ impl MinimapManager {
         // Clickable only while it is up or coming in, not on its way out.
         let interactive = content.interactive && self.presence.target() > 0.0;
 
-        let (container, frost) = self
-            .container
-            .get_or_insert_with(|| {
-                let container =
-                    NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, size));
-                let frost = frost_view(mtm);
-                container.addSubview(&frost);
-                container.addSubview(&view);
-                (container, frost)
-            })
-            .clone();
         let panel = self
             .panel
             .get_or_insert_with(|| make_panel(mtm, panel_frame));
         panel.setIgnoresMouseEvents(!interactive);
         panel.setAlphaValue(self.presence.value().clamp(0.0, 1.0));
-        if panel.contentView().as_deref() != Some(&*container) {
-            panel.setContentView(Some(&container));
+        if panel.contentView().as_deref() != Some(&**view) {
+            panel.setContentView(Some(&view));
         }
         panel.setFrame_display(panel_frame, false);
-        container.setFrame(NSRect::new(NSPoint::ZERO, size));
         view.setFrame(NSRect::new(NSPoint::ZERO, size));
-        let (shown, radius) = capsule_as_drawn(capsule, self.presence.value(), self.reduce_motion);
-        place_frost(&frost, shown, radius);
         view.display();
         panel.orderFront(None::<&AnyObject>);
         moving
-    }
-}
-
-/// Where `capsule` is drawn, and its corner radius, `presence` of the way in:
-/// a touch smaller and lower while it comes in, as `draw_capsule` draws it
-/// (unless under Reduce Motion), so its frost goes with it.
-fn capsule_as_drawn(capsule: NSRect, presence: f64, reduce_motion: bool) -> (NSRect, f64) {
-    let (grow, rise) = if reduce_motion {
-        (1.0, 0.0)
-    } else {
-        let presence = presence.clamp(0.0, 1.0);
-        (
-            REST_SCALE + (1.0 - REST_SCALE) * presence,
-            (1.0 - presence) * RISE,
-        )
-    };
-    let shown = NSRect::new(
-        NSPoint::new(
-            capsule.origin.x + capsule.size.width * (1.0 - grow) / 2.0,
-            capsule.origin.y + capsule.size.height * (1.0 - grow) / 2.0 - rise,
-        ),
-        NSSize::new(capsule.size.width * grow, capsule.size.height * grow),
-    );
-    (shown, CAPSULE_RADIUS.min(capsule.size.height / 2.0) * grow)
-}
-
-/// A frosted backdrop for a HUD pill: a blur of whatever is behind the
-/// panel, in the dark HUD material, laid under the pill's drawing and kept
-/// to its shape with [`place_frost`].
-pub(crate) fn frost_view(mtm: MainThreadMarker) -> Retained<NSVisualEffectView> {
-    let frost = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), NSRect::ZERO);
-    frost.setMaterial(NSVisualEffectMaterial::HUDWindow);
-    frost.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-    frost.setState(NSVisualEffectState::Active);
-    frost.setWantsLayer(true);
-    frost
-}
-
-/// Lays `frost` over `rect` (in its superview's points), rounded to
-/// `radius`.
-pub(crate) fn place_frost(frost: &NSVisualEffectView, rect: NSRect, radius: f64) {
-    frost.setFrame(rect);
-    if let Some(layer) = frost.layer() {
-        layer.setCornerRadius(radius);
-        layer.setMasksToBounds(true);
     }
 }
 
@@ -1534,7 +1547,7 @@ mod tests {
         ));
         assert!(
             close(geometry.height, ROW_HEIGHT),
-            "one row is the capsule's height"
+            "one row is the panel's height"
         );
     }
 
@@ -1585,7 +1598,7 @@ mod tests {
         assert!(close(marker.size.width, SLOT_WIDTH - 2.0 * SLOT_INSET));
         assert!(close(marker.origin.y, MARKER_INSET));
         assert!(close(marker.size.height, ROW_HEIGHT - 2.0 * MARKER_INSET));
-        // As far from the capsule's end as from its top and bottom.
+        // As far from the panel's end as from its top and bottom.
         let right = marker.origin.x + marker.size.width;
         assert!(close(geometry.width - right, MARKER_INSET));
     }
