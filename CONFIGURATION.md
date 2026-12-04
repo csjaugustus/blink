@@ -275,23 +275,32 @@ of what is typed so far. A window with nothing to label (a game, a canvas)
 shows the grid instead. Moving focus to another window while hints show
 (⌃⌥-arrow, say) brings up that window's hints once it is in place.
 
-**Grid**: a recursive grid, as in Neru. The display is cut 3 × 3, one cell
-per key of a 3 × 3 block of keys under the right hand (`grid_keys`):
+**Grid**: a recursive grid, as in Neru. The display is cut into a cell per
+key of `grid_keys`, by default 4 × 3: index and middle finger of each hand,
+so the left hand takes the left half of the display and the right hand the
+right half, with no reach into the inner columns of a split keyboard:
 
 ```
-r t y
-f g h
-v b n
+e r | u i
+d f | j k
+c v | m ,
 ```
 
-A key narrows the grid to its cell, cut 3 × 3 again with the same keys, and
-takes the pointer to the cell's middle; an outline shows where the grid is.
+A key narrows the grid to its cell, cut the same way again with the same
+keys, and takes the pointer to the cell's middle; an outline shows where the
+grid is. Each cell shows the next cut in fainter lines, so you can see which
+key comes after the next one and type both without waiting.
 It goes only as deep as its letters can be read: the key that reaches a cell
 too small to cut again with readable letters clicks that cell's middle and
 ends point mode. How many keys that takes follows the display's size in
 points (its "looks like" resolution in Display settings, not its pixels): on
-2560 × 1400, three keys narrow and the fourth clicks, within 32 × 17 points.
+2560 × 1400, three keys narrow and the fourth clicks, within 10 × 17 points;
+on a 1440 × 900 laptop, the third key clicks, within 23 × 33.
 Backspace widens it back a step.
+
+`grid_keys` is a list of rows, all the same length, and the grid takes their
+shape (spaces in a row are ignored). A single string is the keys of a square
+grid, row by row: `grid_keys = "rtyfghvbn"` is Neru's 3 × 3.
 
 - The arrow keys move the pointer anywhere on the display. A tap moves it
   `nudge` points (10 by default). Held, it glides, gently gathering speed up
@@ -321,7 +330,7 @@ rows = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"]  # the keys point mode listens
 show_grid = true          # false: no lines or letters, just the edge glow
 dim = 0.0                 # how dark the screen goes: 0 none, 1 black
 nudge = 10                # points per tapped arrow key
-grid_keys = "rtyfghvbn"   # the recursive grid's 3 x 3, row by row
+grid_keys = ["er ui", "df jk", "cv m,"]  # the recursive grid, a row of keys per row
 overlay = "grid"          # or "hints": which shows first
 hint_characters = "asdfghjkl"  # the letters hint labels are made of
 ```

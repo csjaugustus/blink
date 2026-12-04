@@ -1,8 +1,10 @@
 //! Point mode: drive the pointer from the keyboard, with a recursive grid
 //! (the default) or hints (a label on each clickable thing of the focused
-//! window). The grid works as in Neru: the display cut 3 × 3, one cell per
-//! key of `rtyfghvbn`; a key narrows the grid to its cell (cut 3 × 3 again) and takes the pointer to
-//! its middle, Backspace widens it back. The arrow keys move the pointer
+//! window). The grid works as in Neru: the display cut into a cell per grid
+//! key (4 × 3 by default, `er ui / df jk / cv m,`); a key narrows the grid to
+//! its cell (cut the same way again) and takes the pointer to its middle,
+//! Backspace widens it back. Each cell shows the next cut faintly, so the
+//! key after next can be read off before the grid gets there. The arrow keys move the pointer
 //! anywhere on the display, Space left-clicks and leaves, ⌘-Space (either ⌘)
 //! right-clicks and leaves, Tab switches between hints and the grid, and
 //! Escape leaves.
@@ -36,8 +38,8 @@ use tracing::debug;
 
 use crate::commands::{Command, MouseMove};
 use crate::config::Config;
-use crate::config::point_mode::PointKeys;
 pub use crate::config::point_mode::PointOverlay;
+use crate::config::point_mode::{GridKeys, PointKeys};
 use crate::ecs::ActiveDisplayMarker;
 use crate::ecs::FocusedMarker;
 use crate::ecs::focus::{LastPointer, StripMotion, WindowMotion, at_rest};
@@ -76,34 +78,41 @@ pub(crate) fn cell_rect(frame: IRect, rows: usize, cols: usize, index: usize) ->
     )
 }
 
-/// The recursive grid's rows and columns: one cell per grid key.
-pub(crate) const GRID_ROWS: usize = 3;
-pub(crate) const GRID_COLS: usize = 3;
 /// Cells no smaller than this, either way: the grid stops narrowing there.
 const MIN_CELL: i32 = 6;
 
-/// The grid's letters: this size at most, smaller in small cells (half the
-/// cell's shorter side), and none in a cell too small for this size.
+/// The grid's letters: this size at most, smaller in small cells, and none
+/// in a cell too small for this size. A letter is narrower than it is tall:
+/// half the cell's height, and its width a little over this share of the
+/// size (plus a point of pill either side).
 const LABEL_SIZE: f64 = 13.0;
 const LABEL_MIN_SIZE: f64 = 8.0;
+const LABEL_WIDTH: f64 = 0.65;
 
 /// The size of the letter in `cell`, if it has room for one.
 pub(crate) fn label_size(cell: IRect) -> Option<f64> {
-    let size = LABEL_SIZE.min(f64::from(cell.width().min(cell.height())) * 0.5);
+    let size = LABEL_SIZE
+        .min(f64::from(cell.height()) * 0.5)
+        .min(f64::from(cell.width() - 2) / LABEL_WIDTH);
     (size >= LABEL_MIN_SIZE).then_some(size)
 }
 
-/// Whether the grid cut over `area` would have room for its letters: if
-/// not, `area` is as far as the grid goes. How many steps that takes depends
-/// on the display's size in points (its "looks like" resolution).
-pub(crate) fn labelled(area: IRect) -> bool {
-    label_size(cell_rect(area, GRID_ROWS, GRID_COLS, 0)).is_some()
+/// `area`'s cell `index` in `grid`'s cut, row by row.
+pub(crate) fn grid_cell(area: IRect, grid: &GridKeys, index: usize) -> IRect {
+    cell_rect(area, grid.rows(), grid.cols, index)
 }
 
-/// `area` narrowed to its cell `index` (row by row, of [`GRID_ROWS`] ×
-/// [`GRID_COLS`]), or `None` if that cell would be too small to narrow to.
-pub(crate) fn narrow(area: IRect, index: usize) -> Option<IRect> {
-    let cell = cell_rect(area, GRID_ROWS, GRID_COLS, index);
+/// Whether `grid`'s cut over `area` would have room for its letters: if
+/// not, `area` is as far as the grid goes. How many steps that takes depends
+/// on the display's size in points (its "looks like" resolution).
+pub(crate) fn labelled(area: IRect, grid: &GridKeys) -> bool {
+    label_size(grid_cell(area, grid, 0)).is_some()
+}
+
+/// `area` narrowed to its cell `index` of `grid`, or `None` if that cell
+/// would be too small to narrow to.
+pub(crate) fn narrow(area: IRect, grid: &GridKeys, index: usize) -> Option<IRect> {
+    let cell = grid_cell(area, grid, index);
     (cell.width() >= MIN_CELL && cell.height() >= MIN_CELL).then_some(cell)
 }
 
@@ -190,8 +199,8 @@ pub struct ActivePoint {
     pub frame: IRect,
     /// The keys point mode knows: the keyboard's letter rows.
     pub keys: PointKeys,
-    /// The recursive grid's keys, one per cell, row by row.
-    pub grid_keys: Vec<char>,
+    /// The recursive grid's keys, one per cell, row by row, and its shape.
+    pub grid_keys: GridKeys,
     /// The part of the display the grid covers now, and the wider ones it
     /// narrowed from (for Backspace).
     pub area: IRect,
@@ -234,9 +243,10 @@ pub(crate) enum GridStep {
 /// The grid key `letter` narrows the grid to its cell, or, at the last
 /// step, picks it. `None` for a letter that is no grid key.
 pub(crate) fn grid_key(active: &mut ActivePoint, letter: char) -> Option<GridStep> {
-    let index = active.grid_keys.iter().position(|key| *key == letter)?;
-    let cell = narrow(active.area, index)?;
-    if !labelled(cell) {
+    let grid = &active.grid_keys;
+    let index = grid.keys.iter().position(|key| *key == letter)?;
+    let cell = narrow(active.area, grid, index)?;
+    if !labelled(cell, grid) {
         return Some(GridStep::Last(cell.center()));
     }
     active.areas.push(active.area);
@@ -790,6 +800,8 @@ fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
 const GRID_TINT_TOP: f64 = 0.22;
 const GRID_TINT_BOTTOM: f64 = 0.08;
 const GRID_LINE_ALPHA: f64 = 0.5;
+/// The next cut, inside each cell: fainter than the grid's own lines.
+const PREVIEW_LINE_ALPHA: f64 = 0.2;
 const OUTLINE_ALPHA: f64 = 0.95;
 
 /// A label's pill: its fill, and a hairline round it, as colour and
@@ -812,6 +824,8 @@ struct GridViewIvars {
     /// Washed in a blue gradient, stronger at the top: the grid's area.
     tint: Option<NSRect>,
     lines: Vec<NSRect>,
+    /// The next cut in each cell, fainter.
+    preview: Vec<NSRect>,
     /// The outline round the grid, once it has narrowed, in turquoise.
     outline: Vec<NSRect>,
     labels: Vec<Label>,
@@ -837,6 +851,10 @@ define_class!(
             {
                 gradient.drawInRect_angle(tint, -90.0);
             }
+            hex(HINT_EDGE, PREVIEW_LINE_ALPHA).setFill();
+            for line in &ivars.preview {
+                NSBezierPath::fillRect(*line);
+            }
             hex(HINT_EDGE, GRID_LINE_ALPHA).setFill();
             for line in &ivars.lines {
                 NSBezierPath::fillRect(*line);
@@ -852,7 +870,9 @@ define_class!(
                     label.cell.origin.y + (label.cell.size.height - size.height) / 2.0,
                 );
                 if let Some(Pill { fill, stroke }) = label.pill {
-                    let pad = NSSize::new(4.5, 1.5);
+                    // Narrower in a narrow cell, to keep within it.
+                    let room = (label.cell.size.width - size.width) / 2.0;
+                    let pad = NSSize::new(room.clamp(1.0, 4.5), 1.5);
                     let pill = NSRect::new(
                         NSPoint::new(origin.x - pad.width, origin.y - pad.height),
                         NSSize::new(size.width + 2.0 * pad.width, size.height + 2.0 * pad.height),
@@ -928,8 +948,9 @@ fn grid_lines(
 }
 
 /// The recursive grid over `active`'s display, in a view of `size`: the
-/// part it covers now cut 3 × 3 by faint hairlines, each cell with its key's
-/// letter (smaller as the cells get smaller), and once it has narrowed, a
+/// part it covers now cut a cell per key by faint hairlines, each cell with
+/// its key's letter (smaller as the cells get smaller) and, where a key would
+/// narrow to it, the next cut fainter still; once it has narrowed, a
 /// turquoise outline round it.
 fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retained<GridView> {
     let frame = active.frame;
@@ -944,7 +965,15 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
         )
     };
     let area = active.area;
-    let lines = grid_lines(area, GRID_ROWS, GRID_COLS, &local);
+    let grid = &active.grid_keys;
+    let lines = grid_lines(area, grid.rows(), grid.cols, &local);
+    // Only cells the grid would go on into: the key that reaches any other
+    // clicks.
+    let preview = (0..grid.keys.len())
+        .filter_map(|index| narrow(area, grid, index))
+        .filter(|cell| labelled(*cell, grid))
+        .flat_map(|cell| grid_lines(cell, grid.rows(), grid.cols, &local))
+        .collect();
     let outline = if active.areas.is_empty() {
         Vec::new()
     } else {
@@ -963,12 +992,12 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
             line(x + w - 1.0, y, 1.0, h),
         ]
     };
-    let labels = active
-        .grid_keys
+    let labels = grid
+        .keys
         .iter()
         .enumerate()
         .filter_map(|(index, key)| {
-            let cell = cell_rect(area, GRID_ROWS, GRID_COLS, index);
+            let cell = grid_cell(area, grid, index);
             label_size(cell).map(|size| Label {
                 text: label(&key.to_ascii_uppercase().to_string(), HINT_TEXT, 1.0, size),
                 cell: local(cell),
@@ -985,6 +1014,7 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
         GridViewIvars {
             tint: Some(local(area)),
             lines,
+            preview,
             outline,
             labels,
         },
@@ -1079,6 +1109,7 @@ fn hints_view(
         GridViewIvars {
             tint: None,
             lines: Vec::new(),
+            preview: Vec::new(),
             outline: Vec::new(),
             labels,
         },
@@ -1268,12 +1299,25 @@ mod tests {
         }
     }
 
+    /// Neru's 3 × 3.
+    fn square() -> GridKeys {
+        GridKeys {
+            keys: "rtyfghvbn".chars().collect(),
+            cols: 3,
+        }
+    }
+
+    fn default_grid() -> GridKeys {
+        Config::default().point_mode_grid_keys()
+    }
+
     #[test]
     fn the_grid_narrows_a_third_each_way_until_cells_are_tiny() {
+        let grid = square();
         // 1200 × 900: the middle cell is 400 × 300, its middle 133 × 100.
-        let middle = narrow(FRAME, 4).unwrap();
+        let middle = narrow(FRAME, &grid, 4).unwrap();
         assert_eq!(middle, IRect::new(400, 300, 800, 600));
-        let centre = narrow(middle, 4).unwrap().center();
+        let centre = narrow(middle, &grid, 4).unwrap().center();
         assert!(
             (centre - FRAME.center()).abs().max_element() <= 1,
             "{centre}"
@@ -1281,7 +1325,7 @@ mod tests {
         // The top right corner, narrowed down as far as it goes.
         let mut area = FRAME;
         let mut steps = 0;
-        while let Some(cell) = narrow(area, 2) {
+        while let Some(cell) = narrow(area, &grid, 2) {
             assert_eq!(cell.max.x, FRAME.max.x, "always the right edge");
             assert_eq!(cell.min.y, FRAME.min.y, "always the top");
             area = cell;
@@ -1292,22 +1336,55 @@ mod tests {
     }
 
     #[test]
+    fn the_default_grid_is_four_across_three_down() {
+        let grid = default_grid();
+        assert_eq!((grid.rows(), grid.cols), (3, 4));
+        // 1200 × 900: `f`, second row's second cell.
+        let f = grid.keys.iter().position(|key| *key == 'f').unwrap();
+        assert_eq!(
+            narrow(FRAME, &grid, f).unwrap(),
+            IRect::new(300, 300, 600, 600)
+        );
+    }
+
+    /// The cells the grid narrows through, all the way, and the last one,
+    /// which its key clicks.
+    fn cells_down(display: IRect, grid: &GridKeys, index: usize) -> Vec<IRect> {
+        let mut cells = vec![display];
+        while labelled(*cells.last().unwrap(), grid) {
+            cells.push(narrow(*cells.last().unwrap(), grid, index).unwrap());
+        }
+        cells.split_off(1)
+    }
+
+    #[test]
     fn how_deep_the_grid_goes_follows_the_display_size_in_points() {
-        // How many keys narrow the grid before the one that clicks.
-        let depth = |display: IRect| {
-            let mut area = display;
-            let mut steps = 0;
-            while labelled(area) {
-                area = narrow(area, 4).unwrap();
-                steps += 1;
-            }
-            steps - 1
-        };
-        // 2560 × 1400: three keys narrow (down to 95 × 52), the fourth clicks
-        // within a 32 × 17 cell.
-        assert_eq!(depth(IRect::new(0, 0, 2560, 1400)), 3);
-        // A 1440 × 900 laptop: one step fewer.
-        assert_eq!(depth(IRect::new(0, 0, 1440, 900)), 2);
+        let size = |cell: &IRect| (cell.width(), cell.height());
+        let (grid, neru) = (default_grid(), square());
+        // 2560 × 1400: three keys narrow, the fourth clicks, within a
+        // 10 × 17 cell (3 × 3: 32 × 17).
+        let big = IRect::new(0, 0, 2560, 1400);
+        let cells = cells_down(big, &grid, 5);
+        assert_eq!(cells.len(), 4);
+        assert_eq!(size(cells.last().unwrap()), (10, 17));
+        let cells = cells_down(big, &neru, 4);
+        assert_eq!(cells.len(), 4);
+        assert_eq!(size(cells.last().unwrap()), (32, 17));
+        // A 1440 × 900 laptop: one step fewer, within 23 × 33 (3 × 3: 53 × 33).
+        let laptop = IRect::new(0, 0, 1440, 900);
+        let cells = cells_down(laptop, &grid, 5);
+        assert_eq!(cells.len(), 3);
+        assert_eq!(size(cells.last().unwrap()), (23, 33));
+        assert_eq!(cells_down(laptop, &neru, 4).len(), 3);
+    }
+
+    #[test]
+    fn letters_fit_cells_narrower_than_they_are_tall() {
+        let cell = |w, h| IRect::new(0, 0, w, h);
+        assert_eq!(label_size(cell(100, 100)), Some(LABEL_SIZE));
+        assert_eq!(label_size(cell(10, 17)), Some(8.5), "tall and narrow");
+        assert_eq!(label_size(cell(40, 15)), None, "too short");
+        assert_eq!(label_size(cell(7, 40)), None, "too narrow");
     }
 
     #[test]

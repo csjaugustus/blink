@@ -10,6 +10,17 @@ use crate::manager::{Origin, origin_to};
 use crate::platform::Modifiers;
 use crate::point_mode::{PointMode, narrow};
 
+/// `area` narrowed to the cell of the grid key `key`.
+fn cell_of(area: IRect, key: char) -> IRect {
+    let grid = Config::default().point_mode_grid_keys();
+    let index = grid
+        .keys
+        .iter()
+        .position(|k| *k == key)
+        .expect("a grid key");
+    narrow(area, &grid, index).expect("room to narrow")
+}
+
 use super::*;
 
 const SPACE: u8 = 0x31;
@@ -94,18 +105,18 @@ fn test_display() -> IRect {
     IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT)
 }
 
-/// The grid keys (`rtyfghvbn`, a 3 × 3 block) narrow the grid a cell at a
+/// The grid keys (`er ui / df jk / cv m,`, 4 × 3) narrow the grid a cell at a
 /// time and take the pointer to the cell's middle; the arrows nudge it from
 /// there, and Space clicks.
 #[test]
 fn grid_keys_narrow_and_take_the_pointer_along() {
     let step = Config::default().point_mode_nudge();
-    let middle = narrow(test_display(), 4).unwrap();
-    let top_of_middle = narrow(middle, 1).unwrap();
+    let middle = cell_of(test_display(), 'f');
+    let top_of_middle = cell_of(middle, 'r');
     let commands = vec![
         start(),
-        letter('g'), // the middle cell
-        letter('t'), // and the top middle of that
+        letter('f'), // left of the middle
+        letter('r'), // and the top of that, left of its middle
         release(LEFT),
         press(SPACE),
     ];
@@ -196,7 +207,7 @@ fn the_grid_covers_the_display_with_the_cursor() {
         .set_cursor_position(Origin::new(TEST_DISPLAY_WIDTH + 300, 400));
     let right = RIGHT;
     let step = Config::default().point_mode_nudge();
-    let cell = narrow(external, 5).unwrap();
+    let cell = cell_of(external, 'j');
 
     harness
         .on_iteration(0, move |world, _state| {
@@ -216,7 +227,7 @@ fn the_grid_covers_the_display_with_the_cursor() {
                 "nudged right twice"
             );
         })
-        .run(vec![start(), letter('h'), release(right), release(right)]);
+        .run(vec![start(), letter('j'), release(right), release(right)]);
 }
 
 #[test]
@@ -282,11 +293,11 @@ fn a_held_nudge_glides_faster_and_stops_on_release() {
 /// The arrow keys go anywhere, not just within the grid's cell.
 #[test]
 fn the_arrows_go_beyond_the_grid() {
-    let cell = narrow(narrow(test_display(), 4).unwrap(), 4).unwrap();
+    let cell = cell_of(cell_of(test_display(), 'f'), 'f');
     let commands = vec![
         start(),
-        letter('g'),
-        letter('g'),
+        letter('f'),
+        letter('f'),
         press(LEFT),
         press(ESCAPE),
     ];
@@ -334,7 +345,7 @@ fn the_mouse_moving_off_the_spot_puts_the_hint_out() {
 
 #[test]
 fn cmd_space_right_clicks_and_leaves() {
-    let commands = vec![start(), letter('g'), press_cmd(SPACE)];
+    let commands = vec![start(), letter('f'), press_cmd(SPACE)];
 
     TestHarness::new()
         .with_windows(1)
@@ -342,7 +353,7 @@ fn cmd_space_right_clicks_and_leaves() {
             assert!(!active(world), "a right click leaves");
             assert_eq!(
                 state.right_clicks(),
-                vec![narrow(test_display(), 4).unwrap().center()]
+                vec![cell_of(test_display(), 'f').center()]
             );
             assert_eq!(state.clicks(), vec![], "never a left click");
         })
@@ -378,11 +389,11 @@ fn a_hotkey_runs_under_point_mode_and_leaves_it_on() {
 #[test]
 fn backspace_widens_the_grid_back() {
     const BACKSPACE: u8 = 0x33;
-    let middle = narrow(test_display(), 4).unwrap();
+    let middle = cell_of(test_display(), 'f');
     let commands = vec![
         start(),
-        letter('g'),
-        letter('n'),
+        letter('f'),
+        letter('m'),
         press(BACKSPACE),
         press(BACKSPACE),
         press(BACKSPACE),
@@ -411,15 +422,15 @@ fn backspace_widens_the_grid_back() {
 #[test]
 fn the_last_grid_key_clicks() {
     let mut cells = vec![test_display()];
-    while crate::point_mode::labelled(*cells.last().unwrap()) {
-        let cell = narrow(*cells.last().unwrap(), 0).unwrap();
-        cells.push(cell);
+    let grid = Config::default().point_mode_grid_keys();
+    while crate::point_mode::labelled(*cells.last().unwrap(), &grid) {
+        cells.push(cell_of(*cells.last().unwrap(), 'e'));
     }
     // 1024 × 768: two keys narrow, the third clicks.
     assert_eq!(cells.len(), 4, "{cells:?}");
     let last = *cells.last().unwrap();
     let narrowed = cells[2];
-    let commands = vec![start(), letter('r'), letter('r'), letter('r')];
+    let commands = vec![start(), letter('e'), letter('e'), letter('e')];
 
     TestHarness::new()
         .with_windows(1)

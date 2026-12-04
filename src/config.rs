@@ -1041,7 +1041,7 @@ impl Config {
     }
 
     /// Point mode's recursive grid keys, one per cell, row by row.
-    pub fn point_mode_grid_keys(&self) -> Vec<char> {
+    pub fn point_mode_grid_keys(&self) -> point_mode::GridKeys {
         self.inner().point_mode.as_ref().map_or_else(
             || point_mode::PointModeOptions::default().grid_keys(),
             point_mode::PointModeOptions::grid_keys,
