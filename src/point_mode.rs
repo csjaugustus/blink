@@ -31,8 +31,8 @@ use objc2_app_kit::{
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGDirectDisplayID;
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSNumber, NSPoint,
-    NSRect, NSSize, NSString, ns_string,
+    NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSNumber, NSObject,
+    NSPoint, NSRect, NSSize, NSString, ns_string,
 };
 use objc2_quartz_core::{
     CABasicAnimation, CACurrentMediaTime, CAKeyframeAnimation, CALayer, CAMediaTiming, CATextLayer,
@@ -255,6 +255,9 @@ pub struct PointMode {
     /// A window focus moved to with hints showing, and when: its hints are
     /// read once it sits still there.
     pub rehint: Option<(Entity, std::time::Duration)>,
+    /// Where point mode last clicked as it left: a picked cell glitches out
+    /// from there.
+    pub clicked: Option<Origin>,
 }
 
 /// What a key does on the grid.
@@ -318,6 +321,9 @@ pub(crate) enum Pieces {
     Columns { row: usize, kept: usize },
     /// Every row, as the grid comes up: from the middle out.
     All,
+    /// Every spot of the picked cell, as point mode clicks spot `from`:
+    /// from there out.
+    Spots { from: usize },
 }
 
 /// A grid step that glitches: narrowing takes the pieces away (`out`),
@@ -391,6 +397,48 @@ pub(crate) fn grid_opening(active: &ActivePoint) -> Option<Glitch> {
     })
 }
 
+/// Point mode leaving with a click at `at`, over the grid as `shown`: with
+/// a cell picked and the click on one of its spots, the cell glitches out
+/// from that spot.
+pub(crate) fn click_glitch(shown: &ActivePoint, at: Origin) -> Option<Glitch> {
+    let cell = shown.cell?;
+    if shown.overlay != PointOverlay::Grid || !shown.show_grid {
+        return None;
+    }
+    let (keys, cell) = (&shown.keys, shown.grid.cell(shown.frame, cell));
+    let from = (0..keys.cells.len()).find(|spot| {
+        let rect = cell_rect(cell, keys.rows(), keys.cols, *spot);
+        rect.contains(at) && at.x < rect.max.x && at.y < rect.max.y
+    })?;
+    Some(Glitch {
+        pieces: Pieces::Spots { from },
+        out: true,
+    })
+}
+
+/// How soon spot `at` of a cell cut `rows` × `cols` goes once spot `from` is
+/// clicked, as a distance for [`glitch_frames`]: the clicked spot first (1,
+/// as if the farthest), the spot farthest from it last (0).
+pub(crate) fn away_from_click(rows: usize, cols: usize, from: usize, at: usize) -> f64 {
+    let cols = cols.max(1);
+    let float = |n: usize| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
+    let distance = |a: usize, b: usize| {
+        let (dr, dc) = (
+            float(a / cols) - float(b / cols),
+            float(a % cols) - float(b % cols),
+        );
+        dr.hypot(dc)
+    };
+    let farthest = (0..rows * cols)
+        .map(|spot| distance(from, spot))
+        .fold(0.0, f64::max);
+    if farthest > 0.0 {
+        1.0 - distance(from, at) / farthest
+    } else {
+        1.0
+    }
+}
+
 /// The glitch, all of it: snappy, so it never holds anything up (and keys
 /// typed during it act at once all the same).
 const GLITCH_DURATION: f64 = 0.15;
@@ -399,9 +447,10 @@ const GLITCH_FRAMES: usize = 9;
 /// The share of the glitch each piece spends breaking up, the outermost
 /// first and the one next to what is kept last.
 const GLITCH_WINDOW: f64 = 0.5;
-/// The pixel blocks a piece breaks into, in points, and the most of them a
-/// piece jitters sideways by.
+/// The pixel blocks a piece breaks into, in points (half that for a
+/// cell's small spots), and the most of them a piece jitters sideways by.
 const GLITCH_BLOCK: i32 = 8;
+const GLITCH_SPOT_BLOCK: i32 = 4;
 const GLITCH_SHIFT: f64 = 3.0;
 
 /// One frame of a piece's glitch.
@@ -430,10 +479,10 @@ fn noise(seed: u64, frame: usize, at: usize) -> f64 {
 
 /// A piece's frames as it goes, whole to gone: `away` is how far it is from
 /// what is kept (0 next to it, 1 the farthest), `blocks` how many it breaks
-/// into. It starts breaking up at once if it is the farthest, and is gone
+/// into, `block` their size in points. It starts breaking up at once if it is the farthest, and is gone
 /// by the end if it is the nearest; while it breaks up it flickers, jitters
 /// sideways and loses ever more blocks.
-pub(crate) fn glitch_frames(away: f64, blocks: usize, seed: u64) -> Vec<GlitchFrame> {
+pub(crate) fn glitch_frames(away: f64, blocks: usize, block: i32, seed: u64) -> Vec<GlitchFrame> {
     let gone = GLITCH_WINDOW + (1.0 - GLITCH_WINDOW) * (1.0 - away.clamp(0.0, 1.0));
     let frames = f64::from(u32::try_from(GLITCH_FRAMES).unwrap_or(1));
     (0..GLITCH_FRAMES)
@@ -453,7 +502,7 @@ pub(crate) fn glitch_frames(away: f64, blocks: usize, seed: u64) -> Vec<GlitchFr
                 shown: broken < 1.0 && noise(seed, frame, usize::MAX - 1) >= 0.3 * broken,
                 // At most a few blocks: the cast cannot truncate.
                 #[allow(clippy::cast_possible_truncation)]
-                shift: shift as i32 * GLITCH_BLOCK,
+                shift: shift as i32 * block,
                 mask: (0..blocks)
                     .map(|block| noise(seed, frame, block) >= 0.85 * broken)
                     .collect(),
@@ -773,6 +822,7 @@ pub(crate) fn drive_point_mode(
                 // end it). Tab switches between hints and the grid.
                 if mode.active.is_none() {
                     mode.active = start(&displays, &window_manager, &config);
+                    mode.clicked = None;
                     if let Some(active) = mode.active.as_mut()
                         && active.overlay == PointOverlay::Hints
                     {
@@ -814,6 +864,7 @@ pub(crate) fn drive_point_mode(
                                 window_manager.warp_mouse(at);
                                 last.warped(at);
                                 leave(&mut mode, &mut glide);
+                                mode.clicked = Some(at);
                                 if *cmd {
                                     debug!("point mode: grid right click at {at}");
                                     window_manager.right_click(at);
@@ -856,6 +907,7 @@ pub(crate) fn drive_point_mode(
                     }
                     PointAction::Click => {
                         leave(&mut mode, &mut glide);
+                        mode.clicked = cursor;
                         if let Some(cursor) = cursor {
                             debug!("point mode: click at {cursor}");
                             window_manager.left_click(cursor);
@@ -863,6 +915,7 @@ pub(crate) fn drive_point_mode(
                     }
                     PointAction::RightClick => {
                         leave(&mut mode, &mut glide);
+                        mode.clicked = cursor;
                         if let Some(cursor) = cursor {
                             debug!("point mode: right click at {cursor}");
                             window_manager.right_click(cursor);
@@ -986,7 +1039,7 @@ pub(crate) fn update_point_indicator(
     };
     match &mode.active {
         Some(active) => manager.show(active),
-        None => manager.hide(),
+        None => manager.hide(mode.clicked),
     }
 }
 
@@ -1440,7 +1493,7 @@ fn glitch_piece(
     active: &ActivePoint,
     pieces: Pieces,
     at: usize,
-) -> (IRect, Vec<NSRect>, Vec<Label>) {
+) -> (IRect, Vec<NSRect>, Vec<Label>, f64) {
     let (frame, grid, look) = (active.frame, &active.grid, look(active.theme));
     let local = local_to(frame);
     match pieces {
@@ -1462,7 +1515,7 @@ fn glitch_piece(
                     pill: None,
                 })
                 .collect();
-            (band, lines, labels)
+            (band, lines, labels, look.wash_alpha)
         }
         Pieces::Columns { row, .. } => {
             let index = row * grid.cols + at;
@@ -1472,7 +1525,31 @@ fn glitch_piece(
                 cell: local(cell),
                 pill: None,
             };
-            (cell, outline(local(cell)), vec![label])
+            (cell, outline(local(cell)), vec![label], look.wash_alpha)
+        }
+        Pieces::Spots { .. } => {
+            let (keys, cell) = (&active.keys, active.cell.unwrap_or(0));
+            let spot = cell_rect(grid.cell(frame, cell), keys.rows(), keys.cols, at);
+            let label = keys.cells.get(at).and_then(|(key, _)| {
+                label_size(spot).map(|size| Label {
+                    text: glowing(
+                        &key.to_ascii_uppercase().to_string(),
+                        look.text,
+                        1.0,
+                        size,
+                        look.glow,
+                    ),
+                    cell: local(spot),
+                    pill: None,
+                })
+            });
+            let lines = outline(local(spot));
+            (
+                spot,
+                lines,
+                label.into_iter().collect(),
+                look.cell_wash_alpha,
+            )
         }
     }
 }
@@ -1499,13 +1576,18 @@ fn glitch_view(
         Pieces::Rows { kept } => (active.grid.rows, Some(kept)),
         Pieces::Columns { kept, .. } => (active.grid.cols, Some(kept)),
         Pieces::All => (active.grid.rows, None),
+        Pieces::Spots { .. } => (active.keys.cells.len(), None),
+    };
+    let block_size = match glitch.pieces {
+        Pieces::Spots { .. } => GLITCH_SPOT_BLOCK,
+        _ => GLITCH_BLOCK,
     };
     let seed = CACurrentMediaTime().to_bits();
     for at in 0..len {
         if kept == Some(at) && glitch.out {
             continue;
         }
-        let (area, lines, labels) = glitch_piece(active, glitch.pieces, at);
+        let (area, lines, labels, wash) = glitch_piece(active, glitch.pieces, at);
         let whole = local(area);
         // Drawn in the piece's own coordinates.
         let back = NSPoint::new(-whole.origin.x, -whole.origin.y);
@@ -1513,7 +1595,7 @@ fn glitch_view(
             mtm,
             whole,
             GridViewIvars {
-                wash: Some((moved(whole, back), look.wash, look.wash_alpha)),
+                wash: Some((moved(whole, back), look.wash, wash)),
                 line: look.line,
                 lines: lines.into_iter().map(|line| moved(line, back)).collect(),
                 labels: labels
@@ -1537,53 +1619,70 @@ fn glitch_view(
             continue;
         }
         let blocks = |span: f64| {
-            let span = (span / f64::from(GLITCH_BLOCK)).ceil().max(1.0);
+            let span = (span / f64::from(block_size)).ceil().max(1.0);
             // A display's width in blocks: the cast cannot truncate.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let span = span as usize;
             span
         };
         let (cols, rows) = (blocks(whole.size.width), blocks(whole.size.height));
-        let away = kept.map_or_else(|| away_from_middle(len, at), |kept| away(len, kept, at));
-        let mut frames = glitch_frames(away, cols * rows, seed ^ at as u64);
+        let away = match (glitch.pieces, kept) {
+            (Pieces::Spots { from }, _) => {
+                away_from_click(active.keys.rows(), active.keys.cols, from, at)
+            }
+            (_, Some(kept)) => away(len, kept, at),
+            (_, None) => away_from_middle(len, at),
+        };
+        let mut frames = glitch_frames(away, cols * rows, block_size, seed ^ at as u64);
         if !glitch.out {
             frames.reverse();
         }
-        let mask = CALayer::new();
-        let block = f64::from(GLITCH_BLOCK);
-        mask.setFrame(CGRect::new(
-            CGPoint::new(0.0, 0.0),
-            CGSize::new(
-                block * f64::from(u32::try_from(cols).unwrap_or(1)),
-                block * f64::from(u32::try_from(rows).unwrap_or(1)),
-            ),
-        ));
-        mask.setMagnificationFilter(unsafe { kCAFilterNearest });
-        let images: Vec<Retained<AnyObject>> = frames
-            .iter()
-            .filter_map(|frame| mask_image(&frame.mask, cols, rows))
-            .collect();
-        if images.len() != frames.len() {
-            continue;
-        }
-        unsafe { mask.setContents(images.first().map(|image| &**image)) };
-        unsafe { layer.setMask(Some(&mask)) };
-        let number = |value: f64| -> Retained<AnyObject> {
-            unsafe { Retained::cast_unchecked(NSNumber::new_f64(value)) }
-        };
-        let shown = frames
-            .iter()
-            .map(|frame| number(if frame.shown { 1.0 } else { 0.0 }))
-            .collect();
-        let shift = frames
-            .iter()
-            .map(|frame| number(f64::from(frame.shift)))
-            .collect();
-        keyframes(&layer, ns_string!("opacity"), shown);
-        keyframes(&layer, ns_string!("transform.translation.x"), shift);
-        keyframes(&mask, ns_string!("contents"), images);
+        play_glitch(&layer, &frames, (cols, rows), block_size);
     }
     view
+}
+
+/// Plays `frames` on a piece's `layer`: shown or not, shifted sideways, and
+/// masked to the blocks (`cols` × `rows` of `block_size` points) that show.
+fn play_glitch(
+    layer: &CALayer,
+    frames: &[GlitchFrame],
+    (cols, rows): (usize, usize),
+    block_size: i32,
+) {
+    let mask = CALayer::new();
+    let block = f64::from(block_size);
+    mask.setFrame(CGRect::new(
+        CGPoint::new(0.0, 0.0),
+        CGSize::new(
+            block * f64::from(u32::try_from(cols).unwrap_or(1)),
+            block * f64::from(u32::try_from(rows).unwrap_or(1)),
+        ),
+    ));
+    mask.setMagnificationFilter(unsafe { kCAFilterNearest });
+    let images: Vec<Retained<AnyObject>> = frames
+        .iter()
+        .filter_map(|frame| mask_image(&frame.mask, cols, rows))
+        .collect();
+    if images.len() != frames.len() {
+        return;
+    }
+    unsafe { mask.setContents(images.first().map(|image| &**image)) };
+    unsafe { layer.setMask(Some(&mask)) };
+    let number = |value: f64| -> Retained<AnyObject> {
+        unsafe { Retained::cast_unchecked(NSNumber::new_f64(value)) }
+    };
+    let shown = frames
+        .iter()
+        .map(|frame| number(if frame.shown { 1.0 } else { 0.0 }))
+        .collect();
+    let shift = frames
+        .iter()
+        .map(|frame| number(f64::from(frame.shift)))
+        .collect();
+    keyframes(layer, ns_string!("opacity"), shown);
+    keyframes(layer, ns_string!("transform.translation.x"), shift);
+    keyframes(&mask, ns_string!("contents"), images);
 }
 
 /// A mask of `cols` × `rows` blocks: opaque where `mask` shows a block,
@@ -1776,6 +1875,15 @@ impl PointIndicatorManager {
         if self.shown.as_ref() == Some(active) {
             return;
         }
+        // Back before a click's glitch has played out: keep the panel up.
+        if let Some(panel) = &self.panel {
+            unsafe {
+                let _: () = msg_send![
+                    <NSObject as objc2::ClassType>::class(),
+                    cancelPreviousPerformRequestsWithTarget: &**panel
+                ];
+            }
+        }
         // On screen at once: no implicit fades as layers and views go in.
         CATransaction::begin();
         CATransaction::setDisableActions(true);
@@ -1894,15 +2002,42 @@ impl PointIndicatorManager {
         self.shown = Some(active.clone());
     }
 
-    fn hide(&mut self) {
-        if self.shown.take().is_some()
-            && let Some(panel) = &self.panel
-        {
+    /// Takes the grid or the hints down: at once, or, as point mode clicks
+    /// at `clicked` on a picked cell, once the cell has glitched out from
+    /// the clicked spot (all else going at once).
+    fn hide(&mut self, clicked: Option<Origin>) {
+        let Some(shown) = self.shown.take() else {
+            return;
+        };
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        self.grid = None;
+        self.glitch = None;
+        let glitch = clicked.and_then(|at| click_glitch(&shown, at));
+        let Some(glitch) = glitch else {
             panel.orderOut(None::<&AnyObject>);
             // Drop the views.
             panel.setContentView(None);
-            self.grid = None;
-            self.glitch = None;
+            return;
+        };
+        let size = NSSize::new(
+            f64::from(shown.frame.width()),
+            f64::from(shown.frame.height()),
+        );
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        let view = glitch_view(self.mtm, &shown, glitch, size);
+        panel.setContentView(Some(&view));
+        CATransaction::commit();
+        // Down once it has played out; the views go with the next showing.
+        unsafe {
+            let _: () = msg_send![
+                &**panel,
+                performSelector: objc2::sel!(orderOut:),
+                withObject: None::<&AnyObject>,
+                afterDelay: GLITCH_DURATION
+            ];
         }
     }
 }
@@ -2153,8 +2288,8 @@ mod tests {
     fn the_farthest_piece_breaks_up_first_and_every_piece_is_gone_by_the_end() {
         let whole =
             |frame: &GlitchFrame| frame.shown && frame.shift == 0 && frame.mask.iter().all(|b| *b);
-        let far = glitch_frames(1.0, 40, 7);
-        let near = glitch_frames(0.0, 40, 7);
+        let far = glitch_frames(1.0, 40, GLITCH_BLOCK, 7);
+        let near = glitch_frames(0.0, 40, GLITCH_BLOCK, 7);
         assert_eq!(far.len(), GLITCH_FRAMES);
         assert!(whole(&far[0]) && whole(&near[0]), "both start whole");
         let broken_at = |frames: &[GlitchFrame]| frames.iter().position(|f| !whole(f));
@@ -2167,8 +2302,8 @@ mod tests {
         assert!(far.iter().skip(GLITCH_FRAMES * 2 / 3).all(|f| !f.shown));
         assert!(!whole(&near[GLITCH_FRAMES - 1]));
         assert_eq!(
-            glitch_frames(0.5, 40, 7),
-            glitch_frames(0.5, 40, 7),
+            glitch_frames(0.5, 40, GLITCH_BLOCK, 7),
+            glitch_frames(0.5, 40, GLITCH_BLOCK, 7),
             "the same each time"
         );
         assert!(
@@ -2196,6 +2331,35 @@ mod tests {
         assert_eq!(away_from_middle(5, 3), 0.5);
         assert_eq!(away_from_middle(4, 1), away_from_middle(4, 2));
         assert_eq!(away_from_middle(1, 0), 0.0);
+    }
+
+    #[test]
+    fn a_click_on_a_picked_cell_glitches_it_out_from_the_clicked_spot() {
+        let mut cell = on_the_grid();
+        grid_key(&mut cell, 'c');
+        grid_key(&mut cell, 'e');
+        let picked = cell.grid.cell(FRAME, 2 * cell.grid.cols + 4);
+        let spot = cell_rect(picked, 3, 10, 13);
+        assert_eq!(
+            click_glitch(&cell, spot.center()),
+            Some(Glitch {
+                pieces: Pieces::Spots { from: 13 },
+                out: true,
+            })
+        );
+        // Off the cell, or with no cell picked, nothing glitches.
+        assert_eq!(click_glitch(&cell, picked.max + IVec2::ONE), None);
+        let mut row = on_the_grid();
+        grid_key(&mut row, 'c');
+        assert_eq!(click_glitch(&row, picked.center()), None);
+    }
+
+    #[test]
+    fn the_clicked_spot_goes_first_and_the_farthest_last() {
+        assert_eq!(away_from_click(3, 10, 0, 0), 1.0);
+        assert_eq!(away_from_click(3, 10, 0, 29), 0.0);
+        assert!(away_from_click(3, 10, 0, 1) > away_from_click(3, 10, 0, 2));
+        assert_eq!(away_from_click(1, 1, 0, 0), 1.0);
     }
 
     #[test]
