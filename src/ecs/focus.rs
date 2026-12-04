@@ -119,6 +119,7 @@ impl Plugin for FocusEventsPlugin {
         app.init_resource::<FocusHistory>();
         app.init_resource::<KeyboardIntent>();
         app.init_resource::<LastPointer>();
+        app.init_resource::<PendingSpot>();
         app.init_resource::<PointerRide>();
         app.add_message::<PageHapticRequest>();
         app.add_systems(
@@ -145,9 +146,11 @@ impl Plugin for FocusEventsPlugin {
                 remember_pointer
                     .in_set(super::PreUpdateSet::Demux)
                     .after(super::systems::demux_input_events)
+                    .after(note_keybinds)
                     .run_if(
                         bevy::ecs::schedule::common_conditions::on_message::<InputEvent>
-                            .or_eager(|last: Res<LastPointer>| last.1.is_some()),
+                            .or_eager(|last: Res<LastPointer>| last.1.is_some())
+                            .or_eager(|pending: Res<PendingSpot>| pending.0.is_some()),
                     ),
             ),
         );
@@ -798,43 +801,118 @@ pub(crate) fn at_rest(entity: Entity, windows: &WindowMotion, strips: &StripMoti
             .all(|(_, moving, scrolling)| !moving && !scrolling)
 }
 
-/// Remembers where the pointer is on the focused window whenever the user
-/// moves it, with the mouse or with point mode.
+/// How long the pointer has to rest on a spot for it to be remembered: less,
+/// and it was only passing through, likely on its way to another window.
+const POINTER_REST: Duration = Duration::from_millis(400);
+
+/// A spot the mouse moved the pointer to on the focused window, not yet
+/// remembered: when it was last moved, the window, the spot on it, and
+/// where on screen the pointer was.
+#[derive(Clone, Copy, Debug)]
+struct Pending {
+    entity: Entity,
+    memory: PointerMemory,
+    at: Origin,
+    since: Duration,
+}
+
+/// The spot the pointer is on, waiting to be remembered (see
+/// [`remember_pointer`]).
+#[derive(Debug, Default, Resource)]
+pub struct PendingSpot(Option<Pending>);
+
+/// Remembers where the user puts the pointer on the focused window. A spot
+/// the pointer only passed over is not one: the last moves on a window are
+/// most often its way out, to click another one, and keyboard focus coming
+/// back would put the pointer at the window's edge. So the mouse's spot is
+/// remembered once the pointer rests on it ([`POINTER_REST`]), is clicked
+/// there, a key binding comes while it is there, or focus moves on (a swipe,
+/// say) with the pointer still on it. If the pointer moves off the window
+/// first, the window keeps the spot it had (its middle, if none). Where
+/// point mode puts the pointer is remembered at once.
+#[allow(clippy::too_many_arguments)]
 fn remember_pointer(
     mut input: MessageReader<InputEvent>,
     focused: Query<Entity, With<FocusedMarker>>,
     windows: Windows,
     memories: Query<&PointerMemory>,
     config: Res<Config>,
+    keyboard: KeyboardNavigation,
     mut last: ResMut<LastPointer>,
+    mut pending: ResMut<PendingSpot>,
     mut commands: Commands,
 ) {
+    let now = keyboard.clock.elapsed();
+    let mut keep = |entity: Entity, memory: PointerMemory| {
+        if memories.get(entity).ok() != Some(&memory) {
+            commands.entity(entity).try_insert(memory);
+        }
+    };
+    let focus = focused.single().ok();
+    // The spot waiting from before: kept if the pointer rested on it, a key
+    // binding came since, or focus moved on with the pointer still there.
+    if let Some(spot) = pending.0 {
+        let rested = now.saturating_sub(spot.since) >= POINTER_REST;
+        let keyed = keyboard
+            .intent
+            .0
+            .is_some_and(|pressed| pressed >= spot.since);
+        let left = focus != Some(spot.entity);
+        if rested || keyed || (left && last.0 == Some(spot.at)) {
+            keep(spot.entity, spot.memory);
+            pending.0 = None;
+        } else if left {
+            debug!("pointer passed over {}: its spot is kept", spot.entity);
+            pending.0 = None;
+        }
+    }
+    let mut clicked = false;
     let moved = input
         .read()
         .filter_map(|InputEvent(event)| match event {
-            Event::MouseMoved { point, .. }
-            | Event::MouseDown { point, .. }
-            | Event::MouseDragged { point, .. } => Some(origin_from(*point)),
+            Event::MouseDown { point, .. } => {
+                clicked = true;
+                Some(origin_from(*point))
+            }
+            Event::MouseMoved { point, .. } | Event::MouseDragged { point, .. } => {
+                Some(origin_from(*point))
+            }
             _ => None,
         })
         .last()
         .filter(|point| last.0 != Some(*point));
-    let Some(point) = last.1.take().or(moved) else {
+    let pointed = last.1.take();
+    let Some(point) = pointed.or(moved) else {
         return;
     };
     last.0 = Some(point);
     if !config.mouse_follows_focus() {
         return;
     }
-    let Ok(entity) = focused.single() else {
+    let Some(entity) = focus else {
         return;
     };
-    if let Some(memory) = windows
+    let Some(memory) = windows
         .frame(entity)
         .and_then(|frame| PointerMemory::of(point, frame))
-        && memories.get(entity).ok() != Some(&memory)
-    {
-        commands.entity(entity).try_insert(memory);
+    else {
+        // Off the window: whatever was waiting was on the way out.
+        if pending.0.is_some_and(|spot| spot.entity == entity) {
+            debug!("pointer left {entity}: its spot is kept");
+            pending.0 = None;
+        }
+        return;
+    };
+    if pointed.is_some() || clicked {
+        keep(entity, memory);
+        pending.0 = None;
+    } else {
+        pending.0 = Some(Pending {
+            entity,
+            memory,
+            at: point,
+            since: now,
+        });
     }
 }
 

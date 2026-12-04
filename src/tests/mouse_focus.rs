@@ -912,3 +912,81 @@ fn the_pointer_comes_back_to_its_spot_after_the_window_went_off_screen() {
     let frame = frame_of(h.world(), 0);
     assert_eq!(h.mock_state.cursor_position(), frame.min + spot);
 }
+
+/// The user's mouse moving to `at` on the way somewhere, a frame later.
+fn mouse_passes(h: &mut TestHarness, at: Origin) {
+    h.mock_state.set_cursor_position(at);
+    h.world().write_message::<Event>(Event::MouseMoved {
+        point: crate::manager::origin_to(at),
+        modifiers: Modifiers::empty(),
+    });
+    h.advance(Duration::from_millis(16));
+}
+
+/// The pointer's way out of a window, to click the one beside it, says
+/// nothing about where the user keeps it there: the window remembers where
+/// the pointer rested, not where it crossed its edge.
+#[test]
+fn the_pointer_on_its_way_out_does_not_move_a_windows_spot() {
+    let mut h = TestHarness::new()
+        .with_config(memory_config())
+        .with_windows(2);
+    h.run(vec![Event::Command {
+        command: Command::PrintState,
+    }]);
+    assert_focused!(h.world(), 0);
+    let frame = frame_of(h.world(), 0);
+    let spot = frame.min + Origin::new(frame.width() / 3, frame.height() / 2);
+    mouse_passes(&mut h, spot);
+    h.advance(Duration::from_millis(600));
+
+    // Off to the right, across window 0's edge and onto window 1.
+    let y = spot.y;
+    for x in [spot.x + 80, spot.x + 200, frame.max.x - 30, frame.max.x - 4] {
+        mouse_passes(&mut h, Origin::new(x, y));
+    }
+    mouse_passes(&mut h, Origin::new(frame.max.x + 40, y));
+
+    h.run(vec![focus(Direction::East), focus(Direction::West)]);
+    assert_focused!(h.world(), 0);
+    let offset = spot - frame.min;
+    let frame = frame_of(h.world(), 0);
+    let expected = frame.min + offset;
+    let cursor = h.mock_state.cursor_position();
+    assert!(
+        (cursor - expected).abs().max_element() <= 1,
+        "back at the spot rested on, {expected:?}, not the edge: {cursor:?}"
+    );
+}
+
+/// A window the pointer only ever crossed keeps its middle.
+#[test]
+fn a_window_the_pointer_only_crossed_keeps_its_middle() {
+    let mut h = TestHarness::new()
+        .with_config(memory_config())
+        .with_windows(2);
+    h.run(vec![Event::Command {
+        command: Command::PrintState,
+    }]);
+    let frame = frame_of(h.world(), 0);
+    let y = frame.min.y + frame.height() / 4;
+    for x in [frame.min.x + 20, frame.min.x + 300, frame.max.x - 10] {
+        mouse_passes(&mut h, Origin::new(x, y));
+    }
+    mouse_passes(&mut h, Origin::new(frame.max.x + 40, y));
+
+    h.run(vec![focus(Direction::East), focus(Direction::West)]);
+    assert_focused!(h.world(), 0);
+    let frame = frame_of(h.world(), 0);
+    let visible = frame.intersect(bevy::math::IRect::new(
+        0,
+        0,
+        TEST_DISPLAY_WIDTH,
+        TEST_DISPLAY_HEIGHT,
+    ));
+    let cursor = h.mock_state.cursor_position();
+    assert!(
+        (cursor - visible.center()).abs().max_element() <= 2,
+        "its middle, not where the pointer crossed: {cursor:?} on {frame:?}"
+    );
+}
