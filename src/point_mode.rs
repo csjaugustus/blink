@@ -25,8 +25,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBezierPath, NSFont, NSFontWeightSemibold, NSGradient, NSPanel, NSScreenSaverWindowLevel,
-    NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSBezierPath, NSFont, NSFontWeightSemibold, NSPanel, NSScreenSaverWindowLevel, NSView,
+    NSWindowAnimationBehavior, NSWindowCollectionBehavior,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGDirectDisplayID;
@@ -806,13 +806,19 @@ fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
     crate::minimap::hex(rgb, alpha).CGColor()
 }
 
-/// The grid in the hints' blue: its area washed in a gradient, its hairlines
-/// and outline (round a picked cell) a light blue, and its letters white on
-/// blue pills, as hint labels are.
-const GRID_TINT_TOP: f64 = 0.22;
-const GRID_TINT_BOTTOM: f64 = 0.08;
-const GRID_LINE_ALPHA: f64 = 0.5;
-const OUTLINE_ALPHA: f64 = 0.95;
+/// The grid: its area washed flat in turquoise (lightly over the display or a
+/// row, more over a picked cell, whose spots are small), white hairlines and
+/// a white outline round a picked cell, and white SF Mono letters with
+/// nothing behind them.
+const GRID_WASH: u32 = 0x0008_91B2;
+const GRID_WASH_ALPHA: f64 = 0.3;
+const CELL_WASH_ALPHA: f64 = 0.55;
+const GRID_WHITE: u32 = 0x00FF_FFFF;
+const GRID_LINE_ALPHA: f64 = 0.35;
+const OUTLINE_ALPHA: f64 = 0.9;
+/// The first layer's labels, and the row's letter once typed, faded.
+const GRID_LABEL_SIZE: f64 = 12.0;
+const GRID_TYPED_ALPHA: f64 = 0.55;
 
 /// A label's pill: its fill, and a hairline round it, as colour and
 /// opacity.
@@ -831,8 +837,8 @@ struct Label {
 }
 
 struct GridViewIvars {
-    /// Washed in a blue gradient, stronger at the top: the grid's area.
-    tint: Option<NSRect>,
+    /// The grid's area, washed flat in turquoise at this opacity.
+    wash: Option<(NSRect, f64)>,
     lines: Vec<NSRect>,
     /// The outline round the picked cell.
     outline: Vec<NSRect>,
@@ -850,20 +856,15 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
             let ivars = self.ivars();
-            if let Some(tint) = ivars.tint
-                && let Some(gradient) = NSGradient::initWithStartingColor_endingColor(
-                    NSGradient::alloc(),
-                    &hex(HINT_BLUE, GRID_TINT_TOP),
-                    &hex(HINT_BLUE, GRID_TINT_BOTTOM),
-                )
-            {
-                gradient.drawInRect_angle(tint, -90.0);
+            if let Some((area, alpha)) = ivars.wash {
+                hex(GRID_WASH, alpha).setFill();
+                NSBezierPath::fillRect(area);
             }
-            hex(HINT_EDGE, GRID_LINE_ALPHA).setFill();
+            hex(GRID_WHITE, GRID_LINE_ALPHA).setFill();
             for line in &ivars.lines {
                 NSBezierPath::fillRect(*line);
             }
-            hex(HINT_EDGE, OUTLINE_ALPHA).setFill();
+            hex(GRID_WHITE, OUTLINE_ALPHA).setFill();
             for line in &ivars.outline {
                 NSBezierPath::fillRect(*line);
             }
@@ -951,11 +952,12 @@ fn grid_lines(
     lines
 }
 
-/// The grid over `active`'s display, in a view of `size`. Before a cell is
-/// picked: the display cut by faint hairlines, each cell with its two-letter
-/// label (once a row's letter is typed, only that row's labels, the letter
-/// typed faded). Once picked: that cell alone, outlined, cut like the
-/// keyboard, a key's letter in each spot.
+/// The grid over `active`'s display, in a view of `size`. Before anything
+/// is typed: the whole display, cut by hairlines, each cell with its
+/// two-letter label. Once a row's letter is typed: that row alone, its
+/// letter faded in each label. Once a cell is picked: that cell alone,
+/// outlined and washed more strongly, cut like the keyboard, a key's letter
+/// in each spot.
 fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retained<GridView> {
     let frame = active.frame;
     // From screen coordinates (y down) to the view's (y up).
@@ -968,26 +970,34 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
             NSSize::new(f64::from(rect.width()), f64::from(rect.height())),
         )
     };
-    let pill = Some(Pill {
-        fill: (HINT_BLUE, HINT_BLUE_ALPHA),
-        stroke: Some((HINT_EDGE, HINT_EDGE_ALPHA)),
-    });
     let grid = &active.grid;
-    let (area, lines, outline, labels) = match active.cell {
+    let (wash, lines, outline, labels) = match active.cell {
         None => {
+            // The typed row's band across the display, or the whole of it.
+            let (area, rows) = match active.typed.chars().next() {
+                Some(row) => {
+                    let row = grid.letters.iter().position(|c| *c == row).unwrap_or(0);
+                    let cell = grid.cell(frame, row * grid.cols);
+                    (
+                        IRect::new(frame.min.x, cell.min.y, frame.max.x, cell.max.y),
+                        1,
+                    )
+                }
+                None => (frame, grid.rows),
+            };
             let typed = active.typed.len();
             let labels = (0..grid.len())
                 .filter_map(|index| {
                     let text = grid.label(index);
                     text.starts_with(&active.typed).then(|| Label {
-                        text: hint_text(&text, typed, HINT_TEXT),
+                        text: grid_text(&text, typed),
                         cell: local(grid.cell(frame, index)),
-                        pill,
+                        pill: None,
                     })
                 })
                 .collect();
-            let lines = grid_lines(frame, grid.rows, grid.cols, &local);
-            (frame, lines, Vec::new(), labels)
+            let lines = grid_lines(area, rows, grid.cols, &local);
+            ((local(area), GRID_WASH_ALPHA), lines, Vec::new(), labels)
         }
         Some(cell) => {
             let area = grid.cell(frame, cell);
@@ -999,26 +1009,40 @@ fn grid_view(mtm: MainThreadMarker, active: &ActivePoint, size: NSSize) -> Retai
                 .filter_map(|(index, (key, _))| {
                     let spot = cell_rect(area, keys.rows(), keys.cols, index);
                     label_size(spot).map(|size| Label {
-                        text: label(&key.to_ascii_uppercase().to_string(), HINT_TEXT, 1.0, size),
+                        text: label(&key.to_ascii_uppercase().to_string(), GRID_WHITE, 1.0, size),
                         cell: local(spot),
-                        pill,
+                        pill: None,
                     })
                 })
                 .collect();
             let lines = grid_lines(area, keys.rows(), keys.cols, &local);
-            (area, lines, outline(local(area)), labels)
+            let whole = local(area);
+            ((whole, CELL_WASH_ALPHA), lines, outline(whole), labels)
         }
     };
     GridView::new(
         mtm,
         NSRect::new(NSPoint::new(0.0, 0.0), size),
         GridViewIvars {
-            tint: Some(local(area)),
+            wash: Some(wash),
             lines,
             outline,
             labels,
         },
     )
+}
+
+/// A grid label: its first `typed` letters faded, the rest white.
+fn grid_text(text: &str, typed: usize) -> Retained<NSAttributedString> {
+    let text = text.to_ascii_uppercase();
+    let (head, tail) = text.split_at(typed.min(text.len()));
+    let whole = NSMutableAttributedString::new();
+    for (part, alpha) in [(head, GRID_TYPED_ALPHA), (tail, 1.0)] {
+        if !part.is_empty() {
+            whole.appendAttributedString(&label(part, GRID_WHITE, alpha, GRID_LABEL_SIZE));
+        }
+    }
+    Retained::into_super(whole)
 }
 
 /// Hairlines round `whole`, inside it.
@@ -1124,7 +1148,7 @@ fn hints_view(
         mtm,
         NSRect::new(NSPoint::new(0.0, 0.0), size),
         GridViewIvars {
-            tint: None,
+            wash: None,
             lines: Vec::new(),
             outline: Vec::new(),
             labels,

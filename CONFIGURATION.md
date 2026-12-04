@@ -278,7 +278,8 @@ shows the grid instead. Moving focus to another window while hints show
 of at least 140 × 48 points, each labelled with two letters: the first picks
 its row, the second its column (`a` to `z` by default, `grid_characters`).
 A 2560 × 1400 display has 26 rows of 18 columns; a 1440 × 900 laptop, 18
-rows of 10. Once the row's letter is typed, only that row's labels show.
+rows of 10. The grid is washed in turquoise, its labels white. Once the row's
+letter is typed, only that row shows, the rest of the display clear.
 
 The second letter takes the pointer to the cell's middle and cuts the cell
 like the keyboard, a spot under each key of `rows`:
