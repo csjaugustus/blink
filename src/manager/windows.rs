@@ -304,7 +304,6 @@ pub trait WindowApi: Send + Sync {
     /// Called when the app reports the title changed.
     fn invalidate_title(&self);
     fn identifier(&self) -> Result<String>;
-    fn child_role(&self) -> Result<bool>;
     /// Cached after the first successful read. Not a liveness check: use
     /// [`Self::is_alive`] for that.
     fn role(&self) -> Result<String>;
@@ -724,14 +723,6 @@ impl WindowApi for WindowOS {
         self.ax_element.identifier()
     }
 
-    /// Returns true if the window has a child role.
-    fn child_role(&self) -> Result<bool> {
-        let role = self.role()?;
-        Ok(["AXSheet", "AXDrawer"]
-            .iter()
-            .any(|axrole| axrole.eq(&role)))
-    }
-
     /// Retrieves the role of the window (e.g., "`AXWindow`").
     ///
     /// # Returns
@@ -988,15 +979,17 @@ impl WindowApi for WindowOS {
     fn pid(&self) -> Result<Pid> {
         self.pid
             .get_or_init(|| {
-                let pid: Pid = unsafe {
-                    NonNull::new_unchecked(self.ax_element.as_ptr::<Pid>())
-                        .byte_add(0x10)
-                        .read()
+                // The public call, not the element's private layout.
+                let mut pid: Pid = 0;
+                let status = unsafe {
+                    accessibility_sys::AXUIElementGetPid(self.ax_element.as_ptr(), &raw mut pid)
                 };
-                (pid != 0).then_some(pid).ok_or(Error::InvalidInput(format!(
-                    "can not get pid from {:?}.",
-                    self.ax_element
-                )))
+                (status == kAXErrorSuccess && pid != 0)
+                    .then_some(pid)
+                    .ok_or(Error::InvalidInput(format!(
+                        "can not get pid from {:?}.",
+                        self.ax_element
+                    )))
             })
             .clone()
     }

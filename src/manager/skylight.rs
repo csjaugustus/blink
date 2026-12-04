@@ -2,7 +2,7 @@ use std::{ffi::c_void, os::raw::c_float, ptr::NonNull};
 
 use accessibility_sys::AXUIElementRef;
 use objc2_core_foundation::{
-    CFArray, CFDictionary, CFMutableData, CFNumber, CFString, CFType, CFUUID, CGPoint, CGRect,
+    CFArray, CFDictionary, CFMutableData, CFString, CFType, CFUUID, CGPoint, CGRect,
 };
 use objc2_core_graphics::{CGDirectDisplayID, CGError};
 
@@ -239,22 +239,6 @@ unsafe extern "C" {
         cid: ConnID,
     ) -> *mut CFArray<CFDictionary<CFString, CFString>>;
 
-    /// Copies a list of associated windows for a given window ID.
-    /// This typically refers to child windows or windows grouped with the primary window.
-    ///
-    /// # Arguments
-    ///
-    /// * `cid` - The `ConnID` of the connection.
-    /// * `window_id` - The `WinID` of the window.
-    ///
-    /// # Returns
-    ///
-    /// A `NonNull<CFArray>` containing associated windows, or `NULL` if not found or an error occurs.
-    ///
-    /// # Original signature
-    /// extern `CFArrayRef` SLSCopyAssociatedWindows(int cid, `uint32_t` wid);
-    pub fn SLSCopyAssociatedWindows(cid: ConnID, window_id: WinID) -> NonNull<CFArray<CFNumber>>;
-
     /// Queries windows based on a provided `CFArray` of window IDs.
     ///
     /// # Arguments
@@ -269,11 +253,8 @@ unsafe extern "C" {
     ///
     /// # Original signature
     /// extern `CFTypeRef` SLSWindowQueryWindows(int cid, `CFArrayRef` windows, int count);
-    pub fn SLSWindowQueryWindows(
-        cid: ConnID,
-        windows: *const CFArray,
-        count: isize,
-    ) -> NonNull<CFType>;
+    pub fn SLSWindowQueryWindows(cid: ConnID, windows: *const CFArray, count: isize)
+    -> *mut CFType;
 
     /// Copies windows from a window query result.
     ///
@@ -287,7 +268,7 @@ unsafe extern "C" {
     ///
     /// # Original signature
     /// extern `CFTypeRef` SLSWindowQueryResultCopyWindows(CFTypeRef `window_query`);
-    pub fn SLSWindowQueryResultCopyWindows(type_ref: NonNull<CFType>) -> NonNull<CFType>;
+    pub fn SLSWindowQueryResultCopyWindows(type_ref: NonNull<CFType>) -> *mut CFType;
 
     /// Advances the window iterator to the next window.
     ///

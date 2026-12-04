@@ -38,7 +38,7 @@ pub use process::{Process, ProcessApi};
 pub use skylight::AXUIElementCopyAttributeValue;
 use skylight::{
     _AXUIElementCreateWithRemoteToken, _SLPSSetFrontProcessWithOptions,
-    SLSCopyActiveMenuBarDisplayIdentifier, SLSCopyAssociatedWindows, SLSCopyManagedDisplaySpaces,
+    SLSCopyActiveMenuBarDisplayIdentifier, SLSCopyManagedDisplaySpaces,
     SLSCopyWindowsWithOptionsAndTags, SLSFindWindowAndOwner, SLSGetConnectionIDForPSN,
     SLSGetCurrentCursorLocation, SLSGetDisplayMenubarHeight, SLSGetSpaceManagementMode,
     SLSGetWindowBounds, SLSMainConnectionID, SLSManagedDisplayGetCurrentSpace, SLSSpaceGetType,
@@ -117,16 +117,6 @@ pub trait WindowManagerApi: Send + Sync {
     ///
     /// `Ok(Application)` if the application is successfully created, otherwise `Err(Error)`.
     fn new_application(&self, process: &dyn ProcessApi) -> Result<Application>;
-    /// Retrieves a list of window IDs associated with a parent window.
-    ///
-    /// # Arguments
-    ///
-    /// * `window_id` - The `WinID` of the parent window.
-    ///
-    /// # Returns
-    ///
-    /// A `Vec<WinID>` containing the IDs of associated child windows.
-    fn get_associated_windows(&self, window_id: WinID) -> Vec<WinID>;
     /// Retrieves a list of all currently present displays.
     ///
     /// # Returns
@@ -370,15 +360,6 @@ impl WindowManagerApi for WindowManagerOS {
             self.resolver.sender(),
         )
         .map(|app| Application::new(Box::new(app)))
-    }
-
-    /// Returns child windows of the main window.
-    #[instrument(level = Level::TRACE, skip(self), ret)]
-    fn get_associated_windows(&self, window_id: WinID) -> Vec<WinID> {
-        trace!("for window {window_id}");
-        let windows =
-            unsafe { CFRetained::from_raw(SLSCopyAssociatedWindows(self.main_cid, window_id)) };
-        windows.into_iter().filter_map(|id| id.as_i32()).collect()
     }
 
     /// Retrieves a list of all currently present displays, along with their associated spaces.
@@ -635,7 +616,6 @@ impl WindowManagerApi for WindowManagerOS {
         let symlink = symlink_target(path);
 
         let mut watcher = if let Some(symlink) = symlink {
-            setup.with_follow_symlinks(true);
             let mut watcher = notify::PollWatcher::new(config_handler, setup)?;
             debug!("watching symlink target {} for changes.", symlink.display());
             watcher.watch(&symlink, RecursiveMode::NonRecursive)?;
@@ -756,21 +736,24 @@ fn window_iterator_for_connection(
         )));
     }
 
-    let query = unsafe {
-        CFRetained::from_raw(SLSWindowQueryWindows(
-            main_cid,
-            &raw const *window_list_ref,
-            count,
-        ))
-    };
-    Ok(unsafe { CFRetained::from_raw(SLSWindowQueryResultCopyWindows(query.deref().into())) })
+    let not_found = || Error::NotFound(format!("{}: window query failed", function_name!()));
+    let query = NonNull::new(unsafe {
+        SLSWindowQueryWindows(main_cid, &raw const *window_list_ref, count)
+    })
+    .ok_or_else(not_found)?;
+    let query = unsafe { CFRetained::from_raw(query) };
+    let windows = NonNull::new(unsafe { SLSWindowQueryResultCopyWindows(query.deref().into()) })
+        .ok_or_else(not_found)?;
+    Ok(unsafe { CFRetained::from_raw(windows) })
 }
 
 pub fn window_iterator_for_id(window_id: WinID) -> Option<CFRetained<CFType>> {
     let cid = unsafe { SLSMainConnectionID() };
     let windows = create_array(&[window_id], CFNumberType::SInt32Type).ok()?;
-    let query = unsafe { CFRetained::from_raw(SLSWindowQueryWindows(cid, &raw const *windows, 1)) };
-    Some(unsafe { CFRetained::from_raw(SLSWindowQueryResultCopyWindows(query.deref().into())) })
+    let query = NonNull::new(unsafe { SLSWindowQueryWindows(cid, &raw const *windows, 1) })?;
+    let query = unsafe { CFRetained::from_raw(query) };
+    let windows = NonNull::new(unsafe { SLSWindowQueryResultCopyWindows(query.deref().into()) })?;
+    Some(unsafe { CFRetained::from_raw(windows) })
 }
 
 /// Determines if a window is valid based on its parent ID, attributes, and tags.

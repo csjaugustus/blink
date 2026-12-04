@@ -49,7 +49,6 @@ pub(crate) struct MockWindowData {
     /// The last (horizontal, vertical) padding blink set, kept apart from the
     /// fields above so frames in existing tests are unaffected.
     pub(crate) requested_padding: (i32, i32),
-    pub(crate) child_role: bool,
     /// The narrowest the window goes, as an app's minimum size: a resize
     /// below it stops here.
     pub(crate) min_width: Option<i32>,
@@ -76,7 +75,6 @@ impl Default for MockWindowData {
             horizontal_padding: 0,
             vertical_padding: 0,
             requested_padding: (0, 0),
-            child_role: false,
             min_width: None,
             resize_requests: 0,
         }
@@ -666,15 +664,6 @@ impl MockState {
         });
 
         let s = self.clone();
-        mw.expect_child_role().returning(move || {
-            Ok(s.inner
-                .force_read()
-                .windows
-                .get(&id)
-                .is_some_and(|w| w.child_role))
-        });
-
-        let s = self.clone();
         mw.expect_horizontal_padding().returning(move || {
             s.inner
                 .force_read()
@@ -964,8 +953,6 @@ impl MockState {
         let s = self.clone();
         wm.expect_cursor_position()
             .returning(move || Some(origin_to(s.inner.force_read().cursor_position)));
-
-        wm.expect_get_associated_windows().return_const(vec![]);
 
         let s = self.clone();
         wm.expect_window_bounds().returning(move |window_id| {
