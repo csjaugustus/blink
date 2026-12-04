@@ -2020,3 +2020,144 @@ fn test_centring_the_rightmost_window_on_purpose_keeps_it_centred() {
         })
         .run(commands);
 }
+
+fn auto_fill_config() -> Config {
+    (
+        MainOptions {
+            auto_fill_width: Some(true),
+            ..Default::default()
+        },
+        vec![],
+    )
+        .into()
+}
+
+fn command(harness: &mut TestHarness, operation: Operation) {
+    harness
+        .app
+        .world_mut()
+        .write_message::<Event>(Event::Command {
+            command: Command::Window(operation),
+        });
+}
+
+#[test]
+fn auto_fill_settles_on_a_window_that_will_not_go_narrower() {
+    let mut harness = TestHarness::new()
+        .with_config(auto_fill_config())
+        .with_windows(0);
+    harness.advance(Duration::from_millis(100));
+    spawn_runtime_window(&mut harness, 0);
+    harness.advance(Duration::from_millis(500));
+
+    // Narrower than half the screen it will not go.
+    let minimum = TEST_DISPLAY_WIDTH / 2 + 150;
+    harness
+        .mock_state
+        .update_window(0, |window| window.min_width = Some(minimum));
+    spawn_runtime_window(&mut harness, 1);
+    harness.advance(Duration::from_millis(1000));
+    assert_eq!(auto_fill_window_width(harness.world(), 0), minimum);
+
+    // Settled: no resize is asked of it again.
+    let requests = |harness: &TestHarness| {
+        let mut count = 0;
+        harness
+            .mock_state
+            .update_window(0, |window| count = window.resize_requests);
+        count
+    };
+    let settled = requests(&harness);
+    harness.advance(Duration::from_millis(1000));
+    assert_eq!(
+        requests(&harness),
+        settled,
+        "auto-fill keeps asking a window for a width it refuses"
+    );
+    assert_eq!(auto_fill_window_width(harness.world(), 0), minimum);
+}
+
+#[test]
+fn auto_fill_keeps_the_width_a_window_was_dragged_to() {
+    let mut harness = TestHarness::new()
+        .with_config(auto_fill_config())
+        .with_windows(0);
+    harness.advance(Duration::from_millis(100));
+    spawn_runtime_window(&mut harness, 0);
+    harness.advance(Duration::from_millis(500));
+    spawn_runtime_window(&mut harness, 1);
+    harness.advance(Duration::from_millis(500));
+    assert_eq!(
+        auto_fill_window_width(harness.world(), 0),
+        TEST_DISPLAY_WIDTH / 2
+    );
+
+    // Its edge dragged, as macOS reports it.
+    harness.mock_state.os_resize_window(
+        0,
+        crate::manager::Size::new(300, TEST_DISPLAY_HEIGHT - TEST_MENUBAR_HEIGHT),
+    );
+    harness.advance(Duration::from_millis(1000));
+    assert_eq!(
+        auto_fill_window_width(harness.world(), 0),
+        300,
+        "a window dragged to a width springs back to its share"
+    );
+}
+
+#[test]
+fn widening_a_stack_beside_a_clamped_window_keeps_each_height() {
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.advance(Duration::from_millis(100));
+    // Stack window 1 under window 0, and make it the taller of the two.
+    harness
+        .app
+        .world_mut()
+        .write_message::<Event>(Event::MenuOpened { window_id: 0 });
+    harness.advance(Duration::from_millis(100));
+    for operation in [
+        Operation::Focus(Direction::First),
+        Operation::Focus(Direction::East),
+        Operation::Stack(true),
+        Operation::StepHeight(ResizeDirection::Grow),
+    ] {
+        command(&mut harness, operation);
+        harness.advance(Duration::from_millis(300));
+    }
+
+    let height = |harness: &mut TestHarness, id| {
+        let entity = find_window_entity(id, harness.world());
+        harness
+            .world()
+            .get::<crate::manager::Window>(entity)
+            .unwrap()
+            .frame()
+            .height()
+    };
+    let (height_0, height_1) = (height(&mut harness, 0), height(&mut harness, 1));
+    assert_ne!(
+        height_0, height_1,
+        "the stack's windows have uneven heights"
+    );
+
+    // The focused window will not go narrower; the column is narrowed. The
+    // other one, narrowed, is widened back to the column.
+    let width = auto_fill_window_width(harness.world(), 1);
+    harness
+        .mock_state
+        .update_window(1, |window| window.min_width = Some(width));
+    command(&mut harness, Operation::StepWidth(ResizeDirection::Shrink));
+    harness.advance(Duration::from_millis(1000));
+
+    assert_eq!(auto_fill_window_width(harness.world(), 0), width);
+    assert_eq!(
+        height(&mut harness, 0),
+        height_0,
+        "window 0 kept its height"
+    );
+    assert_eq!(
+        height(&mut harness, 1),
+        height_1,
+        "window 1 kept its height"
+    );
+}

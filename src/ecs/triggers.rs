@@ -1847,6 +1847,7 @@ pub(super) fn window_resize_verifier(
     mut removed: RemovedComponents<ResizeMarker>,
     mut windows: Query<(&mut Window, &Position, &mut Bounds)>,
     layout_strips: Query<&LayoutStrip>,
+    clamped: Query<&crate::ecs::autofill::ClampedWidth>,
     mut commands: Commands,
 ) {
     use std::cmp::Ordering;
@@ -1865,6 +1866,16 @@ pub(super) fn window_resize_verifier(
         let width_ord = fuzzy_equal(actual_size.x, expected_size.x);
         let height_ord = fuzzy_equal(actual_size.y, expected_size.y);
 
+        if width_ord == Ordering::Equal
+            && clamped
+                .get(entity)
+                .is_ok_and(|clamp| actual_size.x < clamp.0 - crate::ecs::autofill::TOLERANCE)
+        {
+            // It went narrower than it would before: that minimum is moot.
+            if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                entity_commands.try_remove::<crate::ecs::autofill::ClampedWidth>();
+            }
+        }
         if width_ord == Ordering::Equal && height_ord == Ordering::Equal {
             continue;
         }
@@ -1885,6 +1896,10 @@ pub(super) fn window_resize_verifier(
         // note that those windows might have max window constraints or isn't resiable.
         // so we need to ignore cases where windows are failing to expand to the target.
         if width_ord == Ordering::Less {
+            // Wider than asked: as narrow as it goes.
+            if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                entity_commands.try_insert(crate::ecs::autofill::ClampedWidth(actual_size.x));
+            }
             let Some(column) = layout_strips.iter().find_map(|strip| {
                 strip
                     .index_of(entity)
@@ -1911,10 +1926,12 @@ pub(super) fn window_resize_verifier(
                 .window_iter()
                 .filter(|e| *e != entity)
                 .for_each(|entity| {
-                    if let Some(width) = get_window_frame(entity).as_ref().map(IRect::width)
-                        && width < column_width
+                    // Wider, but as tall as it was: a stack's windows each
+                    // have their own height.
+                    if let Some(frame) = get_window_frame(entity)
+                        && frame.width() < column_width
                     {
-                        commands.resize_entity(entity, Size::new(column_width, actual_size.y));
+                        commands.resize_entity(entity, Size::new(column_width, frame.height()));
                     }
                 });
         }

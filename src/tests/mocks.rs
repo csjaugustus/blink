@@ -50,6 +50,11 @@ pub(crate) struct MockWindowData {
     /// fields above so frames in existing tests are unaffected.
     pub(crate) requested_padding: (i32, i32),
     pub(crate) child_role: bool,
+    /// The narrowest the window goes, as an app's minimum size: a resize
+    /// below it stops here.
+    pub(crate) min_width: Option<i32>,
+    /// How many times blink has asked to resize it.
+    pub(crate) resize_requests: usize,
 }
 
 impl Default for MockWindowData {
@@ -72,6 +77,8 @@ impl Default for MockWindowData {
             vertical_padding: 0,
             requested_padding: (0, 0),
             child_role: false,
+            min_width: None,
+            resize_requests: 0,
         }
     }
 }
@@ -536,6 +543,8 @@ impl MockState {
         mw.expect_resize().returning(move |size| {
             let mut inner = s.inner.force_write();
             if let Some(w) = inner.windows.get_mut(&id) {
+                w.resize_requests += 1;
+                let size = w.min_width.map_or(size, |min| size.with_x(size.x.max(min)));
                 w.frame.max = w.frame.min + size;
             }
         });

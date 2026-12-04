@@ -35,6 +35,12 @@ pub enum WidthIntent {
     Manual,
 }
 
+/// The narrowest a window turned out to go: asked to be narrower, it stayed
+/// this wide (an app's minimum width). Auto-fill asks no less of it, or the
+/// resize, refused, would be asked again on every layout change, forever.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClampedWidth(pub i32);
+
 /// Widths a window may be off its target and still count as there (rounding,
 /// padding).
 pub(crate) const TOLERANCE: i32 = 2;
@@ -48,6 +54,8 @@ pub(crate) struct FillColumn {
     pub intent: WidthIntent,
     /// Its current (or pending) width.
     pub width: i32,
+    /// The narrowest it will go, when a resize found that out.
+    pub min_width: Option<i32>,
 }
 
 /// The width each of `windows` filling windows gets in a strip laid out in
@@ -87,8 +95,11 @@ pub(crate) fn plan_auto_fill(columns: &[FillColumn], target: i32) -> Vec<(Entity
     columns
         .iter()
         .filter(|column| column.single && column.intent == WidthIntent::Fill)
-        .filter(|column| (column.width - target).abs() > TOLERANCE)
-        .map(|column| (column.entity, target))
+        .filter_map(|column| {
+            // No narrower than it will go.
+            let target = column.min_width.map_or(target, |min| target.max(min));
+            ((column.width - target).abs() > TOLERANCE).then_some((column.entity, target))
+        })
         .collect()
 }
 
@@ -122,6 +133,7 @@ pub(crate) fn auto_fill_widths(
     choices: Res<ColumnChoices>,
     changed_intents: Query<Entity, Changed<WidthIntent>>,
     intents: Query<&WidthIntent>,
+    clamped: Query<&ClampedWidth>,
     displays: Query<(&Display, Option<&DockPosition>)>,
     windows: Windows,
     config: Res<Config>,
@@ -144,7 +156,6 @@ pub(crate) fn auto_fill_widths(
         // Ratios are of the display's usable width, as the resize commands
         // take them; a pinned window caps how wide a column can get.
         let edge_width = display.edge_bounds(dock, &config).width();
-        let viewport_width = display.actual_display_bounds(dock, &config).width();
 
         let column_count = strip.columns().count();
         let fill_columns = strip
@@ -164,6 +175,7 @@ pub(crate) fn auto_fill_widths(
                     single: matches!(column, Column::Single(_)),
                     intent,
                     width,
+                    min_width: clamped.get(entity).ok().map(|clamp| clamp.0),
                 })
             })
             .collect::<Vec<_>>();
@@ -177,6 +189,9 @@ pub(crate) fn auto_fill_widths(
         let pin_width = strip.pinned().map_or(0, |_| {
             round_px(f64::from(edge_width) / f64::from(columns.max(1)))
         });
+        // This strip's own viewport, from its own pin: not the display's pin
+        // inset, which is the active strip's, and last frame's at that.
+        let viewport_width = edge_width - pin_width;
         let target = fill_width(
             filling.len(),
             columns,
@@ -184,12 +199,24 @@ pub(crate) fn auto_fill_widths(
             viewport_width,
             others.iter().map(|column| column.width).sum::<i32>() + pin_width,
         );
+        let mut anchor = None;
         for (entity, width) in plan_auto_fill(&fill_columns, target) {
-            let Some(frame) = windows.frame(entity) else {
+            // The height it is headed for, not the one it is leaving.
+            let Some(frame) = windows.moving_frame(entity) else {
                 continue;
             };
             commands.resize_entity(entity, Size::new(width, frame.height()));
-            commands.reshuffle_around(entity);
+            anchor.get_or_insert(entity);
+        }
+        // One reshuffle per strip, around its focused window if it holds it:
+        // one per resized window would leave the strip wherever the last one
+        // put it.
+        if let Some(resized) = anchor {
+            let focused = windows
+                .focused()
+                .map(|(_, entity)| entity)
+                .filter(|entity| strip.contains(*entity));
+            commands.reshuffle_around(focused.unwrap_or(resized));
         }
     }
 }
@@ -210,6 +237,7 @@ mod tests {
             single: true,
             intent,
             width,
+            min_width: None,
         }
     }
 
@@ -264,6 +292,18 @@ mod tests {
             column(2, WidthIntent::Fill, HALF + 1),
         ];
         assert_eq!(plan_auto_fill(&columns, HALF), []);
+    }
+
+    #[test]
+    fn a_window_that_will_not_go_narrower_is_left_at_its_minimum() {
+        let clamped = FillColumn {
+            min_width: Some(500),
+            ..column(1, WidthIntent::Fill, 500)
+        };
+        // Already as narrow as it goes: not asked again.
+        assert_eq!(plan_auto_fill(&[clamped], THIRD), []);
+        // A wider share it still takes.
+        assert_eq!(plan_auto_fill(&[clamped], HALF), [(clamped.entity, HALF)]);
     }
 
     #[test]

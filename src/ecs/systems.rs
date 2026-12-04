@@ -822,6 +822,7 @@ pub(super) fn window_resized_update_frame(
     mut messages: MessageReader<Event>,
     mut windows: ResizableWindows,
     mut workspaces: Query<(&LayoutStrip, &mut Position)>,
+    mut commands: Commands,
 ) {
     for event in messages.read() {
         let Event::WindowResized { window_id } = event else {
@@ -872,6 +873,14 @@ pub(super) fn window_resized_update_frame(
             // Native tabs share a single layout slot. Keep the strip anchored
             // and let the tab sync/layout systems propagate the new size.
             continue;
+        }
+
+        // A tiled window resized from outside - its edge dragged - is sized
+        // by hand: auto-fill would snap it back to its share otherwise.
+        if old_frame.width() != new_frame.width()
+            && let Ok(mut entity_commands) = commands.get_entity(entity)
+        {
+            entity_commands.try_insert(crate::ecs::autofill::WidthIntent::Manual);
         }
 
         if old_frame.min.x != new_frame.min.x {
