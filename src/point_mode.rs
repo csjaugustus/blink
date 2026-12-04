@@ -316,6 +316,8 @@ pub(crate) enum Pieces {
     Rows { kept: usize },
     /// Every cell of `row` but the one in column `kept`.
     Columns { row: usize, kept: usize },
+    /// Every row, as the grid comes up: from the middle out.
+    All,
 }
 
 /// A grid step that glitches: narrowing takes the pieces away (`out`),
@@ -377,6 +379,16 @@ pub(crate) fn grid_glitch(from: &ActivePoint, to: &ActivePoint) -> Option<Glitch
         _ => return None,
     };
     Some(Glitch { pieces, out })
+}
+
+/// The grid coming up as point mode starts glitches in, from its middle
+/// rows out, as backing out to it does.
+pub(crate) fn grid_opening(active: &ActivePoint) -> Option<Glitch> {
+    let fresh = active.typed.is_empty() && active.cell.is_none();
+    (active.overlay == PointOverlay::Grid && active.show_grid && fresh).then_some(Glitch {
+        pieces: Pieces::All,
+        out: false,
+    })
 }
 
 /// The glitch, all of it: snappy, so it never holds anything up (and keys
@@ -448,6 +460,18 @@ pub(crate) fn glitch_frames(away: f64, blocks: usize, seed: u64) -> Vec<GlitchFr
             }
         })
         .collect()
+}
+
+/// How far piece `at` of a line of `len` is from its middle: 0 at the
+/// middle, 1 at either end.
+pub(crate) fn away_from_middle(len: usize, at: usize) -> f64 {
+    let float = |n: usize| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
+    let middle = float(len.saturating_sub(1)) / 2.0;
+    if middle > 0.0 {
+        (float(at) - middle).abs() / middle
+    } else {
+        0.0
+    }
 }
 
 /// How far piece `at` of a line of `len` is from `kept`: 0 next to it, 1
@@ -1420,7 +1444,7 @@ fn glitch_piece(
     let (frame, grid, look) = (active.frame, &active.grid, look(active.theme));
     let local = local_to(frame);
     match pieces {
-        Pieces::Rows { .. } => {
+        Pieces::Rows { .. } | Pieces::All => {
             let first = grid.cell(frame, at * grid.cols);
             let band = IRect::new(frame.min.x, first.min.y, frame.max.x, first.max.y);
             let mut lines = grid_lines(band, 1, grid.cols, &local);
@@ -1472,12 +1496,13 @@ fn glitch_view(
     );
     view.setWantsLayer(true);
     let (len, kept) = match glitch.pieces {
-        Pieces::Rows { kept } => (active.grid.rows, kept),
-        Pieces::Columns { kept, .. } => (active.grid.cols, kept),
+        Pieces::Rows { kept } => (active.grid.rows, Some(kept)),
+        Pieces::Columns { kept, .. } => (active.grid.cols, Some(kept)),
+        Pieces::All => (active.grid.rows, None),
     };
     let seed = CACurrentMediaTime().to_bits();
     for at in 0..len {
-        if at == kept && glitch.out {
+        if kept == Some(at) && glitch.out {
             continue;
         }
         let (area, lines, labels) = glitch_piece(active, glitch.pieces, at);
@@ -1507,7 +1532,7 @@ fn glitch_view(
         let Some(layer) = piece.layer() else {
             continue;
         };
-        if at == kept {
+        if kept == Some(at) {
             hold(&layer, 1.0);
             continue;
         }
@@ -1519,7 +1544,8 @@ fn glitch_view(
             span
         };
         let (cols, rows) = (blocks(whole.size.width), blocks(whole.size.height));
-        let mut frames = glitch_frames(away(len, kept, at), cols * rows, seed ^ at as u64);
+        let away = kept.map_or_else(|| away_from_middle(len, at), |kept| away(len, kept, at));
+        let mut frames = glitch_frames(away, cols * rows, seed ^ at as u64);
         if !glitch.out {
             frames.reverse();
         }
@@ -1813,7 +1839,10 @@ impl PointIndicatorManager {
         if let Some(old) = self.glitch.take() {
             old.removeFromSuperview();
         }
-        let glitch = (self.shown.as_ref()).and_then(|shown| grid_glitch(shown, active));
+        let glitch = match &self.shown {
+            Some(shown) => grid_glitch(shown, active),
+            None => grid_opening(active),
+        };
         if let Some(glitch) = glitch
             && let Some(container) = self.panel.as_ref().and_then(|panel| panel.contentView())
         {
@@ -2146,6 +2175,27 @@ mod tests {
             near.iter().all(|f| f.shift % GLITCH_BLOCK == 0),
             "by whole blocks"
         );
+    }
+
+    #[test]
+    fn the_grid_glitches_in_from_its_middle_as_point_mode_starts() {
+        let whole = on_the_grid();
+        let opening = Some(Glitch {
+            pieces: Pieces::All,
+            out: false,
+        });
+        assert_eq!(grid_opening(&whole), opening);
+        let mut hints = whole.clone();
+        hints.overlay = PointOverlay::Hints;
+        assert_eq!(grid_opening(&hints), None);
+        let mut hidden = whole;
+        hidden.show_grid = false;
+        assert_eq!(grid_opening(&hidden), None);
+        assert_eq!(away_from_middle(5, 2), 0.0);
+        assert_eq!(away_from_middle(5, 0), 1.0);
+        assert_eq!(away_from_middle(5, 3), 0.5);
+        assert_eq!(away_from_middle(4, 1), away_from_middle(4, 2));
+        assert_eq!(away_from_middle(1, 0), 0.0);
     }
 
     #[test]
