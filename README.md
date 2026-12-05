@@ -123,7 +123,7 @@ Every binding and option can be changed in the config file. See [CONFIGURATION.m
 
 ## Under the hood
 
-blink is written in Rust on top of the [Bevy](https://bevyengine.org) Entity Component System. Windows, displays, and workspaces are plain components, layout is computed by small reactive systems, and macOS is only called when the state actually changes. The layout logic is covered by a large suite of harness-driven integration tests that run against a mock window manager, with no live desktop needed. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
+blink is a native Rust program built on top of the [Bevy](https://bevyengine.org) Entity Component System. Windows, displays, and workspaces are plain components, layout is computed by small reactive systems, and macOS is only called when the state actually changes. The layout logic is covered by a large suite of harness-driven integration tests that run against a mock window manager, with no live desktop needed. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
 ## Contributing
 

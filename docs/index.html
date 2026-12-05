@@ -226,6 +226,20 @@
   .compare td.n { color: var(--faint); font-family: var(--mono); }
   @media (max-width: 760px) { .duo { grid-template-columns: minmax(0, 1fr); } .duo .plus { justify-self: center; } }
 
+  /* Under the hood */
+  .badge { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 18px; padding: 4px 12px 4px 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: .82rem; color: var(--muted); text-decoration: none; }
+  .badge b { font: 600 .72rem/1 var(--mono); color: #0b0c0c; background: #e8a36f; padding: 4px 7px; border-radius: 999px; }
+  .badge:hover { border-color: var(--faint); }
+  .hood { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 36px; align-items: center; }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .stat .n { font: 600 1.6rem/1.1 var(--mono); color: var(--text); }
+  .stat .l { color: var(--muted); font-size: .86rem; margin-top: 4px; }
+  .hood ul { margin: 0; padding-left: 1.1em; color: var(--muted); }
+  .hood li { margin-bottom: 8px; }
+  .hood li strong { color: var(--text); font-weight: 600; }
+  @media (max-width: 760px) { .hood { grid-template-columns: minmax(0, 1fr); } }
+
   /* Feature cards */
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
   .card2 { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
@@ -271,6 +285,7 @@
   <div class="wrap">
     <img src="blink.svg" alt="blink logo">
     <h1>blink</h1>
+    <a class="badge" href="#under-the-hood"><b>Rust</b> Native, fast, and open source</a>
     <p class="prompt">one screen, every window, no lag</p>
     <p class="tagline">A scrolling window manager and a keyboard mouse in one app. Arrange every window and click anything on screen, without leaving the keyboard.</p>
     <div class="cta">
@@ -401,6 +416,27 @@
     <div class="card2"><h3>Strip map</h3><p>A small map at the bottom of the screen shows where you are on the strip and, moving up or down, across every workspace.</p></div>
     <div class="card2"><h3>Pin and float</h3><p>Keep one window fixed on the left while the strip scrolls beside it, or float any window above it.</p></div>
     <div class="card2"><h3>Scriptable</h3><p>Configure blink in TOML or Lua, hook into events, and read live state as JSON from the CLI.</p></div>
+  </div>
+</section>
+
+<section class="wrap" id="under-the-hood">
+  <div class="hood">
+    <div>
+      <p class="eyebrow">under the hood</p>
+      <h2>Written in Rust, built like a game engine</h2>
+      <p class="lede" style="margin-bottom:18px">blink is a native Rust program running on the <a href="https://bevyengine.org">Bevy</a> engine's Entity Component System, the same data-driven architecture games use to keep thousands of things in sync every frame.</p>
+      <ul>
+        <li><strong>Only does work when something changes.</strong> Windows, displays and workspaces are plain data, and macOS is only called when that data actually changes.</li>
+        <li><strong>Scripts can't slow it down.</strong> The embedded Lua (LuaJIT) runtime runs on its own thread, away from the window manager.</li>
+        <li><strong>Tested without a desktop.</strong> Layout and focus logic run against a mock window manager, so the whole suite runs anywhere.</li>
+      </ul>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="n">72k</div><div class="l">lines of Rust</div></div>
+      <div class="stat"><div class="n">760+</div><div class="l">automated tests</div></div>
+      <div class="stat"><div class="n">0 ms</div><div class="l">animation by default</div></div>
+      <div class="stat"><div class="n">MIT</div><div class="l">free to use and fork</div></div>
+    </div>
   </div>
 </section>
 
