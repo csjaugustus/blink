@@ -1,4 +1,4 @@
-//! The strip minimap: a panel of app icons along the bottom of the screen,
+//! The strip minimap: a panel of app-icon cards along the bottom of the screen,
 //! one per column of the current workspace, labelled with its number. Moving
 //! around the strip, or stepping up or down to another workspace, shows the
 //! workspace you are on. It comes up briefly while navigating
@@ -52,24 +52,13 @@ const MAX_WIDTH_RATIO: f64 = 0.8;
 /// edge: the panel's padding, then the number.
 const LABEL_WIDTH: f64 = PANEL_PADDING + 18.0;
 const LABEL_FONT_SIZE: f64 = 11.0;
-/// Each column's room in a row, the layouts style: its card, and the gap
-/// beside it.
+/// Each column's room in a row: its card, and the gap beside it.
 const SLOT_WIDTH: f64 = 77.0;
-/// Each column's room in a row, the icons style: its icon and the space
-/// round it. There is no card, so this only needs room for the focused
-/// icon's glow.
-const ICON_SLOT_WIDTH: f64 = 56.0;
 /// The panel's padding, inside its edge.
 const PANEL_PADDING: f64 = 5.0;
 /// Space after the last slot: the panel's padding.
 const TRAILING_PADDING: f64 = PANEL_PADDING;
-/// An icon, the icons style: drawn bare on the wash, with no card behind it,
-/// so large enough to read on its own ...
-const ICON_SIZE: f64 = 34.0;
-/// ... and the focused one, larger still and glowing green.
-const FOCUSED_ICON_SIZE: f64 = 42.0;
-const FOCUS_GLOW_BLUR: f64 = 14.0;
-const FOCUS_GLOW_ALPHA: f64 = 0.9;
+const ICON_SIZE: f64 = 30.0;
 /// A column's card, and the marker over the focused one, sit this far
 /// inside the row from its top and bottom ...
 const MARKER_INSET: f64 = 9.5;
@@ -83,9 +72,8 @@ pub(crate) const CARD_RADIUS: f64 = 4.0;
 pub(crate) const FOCUS_LINE: f64 = 1.5;
 /// Room around the panel for its shadow and the rise it enters with.
 const SHADOW_MARGIN: f64 = 24.0;
-/// Icon strength for a column that is off screen, or on another workspace:
-/// set back, but still easy to make out against the black wash.
-const OFF_SCREEN_ICON_ALPHA: f64 = 0.65;
+/// Icon strength for a column that is off screen, or on another workspace.
+const OFF_SCREEN_ICON_ALPHA: f64 = 0.4;
 /// The pinned-window colour: an orange that reads apart from the green.
 const PIN_RED: f64 = 1.0;
 const PIN_GREEN: f64 = 0.62;
@@ -144,7 +132,7 @@ pub(crate) struct MinimapGeometry {
     pub height: f64,
 }
 
-/// Gives every column an [`ICON_SLOT_WIDTH`] slot, whatever its width, shrinking
+/// Gives every column a [`SLOT_WIDTH`] slot, whatever its width, shrinking
 /// the slots when the longest row would make the minimap wider than
 /// `max_width`. Rows stack downwards from the top, each with room for its
 /// workspace number at the left. Points are from the panel's bottom left.
@@ -162,7 +150,7 @@ pub(crate) fn minimap_geometry(snapshot: &MinimapSnapshot, max_width: f64) -> Mi
     #[allow(clippy::cast_precision_loss)]
     let longest = longest as f64;
     let available = (max_width - LABEL_WIDTH - TRAILING_PADDING).max(1.0);
-    let slot = ICON_SLOT_WIDTH.min(available / longest);
+    let slot = SLOT_WIDTH.min(available / longest);
     #[allow(clippy::cast_precision_loss)]
     let height = snapshot.rows.len() as f64 * ROW_HEIGHT;
     MinimapGeometry {
@@ -979,15 +967,9 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
         CARD_RADIUS
     };
 
-    // The layouts style draws a card for every column but the pinned one,
-    // which is drawn over the marker in its own orange: the cards show how
-    // wide each column is. The icons style has none; its icons sit bare on
-    // the wash, the focused one picked out by its size and glow.
-    for tile in frame
-        .tiles
-        .iter()
-        .filter(|tile| frame.layouts && !tile.pinned)
-    {
+    // A card for every column but the pinned one, which is drawn over the
+    // marker in its own orange.
+    for tile in frame.tiles.iter().filter(|tile| !tile.pinned) {
         let fill = if frame.layouts && tile.focused {
             green(ACCENT_FILL_ALPHA / 2.0)
         } else {
@@ -1004,7 +986,6 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
 
     if let Some(marker) = frame.marker
         && frame.marker_alpha > 0.0
-        && frame.layouts
     {
         draw_lit_card(
             offset(marker),
@@ -1046,61 +1027,39 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
     }
 
     for tile in &frame.tiles {
-        if let Some(icon) = &tile.icon {
-            draw_icon(
-                icon,
-                tile,
-                card_rect(offset(tile.rect), frame.layouts),
-                frame.layouts,
-            );
-        }
-    }
-}
-
-/// Draws a column's app icon centred on its card: the layouts style plain
-/// on the card, the icons style bare on the wash, lifted off it by a shadow,
-/// the focused one larger and glowing green.
-fn draw_icon(icon: &NSImage, tile: &Tile, card: NSRect, layouts: bool) {
-    let largest = match (layouts, tile.focused) {
-        (true, _) => BOXED_ICON_SIZE,
-        (false, true) => FOCUSED_ICON_SIZE,
-        (false, false) => ICON_SIZE,
-    };
-    let size = largest
-        .min(card.size.width - 4.0)
-        .min(card.size.height - 4.0);
-    if size < 8.0 {
-        return;
-    }
-    let icon_rect = NSRect::new(
-        NSPoint::new(
-            card.origin.x + (card.size.width - size) / 2.0,
-            card.origin.y + (card.size.height - size) / 2.0,
-        ),
-        NSSize::new(size, size),
-    );
-    let alpha = if tile.dimmed {
-        OFF_SCREEN_ICON_ALPHA
-    } else {
-        1.0
-    };
-    NSGraphicsContext::saveGraphicsState_class();
-    if !layouts {
-        // With no card under it, an icon is lifted off the wash by a
-        // shadow, or for the focused one a green glow.
-        if tile.focused {
-            set_shadow(&hex(HUD_GREEN, FOCUS_GLOW_ALPHA), FOCUS_GLOW_BLUR, 0.0);
+        let Some(icon) = &tile.icon else {
+            continue;
+        };
+        let card = card_rect(offset(tile.rect), frame.layouts);
+        let largest = if frame.layouts {
+            BOXED_ICON_SIZE
         } else {
-            set_shadow(&srgb(0.0, 0.0, 0.0, 0.6), 4.0, 1.5);
+            ICON_SIZE
+        };
+        let size = largest
+            .min(card.size.width - 4.0)
+            .min(card.size.height - 8.0);
+        if size < 8.0 {
+            continue;
         }
+        let icon_rect = NSRect::new(
+            NSPoint::new(
+                card.origin.x + (card.size.width - size) / 2.0,
+                card.origin.y + (card.size.height - size) / 2.0,
+            ),
+            NSSize::new(size, size),
+        );
+        icon.drawInRect_fromRect_operation_fraction(
+            icon_rect,
+            NSRect::ZERO,
+            NSCompositingOperation::SourceOver,
+            if tile.dimmed {
+                OFF_SCREEN_ICON_ALPHA
+            } else {
+                1.0
+            },
+        );
     }
-    icon.drawInRect_fromRect_operation_fraction(
-        icon_rect,
-        NSRect::ZERO,
-        NSCompositingOperation::SourceOver,
-        alpha,
-    );
-    NSGraphicsContext::restoreGraphicsState_class();
 }
 
 /// The largest an icon is drawn on a column's card, the layouts style.
@@ -1563,8 +1522,8 @@ pub(crate) fn make_panel(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSPan
 #[cfg(test)]
 mod tests {
     use super::{
-        ICON_SLOT_WIDTH, LABEL_WIDTH, MARKER_INSET, MinimapColumn, MinimapRow, MinimapSnapshot,
-        ROW_HEIGHT, SCREEN_WIDTH, SLOT_INSET, TRAILING_PADDING, column_on_screen, marker_rect,
+        LABEL_WIDTH, MARKER_INSET, MinimapColumn, MinimapRow, MinimapSnapshot, ROW_HEIGHT,
+        SCREEN_WIDTH, SLOT_INSET, SLOT_WIDTH, TRAILING_PADDING, column_on_screen, marker_rect,
         minimap_geometry,
     };
 
@@ -1609,15 +1568,15 @@ mod tests {
         let (bottom, tiles) = &geometry.rows[0];
         assert!(close(*bottom, 0.0));
         for (index, &(x, width)) in tiles.iter().enumerate() {
-            assert!(close(width, ICON_SLOT_WIDTH));
+            assert!(close(width, SLOT_WIDTH));
             assert!(close(
                 x,
-                LABEL_WIDTH + f64::from(u8::try_from(index).unwrap()) * ICON_SLOT_WIDTH
+                LABEL_WIDTH + f64::from(u8::try_from(index).unwrap()) * SLOT_WIDTH
             ));
         }
         assert!(close(
             geometry.width,
-            3.0 * ICON_SLOT_WIDTH + LABEL_WIDTH + TRAILING_PADDING
+            3.0 * SLOT_WIDTH + LABEL_WIDTH + TRAILING_PADDING
         ));
         assert!(
             close(geometry.height, ROW_HEIGHT),
@@ -1642,7 +1601,7 @@ mod tests {
         assert!(close(geometry.rows[1].0, 0.0));
         assert!(close(
             geometry.width,
-            3.0 * ICON_SLOT_WIDTH + LABEL_WIDTH + TRAILING_PADDING
+            3.0 * SLOT_WIDTH + LABEL_WIDTH + TRAILING_PADDING
         ));
     }
 
@@ -1655,7 +1614,7 @@ mod tests {
         )]);
         let geometry = minimap_geometry(&snapshot, 800.0);
         assert!(close(geometry.width, 800.0));
-        assert!(geometry.rows[0].1[0].1 < ICON_SLOT_WIDTH);
+        assert!(geometry.rows[0].1[0].1 < SLOT_WIDTH);
     }
 
     #[test]
@@ -1667,9 +1626,9 @@ mod tests {
         let marker = marker_rect(&snapshot, &geometry).expect("a focused column");
         assert!(close(
             marker.origin.x,
-            LABEL_WIDTH + ICON_SLOT_WIDTH + SLOT_INSET
+            LABEL_WIDTH + SLOT_WIDTH + SLOT_INSET
         ));
-        assert!(close(marker.size.width, ICON_SLOT_WIDTH - 2.0 * SLOT_INSET));
+        assert!(close(marker.size.width, SLOT_WIDTH - 2.0 * SLOT_INSET));
         assert!(close(marker.origin.y, MARKER_INSET));
         assert!(close(marker.size.height, ROW_HEIGHT - 2.0 * MARKER_INSET));
         // As far from the panel's end as from its top and bottom.
