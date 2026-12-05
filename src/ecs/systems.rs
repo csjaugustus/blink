@@ -1457,13 +1457,17 @@ pub(crate) fn update_flash_messages(
     }
 
     if let Some((_, flash, timeout, top)) = alive {
-        let opacity = timeout.timer.fraction_remaining();
         let anchor = if top {
             NSPoint::new(bottom_center.x, f64::from(bounds.min.y))
         } else {
             bottom_center
         };
-        flash_manager.show(flash, opacity, anchor, top);
+        // Up whole, then glitching out over its last moments.
+        if f64::from(timeout.timer.remaining_secs()) <= crate::point_mode::GLITCH_DURATION {
+            flash_manager.leave();
+        } else {
+            flash_manager.show(flash, anchor, top);
+        }
     } else {
         flash_manager.remove();
     }

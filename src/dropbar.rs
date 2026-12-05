@@ -604,6 +604,7 @@ impl DropBarManager {
         {
             return;
         }
+        let arriving = self.shown.is_none();
         let frame = bar.geometry.frame;
         // The panel leaves room around the bar for its shadow.
         let margin = crate::minimap::HUD_SHADOW_MARGIN;
@@ -680,14 +681,24 @@ impl DropBarManager {
         panel.setContentView(Some(&view));
         panel.setFrame_display(panel_frame, true);
         panel.orderFront(None::<&AnyObject>);
+        // It glitches in as the drag starts; changes while it is up (the
+        // slot under the pointer) show at once.
+        if arriving {
+            crate::glitch::enter(&view);
+        }
         self.shown = Some((bar.clone(), accent_bits));
     }
 
+    /// Glitches the bar out. The panel, which takes no clicks, stays ordered
+    /// in with nothing showing until the next drag replaces its view.
     fn hide(&mut self) {
         if self.shown.take().is_some()
             && let Some(panel) = &self.panel
         {
-            panel.orderOut(None::<&AnyObject>);
+            match panel.contentView() {
+                Some(view) if !crate::glitch::reduce_motion() => crate::glitch::glitch(&view, true),
+                _ => panel.orderOut(None::<&AnyObject>),
+            }
         }
     }
 }

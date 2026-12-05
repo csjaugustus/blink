@@ -22,13 +22,13 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAffineTransformNSAppKitAdditions, NSBackingStoreType, NSBezierPath, NSColor,
-    NSCompositingOperation, NSEvent, NSFloatingWindowLevel, NSFont, NSFontWeightSemibold,
-    NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSPanel, NSRunningApplication,
-    NSShadow, NSView, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSBackingStoreType, NSBezierPath, NSColor, NSCompositingOperation, NSEvent,
+    NSFloatingWindowLevel, NSFont, NSFontWeightSemibold, NSGraphicsContext, NSImage,
+    NSImageSymbolConfiguration, NSPanel, NSRunningApplication, NSShadow, NSView,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
-    NSAffineTransform, NSArray, NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString,
+    NSArray, NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString,
 };
 
 use crate::commands::{Command, Direction, Operation};
@@ -42,6 +42,7 @@ use crate::events::{Event, EventSender};
 use crate::manager::{Display, Window};
 use crate::motion::Animated;
 use crate::platform::Pid;
+use crate::point_mode::GLITCH_DURATION;
 
 /// Height of one workspace's row: the panel's height with a single row.
 const ROW_HEIGHT: f64 = 70.0;
@@ -81,17 +82,14 @@ const PIN_BLUE: f64 = 0.04;
 /// Height of the lock drawn on the pinned window's slot.
 const PIN_LOCK_HEIGHT: f64 = 11.0;
 
-/// How the panel moves, as rough durations in seconds: it comes in a little
-/// slower than it goes, the marker's leading edge outruns its trailing one so
-/// it stretches towards where it is going, and the row's width follows.
+/// How the panel moves, as rough durations in seconds: the marker fades in
+/// as it first shows, its leading edge outruns its trailing one so it
+/// stretches towards where it is going, and the row's width follows. The
+/// panel itself glitches in and out (`GLITCH_DURATION`).
 const ENTER_SECONDS: f64 = 0.14;
-const EXIT_SECONDS: f64 = 0.11;
 const MARKER_LEAD_SECONDS: f64 = 0.16;
 const MARKER_TRAIL_SECONDS: f64 = 0.21;
 const WIDTH_SECONDS: f64 = 0.15;
-/// The panel grows from this scale as it comes in, rising this far.
-const REST_SCALE: f64 = 0.96;
-const RISE: f64 = 6.0;
 /// The longest step the panel's motion takes in one frame.
 const MAX_STEP_SECONDS: f64 = 1.0 / 60.0;
 
@@ -726,10 +724,6 @@ struct PanelFrame {
     /// The marker, in content points, and how strongly it shows.
     marker: Option<NSRect>,
     marker_alpha: f64,
-    /// How far in the panel is, from 0 (gone) to 1 (fully up).
-    presence: f64,
-    /// Under Reduce Motion the panel only fades: no rising or growing.
-    reduce_motion: bool,
     /// Each column drawn as a tile as wide as it is, the layouts style.
     layouts: bool,
     /// The focused card's colour: the focus border's.
@@ -881,19 +875,6 @@ fn draw_panel(frame: &PanelFrame, scale: f64) {
         return;
     }
     NSGraphicsContext::saveGraphicsState_class();
-
-    // Coming in, it grows from a touch smaller and rises into place.
-    if !frame.reduce_motion {
-        let presence = frame.presence.clamp(0.0, 1.0);
-        let grow = REST_SCALE + (1.0 - REST_SCALE) * presence;
-        let center_x = panel.origin.x + panel.size.width / 2.0;
-        let center_y = panel.origin.y + panel.size.height / 2.0;
-        let transform = NSAffineTransform::transform();
-        transform.translateXBy_yBy(center_x, center_y - (1.0 - presence) * RISE);
-        transform.scaleBy(grow);
-        transform.translateXBy_yBy(-center_x, -center_y);
-        transform.concat();
-    }
 
     let radius = PANEL_RADIUS.min(panel.size.height / 2.0);
     let hairline = 1.0 / scale.max(1.0);
@@ -1215,8 +1196,11 @@ pub struct MinimapManager {
     /// What is laid out, so an unchanged frame is not laid out again.
     shown: Option<(MinimapSnapshot, bool, Accent)>,
     content: Option<Content>,
-    /// How far in the panel is: aimed at 1 to show, 0 to go.
+    /// How far in the panel is: aimed at 1 to show, 0 to go, over the
+    /// glitch that brings it in or takes it out.
     presence: Animated,
+    /// The glitch to play once the panel is next drawn.
+    pending: Option<Arrival>,
     width: Animated,
     /// Kept across hides, so the next show starts the marker where it was:
     /// on the column, or workspace, you left.
@@ -1237,7 +1221,8 @@ impl MinimapManager {
             icons: HashMap::new(),
             shown: None,
             content: None,
-            presence: Animated::new(0.0, ENTER_SECONDS),
+            presence: Animated::new(0.0, GLITCH_DURATION),
+            pending: None,
             width: Animated::new(0.0, WIDTH_SECONDS),
             marker: None,
             marker_alpha: Animated::new(0.0, ENTER_SECONDS),
@@ -1278,7 +1263,13 @@ impl MinimapManager {
                 NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
         }
         if self.presence.target() < 1.0 {
-            self.presence.aim_over(1.0, ENTER_SECONDS);
+            if self.reduce_motion {
+                self.presence.snap(1.0);
+                self.pending = Some(Arrival::Settle);
+            } else {
+                self.presence.aim_over(1.0, GLITCH_DURATION);
+                self.pending = Some(Arrival::In);
+            }
             self.dirty = true;
         }
 
@@ -1351,7 +1342,7 @@ impl MinimapManager {
     }
 
     /// Sends the panel out, at once when `now`; otherwise it goes once it
-    /// has faded.
+    /// has glitched out (or at once, under Reduce Motion).
     fn hide(&mut self, now: bool) {
         // On its way out it is no target: clicks go to what is underneath.
         if let Some(panel) = &self.panel {
@@ -1361,7 +1352,12 @@ impl MinimapManager {
             self.presence.snap(0.0);
             self.dirty = true;
         } else if self.presence.target() > 0.0 {
-            self.presence.aim_over(0.0, EXIT_SECONDS);
+            if self.reduce_motion {
+                self.presence.snap(0.0);
+            } else {
+                self.presence.aim_over(0.0, GLITCH_DURATION);
+                self.pending = Some(Arrival::Out);
+            }
             self.dirty = true;
         }
     }
@@ -1380,9 +1376,10 @@ impl MinimapManager {
             moving |= marker.tick(dt);
         }
         // Gone: take the panel down until the next show. Checked before the
-        // early return below, since the fade's last step settles it, and a
-        // panel left ordered in at no opacity still takes clicks.
+        // early return below, since the glitch's last step settles it, and a
+        // panel left ordered in, glitched out, still takes clicks.
         if self.presence.target() <= 0.0 && self.presence.value() <= f64::EPSILON {
+            self.pending = None;
             if self.content.is_some() || self.dirty {
                 if let Some(panel) = &self.panel {
                     panel.orderOut(None::<&AnyObject>);
@@ -1431,8 +1428,6 @@ impl MinimapManager {
             frame.content_origin = content_origin;
             frame.marker = self.marker.as_ref().map(MarkerMotion::rect);
             frame.marker_alpha = self.marker_alpha.value();
-            frame.presence = self.presence.value();
-            frame.reduce_motion = self.reduce_motion;
             frame.layouts = content.layouts;
             frame.accent = content.accent;
             frame.events = content.interactive.then(|| self.events.clone());
@@ -1448,7 +1443,7 @@ impl MinimapManager {
             .panel
             .get_or_insert_with(|| make_panel(mtm, panel_frame));
         panel.setIgnoresMouseEvents(!interactive);
-        panel.setAlphaValue(self.presence.value().clamp(0.0, 1.0));
+        panel.setAlphaValue(1.0);
         if panel.contentView().as_deref() != Some(&**view) {
             panel.setContentView(Some(&view));
         }
@@ -1456,8 +1451,25 @@ impl MinimapManager {
         view.setFrame(NSRect::new(NSPoint::ZERO, size));
         view.display();
         panel.orderFront(None::<&AnyObject>);
+        match self.pending.take() {
+            Some(Arrival::In) => crate::glitch::glitch(&view, false),
+            Some(Arrival::Out) => crate::glitch::glitch(&view, true),
+            Some(Arrival::Settle) => crate::glitch::settle(&view),
+            None => (),
+        }
         moving
     }
+}
+
+/// How the panel next arrives or leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Arrival {
+    /// Glitching in.
+    In,
+    /// Glitching out.
+    Out,
+    /// Whole at once, under Reduce Motion.
+    Settle,
 }
 
 /// A borderless panel that takes clicks without activating blink, so the click

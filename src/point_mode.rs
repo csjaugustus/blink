@@ -441,7 +441,7 @@ pub(crate) fn away_from_click(rows: usize, cols: usize, from: usize, at: usize) 
 
 /// The glitch, all of it: snappy, so it never holds anything up (and keys
 /// typed during it act at once all the same).
-const GLITCH_DURATION: f64 = 0.15;
+pub(crate) const GLITCH_DURATION: f64 = 0.15;
 /// Its frames over that time, about one a screen refresh.
 const GLITCH_FRAMES: usize = 9;
 /// The share of the glitch each piece spends breaking up, the outermost
@@ -449,8 +449,8 @@ const GLITCH_FRAMES: usize = 9;
 const GLITCH_WINDOW: f64 = 0.5;
 /// The pixel blocks a piece breaks into, in points (half that for a
 /// cell's small spots), and the most of them a piece jitters sideways by.
-const GLITCH_BLOCK: i32 = 8;
-const GLITCH_SPOT_BLOCK: i32 = 4;
+pub(crate) const GLITCH_BLOCK: i32 = 8;
+pub(crate) const GLITCH_SPOT_BLOCK: i32 = 4;
 const GLITCH_SHIFT: f64 = 3.0;
 
 /// One frame of a piece's glitch.
@@ -483,12 +483,29 @@ fn noise(seed: u64, frame: usize, at: usize) -> f64 {
 /// by the end if it is the nearest; while it breaks up it flickers, jitters
 /// sideways and loses ever more blocks.
 pub(crate) fn glitch_frames(away: f64, blocks: usize, block: i32, seed: u64) -> Vec<GlitchFrame> {
-    let gone = GLITCH_WINDOW + (1.0 - GLITCH_WINDOW) * (1.0 - away.clamp(0.0, 1.0));
+    frames_in_window(GLITCH_WINDOW, away, blocks, block, seed)
+}
+
+/// A lone piece's frames, whole to gone, breaking up over the whole glitch
+/// rather than its share of it: an overlay coming or going by itself.
+pub(crate) fn whole_frames(blocks: usize, block: i32, seed: u64) -> Vec<GlitchFrame> {
+    frames_in_window(1.0, 1.0, blocks, block, seed)
+}
+
+/// [`glitch_frames`], each piece breaking up over `window` of the glitch.
+fn frames_in_window(
+    window: f64,
+    away: f64,
+    blocks: usize,
+    block: i32,
+    seed: u64,
+) -> Vec<GlitchFrame> {
+    let gone = window + (1.0 - window) * (1.0 - away.clamp(0.0, 1.0));
     let frames = f64::from(u32::try_from(GLITCH_FRAMES).unwrap_or(1));
     (0..GLITCH_FRAMES)
         .map(|frame| {
             let at = f64::from(u32::try_from(frame).unwrap_or(0)) / frames;
-            let broken = ((at - (gone - GLITCH_WINDOW)) / GLITCH_WINDOW).clamp(0.0, 1.0);
+            let broken = ((at - (gone - window)) / window).clamp(0.0, 1.0);
             if broken <= 0.0 {
                 return GlitchFrame {
                     shown: true,
@@ -1644,7 +1661,7 @@ fn glitch_view(
 
 /// Plays `frames` on a piece's `layer`: shown or not, shifted sideways, and
 /// masked to the blocks (`cols` × `rows` of `block_size` points) that show.
-fn play_glitch(
+pub(crate) fn play_glitch(
     layer: &CALayer,
     frames: &[GlitchFrame],
     (cols, rows): (usize, usize),
@@ -1687,7 +1704,7 @@ fn play_glitch(
 
 /// A mask of `cols` × `rows` blocks: opaque where `mask` shows a block,
 /// clear where it does not.
-fn mask_image(mask: &[bool], cols: usize, rows: usize) -> Option<Retained<AnyObject>> {
+pub(crate) fn mask_image(mask: &[bool], cols: usize, rows: usize) -> Option<Retained<AnyObject>> {
     use objc2_core_foundation::CFData;
     use objc2_core_graphics::{
         CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage,
@@ -2309,6 +2326,28 @@ mod tests {
         assert!(
             near.iter().all(|f| f.shift % GLITCH_BLOCK == 0),
             "by whole blocks"
+        );
+    }
+
+    #[test]
+    fn a_lone_overlay_breaks_up_over_the_whole_glitch() {
+        let whole =
+            |frame: &GlitchFrame| frame.shown && frame.shift == 0 && frame.mask.iter().all(|b| *b);
+        let frames = whole_frames(60, GLITCH_BLOCK, 11);
+        assert_eq!(frames.len(), GLITCH_FRAMES);
+        assert!(whole(&frames[0]), "it starts whole");
+        assert!(
+            frames.iter().skip(1).all(|frame| !whole(frame)),
+            "and breaks up from the next frame to the last"
+        );
+        let showing = |frame: &GlitchFrame| frame.mask.iter().filter(|b| **b).count();
+        assert!(
+            showing(&frames[GLITCH_FRAMES - 1]) < showing(&frames[1]),
+            "losing blocks as it goes"
+        );
+        assert!(
+            frames.iter().all(|f| f.shift % GLITCH_BLOCK == 0),
+            "jittering by whole blocks"
         );
     }
 

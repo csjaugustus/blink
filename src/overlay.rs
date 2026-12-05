@@ -519,9 +519,10 @@ impl FlashMessageView {
 pub struct FlashMessageManager {
     mtm: MainThreadMarker,
     window: Option<Retained<NSWindow>>,
-    /// The message drawn and where, so a frame that only fades it changes the
-    /// window's alpha instead of redrawing it.
+    /// The message drawn and where, so an unchanged frame is not redrawn.
     shown: Option<(String, (CGFloat, CGFloat), bool)>,
+    /// Up, or come in: not glitching out or gone.
+    up: bool,
 }
 
 impl FlashMessageManager {
@@ -530,20 +531,29 @@ impl FlashMessageManager {
             mtm,
             window: None,
             shown: None,
+            up: false,
         }
     }
 
     #[allow(clippy::cast_precision_loss)]
-    /// Shows a fading message above a bottom anchor or below a top anchor
-    /// (absolute CG coordinates), inset from the display edge.
-    pub fn show(&mut self, message: &str, opacity: f32, anchor: NSPoint, top: bool) {
+    /// Shows a message above a bottom anchor or below a top anchor (absolute
+    /// CG coordinates), inset from the display edge. It glitches in when it
+    /// was not up; a new message over one that is up replaces it at once.
+    pub fn show(&mut self, message: &str, anchor: NSPoint, top: bool) {
         let key = (message.to_owned(), (anchor.x, anchor.y), top);
         if let Some(window) = &self.window
             && self.shown.as_ref() == Some(&key)
         {
-            window.setAlphaValue(CGFloat::from(opacity));
+            if !self.up {
+                self.up = true;
+                window.orderFront(None::<&AnyObject>);
+                if let Some(view) = window.contentView() {
+                    crate::glitch::enter(&view);
+                }
+            }
             return;
         }
+        let arriving = !self.up;
 
         let is_badge = message.chars().count() <= 2;
         let screen_h = primary_screen_height(self.mtm);
@@ -585,7 +595,7 @@ impl FlashMessageManager {
                 is_badge,
             );
             window.setContentView(Some(&view));
-            window.setAlphaValue(CGFloat::from(opacity));
+            window.setAlphaValue(1.0);
             window.setFrame_display(frame, true);
             window.orderFront(None::<&AnyObject>);
         } else {
@@ -599,11 +609,30 @@ impl FlashMessageManager {
                 is_badge,
             );
             window.setContentView(Some(&view));
-            window.setAlphaValue(CGFloat::from(opacity));
+            window.setAlphaValue(1.0);
             window.orderFront(None::<&AnyObject>);
             self.window = Some(window);
         }
+        if arriving && let Some(view) = self.window.as_ref().and_then(|window| window.contentView())
+        {
+            crate::glitch::enter(&view);
+        }
         self.shown = Some(key);
+        self.up = true;
+    }
+
+    /// Glitches the message out, or takes it down at once under Reduce
+    /// Motion; [`Self::remove`] takes the window down once it has gone.
+    pub fn leave(&mut self) {
+        if !self.up {
+            return;
+        }
+        self.up = false;
+        if crate::glitch::reduce_motion() {
+            self.remove();
+        } else if let Some(view) = self.window.as_ref().and_then(|window| window.contentView()) {
+            crate::glitch::glitch(&view, true);
+        }
     }
 
     pub fn remove(&mut self) {
@@ -611,5 +640,6 @@ impl FlashMessageManager {
             window.orderOut(None::<&AnyObject>);
         }
         self.shown = None;
+        self.up = false;
     }
 }

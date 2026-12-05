@@ -17,6 +17,7 @@ mod dropbar;
 mod ecs;
 mod errors;
 mod events;
+mod glitch;
 mod hints;
 #[cfg(feature = "lua")]
 mod lua;
