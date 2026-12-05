@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>blink: a scrolling window manager for macOS</title>
+<meta name="description" content="blink is a fast, keyboard-first scrolling window manager for macOS, built for a single screen. Free and open source.">
+<meta property="og:title" content="blink">
+<meta property="og:description" content="A fast, keyboard-first scrolling window manager for macOS, built for a single screen.">
+<link rel="icon" href="blink.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #0c1210;
+    --surface: #131c18;
+    --line: #22302a;
+    --text: #e6efe9;
+    --muted: #8fa39a;
+    --jade: #66be95;
+    --jade-soft: #c2f6de;
+    --pin: #e0a15a;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  }
+  a { color: var(--jade); text-decoration: none; }
+  a:hover { color: var(--jade-soft); }
+  code, kbd {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: .88em;
+  }
+  kbd {
+    display: inline-block;
+    min-width: 1.7em;
+    padding: .05em .45em;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    background: var(--surface);
+    text-align: center;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 16px; }
+
+  header { padding: 72px 0 40px; text-align: center; }
+  header img { width: 96px; height: 96px; }
+  h1 { font-size: clamp(2.4rem, 7vw, 3.6rem); letter-spacing: -.03em; margin: 12px 0 8px; }
+  .tagline { font-size: clamp(1.1rem, 2.6vw, 1.35rem); color: var(--muted); max-width: 34em; margin: 0 auto; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
+  .btn {
+    padding: 11px 20px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .btn.primary { background: var(--jade); border-color: var(--jade); color: #07120d; }
+  .btn.primary:hover { background: var(--jade-soft); color: #07120d; }
+  .btn:hover { border-color: var(--jade); color: var(--text); }
+  .brew { margin-top: 18px; color: var(--muted); font-size: .92rem; }
+  .brew code { color: var(--text); background: var(--surface); padding: 3px 8px; border-radius: 6px; }
+
+  /* The strip demo: windows on an endless strip, a viewport sliding over it. */
+  .demo { margin: 24px auto 8px; max-width: 760px; }
+  .stage {
+    position: relative;
+    height: 200px;
+    overflow: hidden;
+    border-radius: 14px;
+    background: linear-gradient(180deg, #0f1814, #0b110e);
+    border: 1px solid var(--line);
+  }
+  .strip {
+    position: absolute;
+    top: 34px;
+    left: 0;
+    display: flex;
+    gap: 10px;
+    animation: slide 12s cubic-bezier(.7, 0, .3, 1) infinite;
+  }
+  .win {
+    width: 200px;
+    height: 132px;
+    flex: none;
+    border-radius: 9px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    overflow: hidden;
+  }
+  .win::before {
+    content: "";
+    display: block;
+    height: 18px;
+    background: #1a2620;
+    border-bottom: 1px solid var(--line);
+  }
+  .win.wide { width: 300px; }
+  .win.pinned { border-color: var(--pin); }
+  .win i { display: block; height: 7px; margin: 10px 12px 0; border-radius: 4px; background: #22312a; }
+  .win i:nth-child(2) { width: 60%; }
+  .win i:nth-child(3) { width: 80%; }
+  .viewport {
+    position: absolute;
+    top: 22px;
+    left: 50%;
+    width: 340px;
+    height: 156px;
+    transform: translateX(-50%);
+    border: 2px solid var(--jade);
+    border-radius: 12px;
+    box-shadow: 0 0 0 9999px rgba(8, 12, 10, .55);
+    pointer-events: none;
+  }
+  @keyframes slide {
+    0%, 18%   { transform: translateX(80px); }
+    25%, 43%  { transform: translateX(-150px); }
+    50%, 68%  { transform: translateX(-410px); }
+    75%, 93%  { transform: translateX(-650px); }
+    100%      { transform: translateX(80px); }
+  }
+  @media (prefers-reduced-motion: reduce) { .strip { animation: none; transform: translateX(-150px); } }
+  .caption { text-align: center; color: var(--muted); font-size: .9rem; margin-top: 10px; }
+
+  section { padding: 48px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 1.5rem; letter-spacing: -.01em; margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 1.05rem; }
+  .card p { margin: 0; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { white-space: nowrap; padding-right: 20px; }
+  td:last-child { color: var(--muted); }
+
+  ol { padding-left: 1.2em; margin: 0; }
+  ol li { margin-bottom: 8px; }
+  pre {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+    overflow-x: auto;
+  }
+
+  footer { padding: 36px 0 56px; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; text-align: center; }
+  footer p { margin: 4px 0; }
+
+  @media (max-width: 560px) {
+    header { padding-top: 48px; }
+    .stage { height: 170px; }
+    .strip { top: 30px; }
+    .win { width: 150px; height: 104px; }
+    .win.wide { width: 220px; }
+    .viewport { width: 250px; height: 126px; top: 20px; }
+    td:first-child { white-space: normal; }
+  }
+</style>
+</head>
+<body>
+
+<header class="wrap">
+  <img src="blink.svg" alt="blink logo">
+  <h1>blink</h1>
+  <p class="tagline">A fast, keyboard-first scrolling window manager for macOS, built for a single screen.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/csjaugustus/blink/releases/latest">Download for macOS</a>
+    <a class="btn" href="https://github.com/csjaugustus/blink">View on GitHub</a>
+  </div>
+  <p class="brew">or <code>brew install csjaugustus/blink/blink</code></p>
+
+  <div class="demo" aria-hidden="true">
+    <div class="stage">
+      <div class="strip">
+        <div class="win pinned"><i></i><i></i><i></i></div>
+        <div class="win wide"><i></i><i></i><i></i></div>
+        <div class="win"><i></i><i></i><i></i></div>
+        <div class="win"><i></i><i></i><i></i></div>
+        <div class="win wide"><i></i><i></i><i></i></div>
+        <div class="win"><i></i><i></i><i></i></div>
+      </div>
+      <div class="viewport"></div>
+    </div>
+  </div>
+  <p class="caption">Windows sit side by side on an endless strip. Your screen slides along it.</p>
+</header>
+
+<section class="wrap">
+  <h2>Why blink</h2>
+  <div class="grid">
+    <div class="card"><h3>Instant by default</h3><p>Animations are off out of the box, so windows appear the moment you ask for them.</p></div>
+    <div class="card"><h3>One screen is enough</h3><p>Each workspace is a strip you can extend as far as you like. You get the room of several monitors without the hardware.</p></div>
+    <div class="card"><h3>Stable layouts</h3><p>New windows never resize existing ones, and unplugging a display doesn't scramble your layout.</p></div>
+    <div class="card"><h3>Point mode</h3><p>Tap <kbd>⌘</kbd> and click anything on screen in three keystrokes, without touching the mouse.</p></div>
+    <div class="card"><h3>Strip map</h3><p>A small map at the bottom of the screen shows where you are on the strip and across workspaces.</p></div>
+    <div class="card"><h3>Scriptable</h3><p>Configure blink in TOML or Lua, hook into events, and read live state as JSON from the CLI.</p></div>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>Shortcuts</h2>
+  <table>
+    <tr><td><kbd>⌃⌥</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Focus the previous or next window</td></tr>
+    <tr><td><kbd>⌃⌥</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>Switch workspace</td></tr>
+    <tr><td><kbd>⌃⌥⇧</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Move the window along the strip</td></tr>
+    <tr><td><kbd>⌥</kbd> <kbd>1</kbd>–<kbd>9</kbd></td><td>Go to a workspace (add <kbd>⇧</kbd> to take the window)</td></tr>
+    <tr><td><kbd>⌃⌥</kbd> <kbd>R</kbd> / <kbd>F</kbd> / <kbd>C</kbd></td><td>Cycle column width, fill the screen, centre</td></tr>
+    <tr><td><kbd>⌃⌥</kbd> <kbd>P</kbd> / <kbd>T</kbd></td><td>Pin the window to the left, float it</td></tr>
+    <tr><td><kbd>⌘</kbd> (tap alone)</td><td>Point mode</td></tr>
+  </table>
+  <p style="color:var(--muted)">Every shortcut can be changed. See the <a href="https://github.com/csjaugustus/blink/blob/main/CONFIGURATION.md">configuration guide</a>.</p>
+</section>
+
+<section class="wrap">
+  <h2>Get started</h2>
+  <ol>
+    <li>Download the DMG from <a href="https://github.com/csjaugustus/blink/releases/latest">Releases</a> and drag <strong>blink</strong> into Applications.</li>
+    <li>Open it. blink isn't notarized yet, so allow it under <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.</li>
+    <li>Grant Accessibility access. blink then lives in your menu bar and starts at login.</li>
+  </ol>
+  <p style="color:var(--muted);margin-top:20px">Or build it yourself:</p>
+  <pre><code>git clone https://github.com/csjaugustus/blink.git
+cd blink && cargo install --path .</code></pre>
+</section>
+
+<footer class="wrap">
+  <p>blink is free and open source under the MIT License. Use it, fork it, make it yours.</p>
+  <p>Built in Rust on <a href="https://bevyengine.org">Bevy</a>. A fork of <a href="https://github.com/karinushka/paneru">Paneru</a> by karinushka.</p>
+</footer>
+
+</body>
+</html>

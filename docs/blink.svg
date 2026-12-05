@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-label="Blink Clean Cut, a polished green crystal in two pieces">
+  <defs>
+    <linearGradient id="cut-face" x1="78" y1="78" x2="118" y2="18" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3b8562"/>
+      <stop offset=".5" stop-color="#66be95"/>
+      <stop offset="1" stop-color="#c2f6de"/>
+    </linearGradient>
+    <linearGradient id="cut-side" x1="96" y1="61" x2="119" y2="82" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#60ba90"/>
+      <stop offset=".48" stop-color="#2c654a"/>
+      <stop offset="1" stop-color="#19412e"/>
+    </linearGradient>
+    <linearGradient id="cut-tail" x1="26" y1="132" x2="66" y2="80" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9ce8c5"/>
+      <stop offset=".36" stop-color="#54a580"/>
+      <stop offset="1" stop-color="#7fd3ac"/>
+    </linearGradient>
+    <linearGradient id="cut-tail-side" x1="48" y1="100" x2="62" y2="124" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5ab389"/>
+      <stop offset=".61" stop-color="#2c674c"/>
+      <stop offset="1" stop-color="#1c4934"/>
+    </linearGradient>
+    <linearGradient id="cut-core" x1="69" y1="71" x2="86" y2="104" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#51aa80"/>
+      <stop offset=".52" stop-color="#b4f4d7"/>
+      <stop offset=".72" stop-color="#e0fbee"/>
+      <stop offset="1" stop-color="#7ee1b3"/>
+    </linearGradient>
+    <linearGradient id="cut-core-tail" x1="58" y1="79" x2="70" y2="105" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e1fbef"/>
+      <stop offset=".48" stop-color="#96ebc3"/>
+      <stop offset="1" stop-color="#58b288"/>
+    </linearGradient>
+    <linearGradient id="cut-glint" x1="144" y1="25" x2="72" y2="112" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#defaed"/>
+      <stop offset=".56" stop-color="#adf3d3" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#8beec0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="cut-refraction" x1="133" y1="35" x2="72" y2="78" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#dbfaeb" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#a9f3d0" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <path fill="url(#cut-side)" d="M67 72.9 87.4 51 143 24l-26 50.4q-.7 1.4-1.9 2.2L91.3 94q-1.3.9-2.6-.2L67 75.1q-1.1-.9 0-2.2Z"/>
+  <path fill="url(#cut-face)" d="M67 72.9 87.4 51 143 24 98 74.6 67 75.1q-1.1-.9 0-2.2Z"/>
+  <path fill="url(#cut-refraction)" d="M143 24 92 55.4 68 73.5l12.2-4.1 22.2-12.1Z"/>
+  <path fill="#abf3d1" fill-opacity=".12" d="M143 24l-29.3 48.8L90 95l27-20.6Z"/>
+  <path fill="url(#cut-core)" d="M66.5 74.2 98 74.6l-6.7 19.4q-1.3.9-2.6-.2Z"/>
+  <path fill="#ebfcf4" fill-opacity=".52" d="M66.5 74.2 89.9 92.1l1.4 1.9q-1.3.9-2.6-.2Z"/>
+  <path d="M87.4 51 143 24 98 74.6l-6.7 19.4" fill="none" stroke="url(#cut-glint)" stroke-width=".85" stroke-linejoin="round"/>
+  <path d="M72 75.6 97 75" fill="none" stroke="#d4f9e8" stroke-opacity=".44" stroke-width=".65"/>
+
+  <path fill="url(#cut-tail-side)" d="m18 136 24.2-42.7q.8-1.4 2-2.4l14.5-11q1.1-.9 2.3.1l21.8 19.1q1 .9 0 1.9l-16.3 15.7q-1.3 1.2-2.9 1.9Z"/>
+  <path fill="url(#cut-tail)" d="m18 136 24.2-42.7q.8-1.4 2-2.4l14.5-11q1.1-.9 2.3.1l-5.3 22.7Z"/>
+  <path fill="#c3f6df" fill-opacity=".23" d="m18 136 24.2-42.7q.8-1.4 2-2.4l14.5-11-13.8 14.5Z"/>
+  <path fill="url(#cut-core-tail)" d="m61 80 21.8 19.1q.6.5.4 1.2l-27.5 2.4Z"/>
+  <path fill="#dffaee" fill-opacity=".62" d="m61 80 21.8 19.1q.6.5.4 1.2L61 82.1l-5.3 20.6Z"/>
+  <path d="m18 136 37.7-33.3 26.5-2.3" fill="none" stroke="#9ef1ca" stroke-opacity=".52" stroke-width=".7"/>
+</svg>

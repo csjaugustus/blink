@@ -91,7 +91,7 @@ fn parse_operation(argv: &[&str]) -> Result<Operation> {
                 .map_or(Ok(ResizeDirection::Grow), |arg| ResizeDirection::parse(arg))?,
             Some(arg) => ResizeDirection::parse(arg)?,
         }),
-        // ChainYourMac-compatible fixed-step resizes: `window_wider` and friends.
+        // Fixed-step resizes: `window_wider` and friends.
         "wider" => Operation::StepWidth(ResizeDirection::Grow),
         "narrower" => Operation::StepWidth(ResizeDirection::Shrink),
         "taller" => Operation::StepHeight(ResizeDirection::Grow),
