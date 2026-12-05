@@ -1,9 +1,10 @@
 //! The strip minimap: a panel of app-icon cards along the bottom of the screen,
 //! one per column of the current workspace, labelled with its number. Moving
-//! around the strip, or stepping up or down to another workspace, shows the
-//! workspace you are on. It comes up briefly while navigating
-//! (`[decorations.minimap] enabled`) and stays up while toggled on with
-//! `strip_show`. Clicking an icon focuses that column.
+//! around the strip shows the workspace you are on; stepping up or down
+//! through workspaces stacks a row for every workspace with windows. It comes
+//! up briefly while navigating (`[decorations.minimap] enabled`) and stays up
+//! while toggled on with `strip_show`. Clicking an icon focuses that column,
+//! or switches to its workspace.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -305,8 +306,8 @@ enum MinimapMode {
     /// Moving around the strip: the current workspace's row.
     #[default]
     Strip,
-    /// Stepping up or down through workspaces: the row of the one landed on,
-    /// kept up across the switch.
+    /// Stepping up or down through workspaces: a row for every workspace
+    /// with windows, kept up across the switch.
     Workspaces,
 }
 
@@ -341,6 +342,12 @@ impl MinimapState {
         if state.on_screen != on_screen {
             state.on_screen = on_screen;
         }
+    }
+
+    /// Whether the minimap shows every workspace's row, as when stepping up
+    /// or down through them, rather than just the current one.
+    pub fn shows_every_workspace(&self) -> bool {
+        self.mode == MinimapMode::Workspaces && !self.pinned
     }
 
     pub fn visible(&self) -> bool {
@@ -557,6 +564,7 @@ pub(crate) fn update_minimap(
                 focused.iter().next(),
                 &config,
                 &catalog,
+                state.shows_every_workspace(),
             )
         })
         .flatten();
@@ -593,6 +601,7 @@ fn minimap_snapshot(
     focused: Option<Entity>,
     config: &Config,
     catalog: &crate::ecs::numbering::WorkspaceCatalog,
+    workspaces: bool,
 ) -> Option<(MinimapSnapshot, MinimapGeometry, NSPoint)> {
     let (_, _, _, _, child_of, _) = strips.iter().find(|strip| strip.5)?;
     let (display, dock) = displays.get(child_of.parent()).ok()?;
@@ -605,11 +614,11 @@ fn minimap_snapshot(
             .position(|workspace| workspace.strip == entity)
             .and_then(|number| u32::try_from(number).ok())
     };
-    let rows = strips
+    let mut rows = strips
         .iter()
         .filter_map(
             |(entity, strip, Position(position), reposition, _, active)| {
-                if !active {
+                if !active && !workspaces {
                     return None;
                 }
                 let number = number_of(entity)?;
@@ -621,7 +630,11 @@ fn minimap_snapshot(
                 })
             },
         )
+        // Workspaces without windows are left out; the current one stays,
+        // so it is clear where the switch landed.
+        .filter(|row| row.active || !row.columns.is_empty())
         .collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.virtual_index);
     if rows.iter().all(|row| row.columns.is_empty()) {
         return None;
     }
@@ -1470,6 +1483,9 @@ impl MinimapManager {
         }
         panel.setFrame_display(panel_frame, false);
         view.setFrame(NSRect::new(NSPoint::ZERO, size));
+        // A glitch's mask is cut to the size the panel had when it played;
+        // grown since (a longer strip, more rows), it would clip the rest.
+        crate::glitch::fit_mask(&view);
         view.display();
         panel.orderFront(None::<&AnyObject>);
         match self.pending.take() {

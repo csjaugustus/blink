@@ -62,6 +62,23 @@ pub(crate) fn glitch(view: &NSView, out: bool) {
     CATransaction::commit();
 }
 
+/// Stretches the mask a glitch left on `view` over its current bounds, so a
+/// view that has grown since is not clipped to its old size.
+pub(crate) fn fit_mask(view: &NSView) {
+    let Some(mask) = view.layer().and_then(|layer| layer.mask()) else {
+        return;
+    };
+    let bounds = view.bounds();
+    let frame = mask.frame();
+    if frame.size.width >= bounds.size.width && frame.size.height >= bounds.size.height {
+        return;
+    }
+    CATransaction::begin();
+    CATransaction::setDisableActions(true);
+    mask.setFrame(bounds);
+    CATransaction::commit();
+}
+
 /// Shows `view` whole at once, whatever a glitch left it as.
 pub(crate) fn settle(view: &NSView) {
     let Some(layer) = view.layer() else {
