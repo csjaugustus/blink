@@ -121,6 +121,8 @@
     pointer-events: none;
     z-index: 2;
   }
+  /* Glitch bands torn across the screen on a workspace switch, as the app's. */
+  .bands { position: absolute; left: 70px; top: 65px; width: 760px; height: 300px; z-index: 4; pointer-events: none; }
   .ws-tag { position: absolute; left: 846px; font: 600 11px/1 var(--mono); color: var(--faint); z-index: 3; }
   .ws-tag.cur { color: var(--matrix); text-shadow: 0 0 8px rgba(0, 255, 65, .45); }
 
@@ -564,7 +566,7 @@ cd blink && cargo install --path .</code></pre>
       stage.appendChild(ws.tag);
       return ws;
     });
-    let cur = 0, hideTimer = 0;
+    let cur = 0;
 
     const visible = (ws, c) => c.x + ws.offset + c.w > 0 && c.x + ws.offset < AREA_W;
     function render() {
@@ -647,13 +649,42 @@ cd blink && cargo install --path .</code></pre>
       marker.style.left = pos[0] + "px"; marker.style.top = pos[1] + "px";
       lastPos = pos; mapMode = all;
       if (!up) { up = true; glitchMap(false); }
-      clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => { up = false; glitchMap(true); lastPos = null; }, 1100);
+    }
+    function hideMap() { if (up) { up = false; glitchMap(true); lastPos = null; } }
+
+    // A workspace switch tears a few thin bands of blocks across the screen,
+    // as the app's band_frames: 6 frames of the glitch's 9, then clear.
+    const fx = document.createElement("canvas");
+    fx.className = "bands"; fx.width = 1520; fx.height = 600; stage.appendChild(fx);
+    const fxg = fx.getContext("2d"); fxg.scale(2, 2);
+    function tearBands() {
+      const BLOCK = 8, COLS = 95, ROWS = 38, BLOCKS = COLS * ROWS, seed = (Math.random() * 2 ** 32) >>> 0;
+      const salt = (band, which) => BLOCKS * (2 + band) + which;
+      const pick = (n, count) => Math.min(count - 1, Math.floor(n * count));
+      let f = 0;
+      const tick = () => {
+        fxg.clearRect(0, 0, 760, 300);
+        if (f < 6) {
+          const count = 3 + pick(noise(seed, f, salt(0, 0)), 3);
+          for (let band = 1; band <= count; band++) {
+            const top = pick(noise(seed, f, salt(band, 0)), ROWS - 2), height = 1 + pick(noise(seed, f, salt(band, 1)), 2);
+            const shift = Math.round((noise(seed, f, salt(band, 2)) * 2 - 1) * 4);
+            for (let row = top; row < top + height; row++) for (let col = 0; col < COLS; col++) {
+              const n = noise(seed, f, salt(band, 3) + row * COLS + col), to = col + shift;
+              if (n < .35 || to < 0 || to >= COLS) continue;
+              fxg.fillStyle = n > .93 ? "rgba(0, 255, 65, .6)" : "rgba(0, 0, 0, .6)";
+              fxg.fillRect(to * BLOCK, row * BLOCK, BLOCK, BLOCK);
+            }
+          }
+        }
+        if (++f < 9) setTimeout(tick, 28);
+      };
+      tick();
     }
     function step(dir) {
       if (dir === "up" || dir === "down") {
         cur = Math.max(0, Math.min(spaces.length - 1, cur + (dir === "down" ? 1 : -1)));
-        render(); showMap(true);
+        render(); tearBands(); showMap(true);
         return;
       }
       const ws = spaces[cur];
@@ -667,19 +698,31 @@ cd blink && cargo install --path .</code></pre>
     render();
     if (reduced) return;
 
-    // A walk that ends where it started, so it loops seamlessly.
-    const SCRIPT = ["right", "right", "right", "down", "right", "down", "right", "left", "up", "left", "up", "left", "left", "left"];
+    // Two runs that end where the walk started, so it loops seamlessly: along
+    // the first workspace, down, a little along the second, the map goes;
+    // then back. Moves follow each other quickly, so the map stays up.
+    const SCRIPT = [
+      "right", "right", "right", "right", "down", "right", "right", "hide",
+      "left", "left", "up", "left", "left", "left", "left", "hide",
+    ];
     const GLYPH = { right: "→", left: "←", up: "↑", down: "↓" };
     let running = false, gen = 0;
     async function loop(g) {
       while (running && g === gen) {
+        let prev = "hide";
         for (let n = 0; n < SCRIPT.length && running && g === gen; n++) {
-          await sleep(n === 0 ? 1200 : 1450);
-          arrow.textContent = GLYPH[SCRIPT[n]];
+          const move = SCRIPT[n];
+          // A beat before the first move, a longer one after a switch or
+          // before the map goes.
+          await sleep(prev === "hide" ? 1300 : move === "hide" ? 1400 : prev === "up" || prev === "down" ? 1000 : 650);
+          if (!running || g !== gen) break;
+          prev = move;
+          if (move === "hide") { hideMap(); continue; }
+          arrow.textContent = GLYPH[move];
           const keys = document.querySelectorAll("#strip-keys kbd");
           keys.forEach(k => k.classList.add("lit"));
-          step(SCRIPT[n]);
-          await sleep(180);
+          step(move);
+          await sleep(160);
           keys.forEach(k => k.classList.remove("lit"));
         }
       }
