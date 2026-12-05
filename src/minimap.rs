@@ -813,7 +813,7 @@ pub(crate) const HUD_DIM: u32 = MATRIX_DIM;
 /// A card standing for a column, or a workspace on the drop bar: a grey
 /// tile on the black wash, so each icon sits on one, and a faint green edge.
 pub(crate) const CARD_FILL: u32 = 0x00FF_FFFF;
-pub(crate) const CARD_FILL_ALPHA: f64 = 0.10;
+pub(crate) const CARD_FILL_ALPHA: f64 = 0.15;
 pub(crate) const CARD_EDGE_ALPHA: f64 = 0.16;
 /// The focused card: a green wash under a bright green border that glows.
 pub(crate) const ACCENT_FILL_ALPHA: f64 = 0.08;
