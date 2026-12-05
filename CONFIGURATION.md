@@ -14,6 +14,19 @@ The configuration is automatically reloaded when the file is saved.
 If an `init.lua` exists (see [Lua Scripting Guide](./SCRIPTING.md)), it takes over
 completely and none of these TOML paths are read.
 
+### The settings panel
+
+**Settings…** in the menu bar menu opens a window for the common options:
+behaviour, layout, appearance, the trackpad and the keyboard shortcuts. It is
+only a view of the TOML file. Each change rewrites just that one key in place,
+keeping every comment and every option the panel does not show, and is checked
+to load before it is saved; clearing a text field removes the key, so blink's
+default applies again (shown greyed out in the empty field). The file stays
+the one source of truth, so editing it by hand, or having an agent edit it,
+works as before, also while the panel is open: it re-reads the file whenever
+it comes to the front. The panel is unavailable while an `init.lua` is in
+charge.
+
 ---
 
 ## 1. Global Options (`[options]`)
@@ -215,7 +228,7 @@ blink showmenu
 
 This command shows the item in the running daemon and remembers the new choice. Lua scripts can use `blink.showmenu()` and `blink.hidemenu()`, or bind `showmenu` and `hidemenu` to keys. Choices are stored in `$XDG_STATE_HOME/blink/menu-bar.json` (normally `~/.local/state/blink/menu-bar.json`); removing this file while blink is stopped restores the configuration's behavior.
 
-The menu lists every workspace that has windows: its number and the icon of each app in it (hover for their names), the current one checked; pick one to switch there. Below **Open Config File…** (which opens the configuration blink is using in your default text editor), under **Columns on** *the screen's name*, it picks the current workspace's layout on that screen, **2 Columns** or **3 Columns**: windows there are then a whole number of columns wide (a half or full with 2, a third, two thirds or full with 3), which `window_resize` steps through and auto-fill keeps to. Switching between them resizes the windows to fill the screen down to a column and leaves full-width ones. **Reset Widths** does the same for windows wider than that, full-width ones included. **Quit blink** is last.
+The menu lists every workspace that has windows: its number and the icon of each app in it (hover for their names), the current one checked; pick one to switch there. Below **Settings…** (see [The settings panel](#the-settings-panel)) and **Open Config File…** (which opens the configuration blink is using in your default text editor), under **Columns on** *the screen's name*, it picks the current workspace's layout on that screen, **2 Columns** or **3 Columns**: windows there are then a whole number of columns wide (a half or full with 2, a third, two thirds or full with 3), which `window_resize` steps through and auto-fill keeps to. Switching between them resizes the windows to fill the screen down to a column and leaves full-width ones. **Reset Widths** does the same for windows wider than that, full-width ones included. **Quit blink** is last.
 
 The permission setup menu remains visible until the required macOS access is granted.
 

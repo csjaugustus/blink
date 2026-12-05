@@ -1086,6 +1086,7 @@ dependencies = [
  "serde_json",
  "stdext",
  "toml",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
  "xdg",
@@ -3425,6 +3426,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
