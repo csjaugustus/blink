@@ -225,6 +225,8 @@ fn main() -> Result<()> {
 
     match subcmd {
         SubCmd::Launch => {
+            // Before anything loads an app icon: see the function.
+            platform::prefer_dark_app_icons();
             let (sender, receiver) = EventSender::new();
             let sender_c = sender.clone();
             // bevy's `TerminalCtrlCHandlerPlugin` was not fast enough. maybe because of its use of `Relaxed` atomic variable?

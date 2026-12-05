@@ -434,6 +434,51 @@ impl Modifiers {
     }
 }
 
+/// The preference macOS picks app icons' style by: `Regular`, `Clear` or
+/// `Tinted`, then `Dark`, `Light` or `Automatic` (or nothing, for light).
+const ICON_THEME_KEY: &str = "AppleIconAppearanceTheme";
+
+/// Makes this process draw app icons in their dark variant, keeping the
+/// style the user picked (default, clear or tinted).
+///
+/// blink's icons sit on dark surfaces: the strip map's cards and the drop
+/// bar. macOS chooses an icon's variant from [`ICON_THEME_KEY`] alone, not
+/// the appearance it is drawn under, and reads it once, at the process's
+/// first icon. So this has to run before anything loads one, and sets the
+/// key in the volatile argument domain: for this process only, never
+/// written to disk, and ahead of the user's own setting.
+pub fn prefer_dark_app_icons() {
+    use objc2_foundation::{NSArgumentDomain, NSMutableDictionary, NSString, NSUserDefaults};
+
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = NSString::from_str(ICON_THEME_KEY);
+    let current = defaults.stringForKey(&key).map(|theme| theme.to_string());
+    let theme = dark_icon_theme(current.as_deref());
+
+    let domain = unsafe { NSArgumentDomain };
+    let arguments =
+        NSMutableDictionary::dictionaryWithDictionary(&defaults.volatileDomainForName(domain));
+    arguments.insert(&*key, &**NSString::from_str(&theme));
+    unsafe { defaults.setVolatileDomain_forName(&arguments, domain) };
+    tracing::debug!(
+        from = current,
+        to = theme,
+        "app icons drawn in their dark variant"
+    );
+}
+
+/// The dark variant of an icon theme: its style, with `Dark` in place of any
+/// `Light`, `Automatic` or no variant at all.
+fn dark_icon_theme(current: Option<&str>) -> String {
+    let current = current.unwrap_or_default();
+    let style = ["Dark", "Light", "Automatic"]
+        .iter()
+        .find_map(|variant| current.strip_suffix(variant))
+        .unwrap_or(current);
+    let style = if style.is_empty() { "Regular" } else { style };
+    format!("{style}Dark")
+}
+
 /// Cached macOS major version (e.g. 14 for Sonoma, 15 for Sequoia).
 /// Whether the login session is unavailable: its screen locked, or another
 /// user's session switched in. macOS then reports no Spaces, so blink
@@ -467,6 +512,19 @@ pub fn macos_major_version() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::Modifiers;
+
+    #[test]
+    fn icon_themes_keep_their_style_and_turn_dark() {
+        use super::dark_icon_theme;
+        assert_eq!(dark_icon_theme(None), "RegularDark");
+        assert_eq!(dark_icon_theme(Some("")), "RegularDark");
+        assert_eq!(dark_icon_theme(Some("Regular")), "RegularDark");
+        assert_eq!(dark_icon_theme(Some("RegularAutomatic")), "RegularDark");
+        assert_eq!(dark_icon_theme(Some("RegularDark")), "RegularDark");
+        assert_eq!(dark_icon_theme(Some("ClearLight")), "ClearDark");
+        assert_eq!(dark_icon_theme(Some("TintedAutomatic")), "TintedDark");
+        assert_eq!(dark_icon_theme(Some("Tinted")), "TintedDark");
+    }
 
     #[test]
     fn macos_major_version_returns_valid() {
