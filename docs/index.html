@@ -20,7 +20,6 @@
     --matrix: #00ff41;      /* point mode's terminal green */
     --matrix-dim: #00b32c;
     --focus: #6e9c80;       /* the focused window's border */
-    --pin: #ff9e0a;         /* the pinned window */
     --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   }
   * { box-sizing: border-box; }
@@ -97,12 +96,11 @@
 
   /* ---------- Strip demo ---------- */
   .strip-demo { margin: 44px auto 0; max-width: 900px; }
-  .stage-box { position: relative; width: 100%; aspect-ratio: 900 / 360; overflow: hidden; border-radius: 16px; }
-  .stage { position: absolute; left: 0; top: 0; width: 900px; height: 360px; transform-origin: 0 0; }
-  .wallpaper { position: absolute; inset: 0; background: radial-gradient(800px 300px at 50% 120%, #10201a, #0a0c0b 70%); }
+  .stage-box { position: relative; width: 100%; aspect-ratio: 900 / 430; overflow: hidden; border-radius: 16px; }
+  .stage { position: absolute; left: 0; top: 0; width: 900px; height: 430px; transform-origin: 0 0; }
+  .wallpaper { position: absolute; inset: 0; background: radial-gradient(800px 300px at 50% 110%, #10201a, #0a0c0b 70%); }
   .swin {
     position: absolute;
-    top: 46px;
     height: 278px;
     border-radius: 10px;
     background: #181b1a;
@@ -115,34 +113,39 @@
   .swin i:nth-of-type(2n) { width: 55%; }
   .swin i:nth-of-type(3n) { width: 75%; }
   .swin.focused { box-shadow: 0 0 0 1.5px rgba(110, 156, 128, .7); border-color: transparent; }
-  .swin.pinned { box-shadow: 0 0 0 1.5px rgba(255, 158, 10, .55); border-color: transparent; z-index: 2; }
-  .pin-gap { position: absolute; top: 42px; height: 290px; background: #0a0c0b; z-index: 1; }
   .viewport {
     position: absolute;
-    left: 70px; top: 30px; width: 760px; height: 300px;
+    left: 70px; top: 65px; width: 760px; height: 300px;
     border-radius: 12px;
     box-shadow: 0 0 0 1px rgba(233, 236, 233, .35), 0 0 0 9999px rgba(5, 6, 5, .74);
     pointer-events: none;
+    z-index: 2;
   }
-  .menubar { position: absolute; left: 70px; top: 30px; width: 760px; height: 12px; border-radius: 12px 12px 0 0; background: rgba(255, 255, 255, .04); }
+  .ws-tag { position: absolute; left: 846px; font: 600 11px/1 var(--mono); color: var(--faint); z-index: 3; }
+  .ws-tag.cur { color: var(--matrix); text-shadow: 0 0 8px rgba(0, 255, 65, .45); }
 
-  /* The strip map: a near-opaque dark panel, a card per column */
+  /* The strip map: a near-opaque dark panel, a card per column; a row per
+     workspace when moving up or down. */
   .smap {
     position: absolute;
-    left: 450px; top: 252px;
+    left: 450px; bottom: 82px;
     z-index: 3;
-    display: flex; gap: 0;
     padding: 4px;
     border-radius: 14px;
     background: rgba(28, 28, 31, .92);
     box-shadow: 0 0 0 1px rgba(255, 255, 255, .12), 0 10px 30px rgba(0, 0, 0, .5);
     opacity: 0;
     transform: translate(-50%, 6px) scale(.96);
+    transform-origin: 50% 100%;
     transition: opacity .11s ease-in, transform .11s ease-in;
   }
   .smap.show { opacity: 1; transform: translate(-50%, 0) scale(1); transition: opacity .14s ease-out, transform .14s ease-out; }
+  .mrow { display: flex; align-items: center; }
+  .mrow + .mrow { margin-top: 4px; }
+  .mrow.other { opacity: .55; }
+  .mlabel { width: 18px; text-align: center; font: 600 11px/1 var(--mono); color: rgba(255, 255, 255, .55); }
+  .mrow.here .mlabel { color: #fff; }
   .smap .card {
-    position: relative;
     width: 50px; height: 40px;
     margin: 0 2px;
     border-radius: 9px;
@@ -152,14 +155,12 @@
   }
   .smap .card.off .ico { opacity: .4; }
   .smap .card.cur { background: rgba(110, 156, 128, .16); }
-  .smap .card.pin { background: rgba(255, 158, 10, .14); box-shadow: inset 0 0 0 1px rgba(255, 158, 10, .5); }
-  .smap .card.pin::after { content: ""; position: absolute; right: 4px; top: 4px; width: 6px; height: 5px; border-radius: 1px; background: var(--pin); box-shadow: 0 -3px 0 -1px transparent; }
   .smap .marker {
-    position: absolute; top: 4px; left: 6px;
+    position: absolute;
     width: 50px; height: 40px;
     border-radius: 9px;
     box-shadow: inset 0 0 0 2px var(--focus);
-    transition: left .18s cubic-bezier(.2, .8, .2, 1);
+    transition: left .18s cubic-bezier(.2, .8, .2, 1), top .18s cubic-bezier(.2, .8, .2, 1);
   }
   .ico { width: 22px; height: 22px; border-radius: 6px; font: 700 9px/22px var(--mono); text-align: center; color: #fff; }
 
@@ -296,16 +297,15 @@
 
     <div class="strip-demo">
       <div class="stage-box" id="stage-box">
-        <div class="stage" id="stage" aria-label="Animated demo: focus moves along a strip of windows">
+        <div class="stage" id="stage" aria-label="Animated demo: moving between windows and workspaces">
           <div class="wallpaper"></div>
           <div id="strip"></div>
-          <div class="menubar"></div>
           <div class="viewport"></div>
-          <div class="smap" id="smap"><div class="marker" id="marker"></div></div>
+          <div class="smap" id="smap"></div>
         </div>
       </div>
       <div class="keys" id="strip-keys"><kbd>⌃⌥</kbd><kbd id="strip-arrow">→</kbd></div>
-      <p class="caption">Windows sit side by side on an endless strip. The pinned window stays put, the rest snap into view instantly, and the strip map shows where you are.</p>
+      <p class="caption">Left and right move along a workspace's strip. Up and down switch to the workspace above or below. Windows snap into view instantly, and the strip map shows where you are.</p>
     </div>
   </div>
 </header>
@@ -551,7 +551,7 @@ cd blink && cargo install --path .</code></pre>
   // ---------- Strip demo ----------
   (() => {
     const box = document.getElementById("stage-box"), stage = document.getElementById("stage");
-    const strip = document.getElementById("strip"), smap = document.getElementById("smap"), marker = document.getElementById("marker");
+    const strip = document.getElementById("strip"), smap = document.getElementById("smap");
     const arrow = document.getElementById("strip-arrow");
     const fit = () => { stage.style.transform = `scale(${box.clientWidth / 900})`; };
     fit(); addEventListener("resize", fit);
@@ -567,80 +567,115 @@ cd blink && cargo install --path .</code></pre>
     const ico = (app, extra = "") => `<span class="ico" style="background:${APPS[app].bg};color:${APPS[app].fg};${extra}">${APPS[app].t}</span>`;
     const winHTML = app => `<div class="bar"><span></span><span></span><span></span>${ico(app, "width:14px;height:14px;line-height:14px;font-size:7px;margin-left:6px;border-radius:4px")}</div>` + "<i></i>".repeat(10);
 
-    // Screen: x 70..830. The pinned column holds the left; the strip scrolls in the rest.
-    const SCREEN_X = 70, SCREEN_W = 760, GAP = 8;
-    const PIN_W = 210;
-    const AREA_X = SCREEN_X + GAP + PIN_W + GAP, AREA_W = SCREEN_X + SCREEN_W - GAP - AREA_X;
-    const cols = [
-      { app: "code", w: 260 }, { app: "web", w: 380 }, { app: "notes", w: 260 },
-      { app: "chat", w: 260 }, { app: "music", w: 380 }, { app: "web", w: 260 },
-    ];
-    let x = 0;
-    cols.forEach(c => { c.x = x; x += c.w + GAP; });
-
-    const pinned = document.createElement("div");
-    pinned.className = "swin pinned";
-    pinned.style.left = SCREEN_X + GAP + "px"; pinned.style.width = PIN_W + "px";
-    pinned.innerHTML = winHTML("term");
-    strip.appendChild(pinned);
-    // Columns scrolled past slide behind the pinned one, not over it.
-    const gap = document.createElement("div");
-    gap.className = "pin-gap"; gap.style.left = SCREEN_X + "px"; gap.style.width = (AREA_X - SCREEN_X) + "px";
-    strip.appendChild(gap);
-    cols.forEach(c => {
-      c.el = document.createElement("div");
-      c.el.className = "swin";
-      c.el.style.width = c.w + "px";
-      c.el.innerHTML = winHTML(c.app);
-      strip.appendChild(c.el);
-    });
-
-    // The map: the pinned card first, then a card per column.
-    const pinCard = document.createElement("div");
-    pinCard.className = "card pin"; pinCard.innerHTML = ico("term");
-    smap.appendChild(pinCard);
-    cols.forEach(c => { c.card = document.createElement("div"); c.card.className = "card"; c.card.innerHTML = ico(c.app); smap.appendChild(c.card); });
-
-    let offset = 0, focus = 0, hideTimer = 0;
-    function render() {
-      cols.forEach((c, i) => {
-        const left = AREA_X + c.x + offset;
-        c.el.style.left = left + "px";
-        c.el.classList.toggle("focused", i === focus);
-        const visible = left + c.w > AREA_X && left < AREA_X + AREA_W;
-        c.card.classList.toggle("off", !visible);
-        c.card.classList.toggle("cur", i === focus);
+    // The screen is x 70..830, y 65..365; each workspace's strip sits a
+    // screen's height above or below the next.
+    const SCREEN_Y = 65, AREA_X = 78, AREA_W = 744, GAP = 8, WS_STEP = 316;
+    const spaces = [
+      [["code", 360], ["web", 360], ["notes", 240], ["term", 360], ["chat", 240]],
+      [["web", 480], ["music", 240], ["notes", 360]],
+      [["term", 360], ["code", 360], ["chat", 360]],
+    ].map((cols, n) => {
+      let x = 0;
+      const ws = { n, focus: 0, offset: 0, cols: cols.map(([app, w]) => { const c = { app, w, x }; x += w + GAP; return c; }) };
+      ws.cols.forEach(c => {
+        c.el = document.createElement("div");
+        c.el.className = "swin";
+        c.el.style.width = c.w + "px";
+        c.el.innerHTML = winHTML(c.app);
+        strip.appendChild(c.el);
       });
-      marker.style.left = (4 + 2 + (focus + 1) * 54) + "px";
+      ws.tag = document.createElement("div");
+      ws.tag.className = "ws-tag";
+      ws.tag.textContent = n + 1;
+      stage.appendChild(ws.tag);
+      return ws;
+    });
+    let cur = 0, hideTimer = 0;
+
+    const visible = (ws, c) => c.x + ws.offset + c.w > 0 && c.x + ws.offset < AREA_W;
+    function render() {
+      spaces.forEach(ws => {
+        const top = SCREEN_Y + 16 + (ws.n - cur) * WS_STEP;
+        ws.cols.forEach((c, i) => {
+          c.el.style.left = AREA_X + c.x + ws.offset + "px";
+          c.el.style.top = top + "px";
+          c.el.classList.toggle("focused", ws.n === cur && i === ws.focus);
+        });
+        ws.tag.style.top = SCREEN_Y + 12 + (ws.n - cur) * WS_STEP + "px";
+        ws.tag.classList.toggle("cur", ws.n === cur);
+      });
     }
-    function show() {
+    // The map: one row for the current workspace, or, moving up or down,
+    // a row for each, with the focus outline on the focused window.
+    function drawMap(all) {
+      smap.innerHTML = "";
+      let target = null;
+      (all ? spaces : [spaces[cur]]).forEach(ws => {
+        const row = document.createElement("div");
+        row.className = "mrow " + (ws.n === cur ? "here" : "other");
+        row.innerHTML = `<span class="mlabel">${ws.n + 1}</span>`;
+        ws.cols.forEach((c, i) => {
+          const card = document.createElement("div");
+          card.className = "card" + (visible(ws, c) ? "" : " off") + (ws.n === cur && i === ws.focus ? " cur" : "");
+          card.innerHTML = ico(c.app);
+          row.appendChild(card);
+          if (ws.n === cur && i === ws.focus) target = card;
+        });
+        smap.appendChild(row);
+      });
+      const marker = document.createElement("div");
+      marker.className = "marker";
+      smap.appendChild(marker);
+      return { marker, target };
+    }
+    let mapMode = null, lastPos = null;
+    function showMap(all) {
+      const { marker, target } = drawMap(all);
+      const pos = [target.offsetLeft, target.offsetTop];
+      // Within one layout the outline slides; a new layout starts it in place.
+      if (lastPos && mapMode === all) {
+        marker.style.transition = "none";
+        marker.style.left = lastPos[0] + "px"; marker.style.top = lastPos[1] + "px";
+        void marker.offsetWidth;
+        marker.style.transition = "";
+      }
+      marker.style.left = pos[0] + "px"; marker.style.top = pos[1] + "px";
+      lastPos = pos; mapMode = all;
       smap.classList.add("show");
       clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => smap.classList.remove("show"), 1100);
+      hideTimer = setTimeout(() => { smap.classList.remove("show"); lastPos = null; }, 1100);
     }
-    function move(to) {
-      focus = to;
-      const c = cols[focus];
-      // Instant, like blink: the strip snaps so the focused column is in view.
-      if (c.x + offset < 0) offset = -c.x;
-      if (c.x + c.w + offset > AREA_W) offset = AREA_W - c.x - c.w;
-      render(); show();
+    function step(dir) {
+      if (dir === "up" || dir === "down") {
+        cur = Math.max(0, Math.min(spaces.length - 1, cur + (dir === "down" ? 1 : -1)));
+        render(); showMap(true);
+        return;
+      }
+      const ws = spaces[cur];
+      ws.focus = Math.max(0, Math.min(ws.cols.length - 1, ws.focus + (dir === "right" ? 1 : -1)));
+      const c = ws.cols[ws.focus];
+      // Instant, like blink: the strip snaps so the focused window is in view.
+      if (c.x + ws.offset < 0) ws.offset = -c.x;
+      if (c.x + c.w + ws.offset > AREA_W) ws.offset = AREA_W - c.x - c.w;
+      render(); showMap(false);
     }
     render();
     if (reduced) return;
+
+    // A walk that ends where it started, so it loops seamlessly.
+    const SCRIPT = ["right", "right", "right", "down", "right", "down", "right", "left", "up", "left", "up", "left", "left", "left"];
+    const GLYPH = { right: "→", left: "←", up: "↑", down: "↓" };
     let running = false, gen = 0;
     async function loop(g) {
       while (running && g === gen) {
-        for (const dir of [1, -1]) {
-          arrow.textContent = dir > 0 ? "→" : "←";
-          for (let n = 0; n < cols.length - 1 && running && g === gen; n++) {
-            await sleep(n === 0 ? 1200 : 1500);
-            const keys = document.querySelectorAll("#strip-keys kbd");
-            keys.forEach(k => k.classList.add("lit"));
-            move(focus + dir);
-            await sleep(180);
-            keys.forEach(k => k.classList.remove("lit"));
-          }
+        for (let n = 0; n < SCRIPT.length && running && g === gen; n++) {
+          await sleep(n === 0 ? 1200 : 1450);
+          arrow.textContent = GLYPH[SCRIPT[n]];
+          const keys = document.querySelectorAll("#strip-keys kbd");
+          keys.forEach(k => k.classList.add("lit"));
+          step(SCRIPT[n]);
+          await sleep(180);
+          keys.forEach(k => k.classList.remove("lit"));
         }
       }
     }
