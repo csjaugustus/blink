@@ -4,7 +4,7 @@
 
 # blink
 
-**A fast, keyboard-first scrolling window manager for macOS, built for a single screen.**
+**A scrolling window manager and a keyboard mouse in one app, for macOS.**
 
 [Install](#installation) · [Usage](#usage) · [Configuration](CONFIGURATION.md) · [Scripting](SCRIPTING.md) · [Architecture](ARCHITECTURE.md)
 
@@ -15,6 +15,14 @@
 blink lays your windows out side by side on an endless horizontal strip. Your display is a viewport onto that strip: switch windows and the strip slides the one you want into view at full size. Opening a new window adds a column instead of shrinking the ones you have, so a single laptop screen gives you as much room as you need.
 
 It's free, open source under the MIT license, and you're welcome to use it, fork it, and change it however you like.
+
+## What makes it different
+
+Driving a Mac entirely from the keyboard usually takes two apps: a window manager to arrange windows, and a separate keyboard-mouse tool to click things. Each has its own shortcuts, settings and view of the screen. blink is both, built as one program:
+
+- **The strip** arranges every window on an endless horizontal strip, controlled with <kbd>⌃⌥</kbd> shortcuts.
+- **Point mode** lets you click anything on screen in three keystrokes, or jump to labelled buttons and links.
+- **They work together.** Window shortcuts keep working while point mode is on, hint labels follow you as you move between windows, and both are configured and scripted from the same file.
 
 ## Why blink
 

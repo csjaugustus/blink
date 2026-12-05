@@ -204,6 +204,28 @@
   .step.on { border-color: rgba(0, 255, 65, .35); color: var(--text); }
   .step .k { display: block; margin-bottom: 8px; }
 
+  /* What sets blink apart */
+  .duo { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 18px; align-items: stretch; }
+  .duo .half { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+  .duo .half h3 { margin: 0 0 4px; font-size: 1.1rem; }
+  .duo .half .sub { font-family: var(--mono); font-size: .78rem; color: var(--faint); margin: 0 0 12px; }
+  .duo .half ul { margin: 0; padding-left: 1.1em; color: var(--muted); font-size: .94rem; }
+  .duo .half li { margin-bottom: 6px; }
+  .duo .plus { align-self: center; font: 600 1.6rem/1 var(--mono); color: var(--matrix); text-shadow: 0 0 12px rgba(0, 255, 65, .5); }
+  .together { margin-top: 18px; border: 1px solid rgba(0, 255, 65, .25); background: linear-gradient(180deg, rgba(0, 255, 65, .05), transparent); border-radius: 14px; padding: 20px 22px; }
+  .together h3 { margin: 0 0 8px; font-size: 1.05rem; }
+  .together ul { margin: 0; padding-left: 1.1em; color: var(--muted); font-size: .94rem; }
+  .together li { margin-bottom: 6px; }
+  .compare { margin-top: 28px; overflow-x: auto; }
+  .compare table { min-width: 560px; }
+  .compare th { text-align: left; font-weight: 600; font-size: .85rem; color: var(--muted); padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); }
+  .compare th.us { color: var(--matrix); font-family: var(--mono); }
+  .compare td { padding: 10px 12px 10px 0; }
+  .compare td:first-child { color: var(--text); white-space: normal; }
+  .compare td.y { color: var(--matrix); font-family: var(--mono); }
+  .compare td.n { color: var(--faint); font-family: var(--mono); }
+  @media (max-width: 760px) { .duo { grid-template-columns: minmax(0, 1fr); } .duo .plus { justify-self: center; } }
+
   /* Feature cards */
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
   .card2 { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
@@ -250,7 +272,7 @@
     <img src="blink.svg" alt="blink logo">
     <h1>blink</h1>
     <p class="prompt">one screen, every window, no lag</p>
-    <p class="tagline">A fast, keyboard-first scrolling window manager for macOS, built for a single screen.</p>
+    <p class="tagline">A scrolling window manager and a keyboard mouse in one app. Arrange every window and click anything on screen, without leaving the keyboard.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/csjaugustus/blink/releases/latest">Download for macOS</a>
       <a class="btn" href="https://github.com/csjaugustus/blink">View on GitHub</a>
@@ -272,6 +294,51 @@
     </div>
   </div>
 </header>
+
+<section class="wrap">
+  <p class="eyebrow">what makes it different</p>
+  <h2>Two keyboard tools in one</h2>
+  <p class="lede">On a Mac, driving everything from the keyboard usually means two separate apps: a window manager to arrange windows, and a keyboard-mouse tool to click things. Each has its own shortcuts, its own settings and its own idea of what's on screen. blink is both, built as one program.</p>
+  <div class="duo">
+    <div class="half">
+      <h3>The strip</h3>
+      <p class="sub">a scrolling window manager</p>
+      <ul>
+        <li>Every window on an endless strip, opened without shrinking the rest</li>
+        <li>Move, resize, pin and float windows with <kbd>⌃⌥</kbd> shortcuts</li>
+        <li>Workspaces stacked above and below, with a map of where you are</li>
+      </ul>
+    </div>
+    <div class="plus" aria-hidden="true">+</div>
+    <div class="half">
+      <h3>Point mode</h3>
+      <p class="sub">a keyboard mouse</p>
+      <ul>
+        <li>Tap <kbd>⌘</kbd> and click any spot in three keystrokes</li>
+        <li>Or jump to labelled buttons and links in the focused window</li>
+        <li>Arrow keys to nudge and glide the pointer, <kbd>Space</kbd> to click</li>
+      </ul>
+    </div>
+  </div>
+  <div class="together">
+    <h3>Better together</h3>
+    <ul>
+      <li><strong>Window shortcuts keep working in point mode.</strong> <kbd>⌃⌥</kbd><kbd>←</kbd> moves to the next window without leaving it.</li>
+      <li><strong>Hints follow focus.</strong> Move to another window while hints are showing and that window's labels come up as soon as it slides into place.</li>
+      <li><strong>One config, one set of shortcuts, one menu bar icon.</strong> Configure both from the same TOML or Lua file, and script both from the same API.</li>
+    </ul>
+  </div>
+  <div class="compare">
+    <table>
+      <tr><th></th><th>Window manager alone</th><th>Keyboard-mouse app alone</th><th class="us">blink</th></tr>
+      <tr><td>Arrange windows from the keyboard</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Click anything from the keyboard</td><td class="n">no</td><td class="y">yes</td><td class="y">yes</td></tr>
+      <tr><td>Both share one set of shortcuts and settings</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Pointer labels follow window focus</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Free and open source</td><td class="n">varies</td><td class="n">varies</td><td class="y">yes</td></tr>
+    </table>
+  </div>
+</section>
 
 <section class="wrap">
   <div class="center">
