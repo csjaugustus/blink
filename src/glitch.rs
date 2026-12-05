@@ -20,7 +20,7 @@ use objc2_quartz_core::{CACurrentMediaTime, CALayer, CATransaction, kCAFilterNea
 
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::ActiveDisplay;
-use crate::ecs::{ActiveWorkspaceMarker, workspace_switched};
+use crate::ecs::{ActiveWorkspaceMarker, workspace_switch};
 use crate::platform::WorkspaceId;
 use crate::point_mode::{
     GLITCH_BLOCK, GLITCH_DURATION, GLITCH_FRAMES, GLITCH_SPOT_BLOCK, MATRIX_GREEN, cg_color,
@@ -130,8 +130,11 @@ const BAND_GREEN: [u8; 4] = [0, 153, 39, 153];
 const BANDS_MIN: usize = 3;
 const BANDS_MAX: usize = 5;
 /// How tall a band is, in blocks, at the most; how far it jumps sideways.
-const BAND_HEIGHT_MAX: usize = 2;
-const BAND_SHIFT_MAX: f64 = 4.0;
+const BAND_HEIGHT_MAX: usize = 4;
+const BAND_SHIFT_MAX: f64 = 8.0;
+/// The bands' blocks, in points: the grid's small ones, finer than an
+/// overlay's, since they cross the whole screen.
+const BAND_BLOCK: i32 = GLITCH_SPOT_BLOCK;
 
 /// `n` in `0..1` scaled to a whole number below `count`.
 fn pick(n: f64, count: usize) -> usize {
@@ -254,7 +257,7 @@ impl GlitchOverlays {
             return;
         }
         let size = (f64::from(display.width()), f64::from(display.height()));
-        let (cols, rows) = (blocks(size.0, GLITCH_BLOCK), blocks(size.1, GLITCH_BLOCK));
+        let (cols, rows) = (blocks(size.0, BAND_BLOCK), blocks(size.1, BAND_BLOCK));
         let images: Vec<Retained<AnyObject>> =
             band_frames(cols, rows, CACurrentMediaTime().to_bits())
                 .iter()
@@ -310,15 +313,27 @@ impl GlitchOverlays {
     }
 }
 
-/// Tears bands across the display in front when its workspace changes.
+/// Tears bands across the display in front when it switches from one
+/// workspace with windows to another; a switch to or from an empty one
+/// plays nothing.
 pub(crate) fn glitch_on_workspace_switch(
     _marked: Populated<(), Added<ActiveWorkspaceMarker>>,
     active: Query<&LayoutStrip, With<ActiveWorkspaceMarker>>,
+    strips: Query<&LayoutStrip>,
     active_display: ActiveDisplay,
     overlays: Option<NonSendMut<GlitchOverlays>>,
     mut seen: Local<Option<HashSet<WorkspaceId>>>,
 ) {
-    if !workspace_switched(active.iter().map(LayoutStrip::id), &mut seen) {
+    let Some(switch) = workspace_switch(active.iter().map(LayoutStrip::id), &mut seen) else {
+        return;
+    };
+    // A workspace gone since (an emptied one is cleaned up) counts as empty.
+    let occupied = |id: &WorkspaceId| {
+        strips
+            .iter()
+            .any(|strip| strip.id() == *id && strip.len() > 0)
+    };
+    if !switch.left.iter().any(occupied) || !switch.arrived.iter().any(occupied) {
         return;
     }
     if let Some(mut overlays) = overlays {
@@ -357,17 +372,20 @@ mod tests {
     #[test]
     fn only_a_different_workspace_counts_as_a_switch() {
         let mut seen = None;
+        let mut switched = |active: &[WorkspaceId]| {
+            workspace_switch(active.iter().copied(), &mut seen)
+                .map(|switch| (switch.left, switch.arrived))
+        };
         // At launch: only noted.
-        assert!(!workspace_switched([1].into_iter(), &mut seen));
+        assert_eq!(switched(&[1]), None);
         // Session restore rebuilding the same workspace.
-        assert!(!workspace_switched([1].into_iter(), &mut seen));
-        assert!(!workspace_switched([1].into_iter(), &mut seen));
+        assert_eq!(switched(&[1]), None);
         // Down to workspace 2, and back.
-        assert!(workspace_switched([2].into_iter(), &mut seen));
-        assert!(workspace_switched([1].into_iter(), &mut seen));
+        assert_eq!(switched(&[2]), Some((vec![1], vec![2])));
+        assert_eq!(switched(&[1]), Some((vec![2], vec![1])));
         // A second display's workspace marked alongside.
-        assert!(workspace_switched([1, 7].into_iter(), &mut seen));
-        assert!(!workspace_switched([7, 1].into_iter(), &mut seen));
+        assert_eq!(switched(&[1, 7]), Some((vec![], vec![7])));
+        assert_eq!(switched(&[7, 1]), None);
     }
 
     #[test]

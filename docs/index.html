@@ -659,7 +659,7 @@ cd blink && cargo install --path .</code></pre>
     fx.className = "bands"; fx.width = 1520; fx.height = 600; stage.appendChild(fx);
     const fxg = fx.getContext("2d"); fxg.scale(2, 2);
     function tearBands() {
-      const BLOCK = 8, COLS = 95, ROWS = 38, BLOCKS = COLS * ROWS, seed = (Math.random() * 2 ** 32) >>> 0;
+      const BLOCK = 4, COLS = 190, ROWS = 75, BLOCKS = COLS * ROWS, seed = (Math.random() * 2 ** 32) >>> 0;
       const salt = (band, which) => BLOCKS * (2 + band) + which;
       const pick = (n, count) => Math.min(count - 1, Math.floor(n * count));
       let f = 0;
@@ -668,8 +668,8 @@ cd blink && cargo install --path .</code></pre>
         if (f < 6) {
           const count = 3 + pick(noise(seed, f, salt(0, 0)), 3);
           for (let band = 1; band <= count; band++) {
-            const top = pick(noise(seed, f, salt(band, 0)), ROWS - 2), height = 1 + pick(noise(seed, f, salt(band, 1)), 2);
-            const shift = Math.round((noise(seed, f, salt(band, 2)) * 2 - 1) * 4);
+            const top = pick(noise(seed, f, salt(band, 0)), ROWS - 4), height = 1 + pick(noise(seed, f, salt(band, 1)), 4);
+            const shift = Math.round((noise(seed, f, salt(band, 2)) * 2 - 1) * 8);
             for (let row = top; row < top + height; row++) for (let col = 0; col < COLS; col++) {
               const n = noise(seed, f, salt(band, 3) + row * COLS + col), to = col + shift;
               if (n < .35 || to < 0 || to >= COLS) continue;
