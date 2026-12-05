@@ -70,9 +70,6 @@ const ICON_SIZE: f64 = 34.0;
 const FOCUSED_ICON_SIZE: f64 = 42.0;
 const FOCUS_GLOW_BLUR: f64 = 14.0;
 const FOCUS_GLOW_ALPHA: f64 = 0.9;
-/// Icon strength for the columns on screen that are not focused, so the
-/// focused one stands out.
-const UNFOCUSED_ICON_ALPHA: f64 = 0.8;
 /// A column's card, and the marker over the focused one, sit this far
 /// inside the row from its top and bottom ...
 const MARKER_INSET: f64 = 9.5;
@@ -86,8 +83,9 @@ pub(crate) const CARD_RADIUS: f64 = 4.0;
 pub(crate) const FOCUS_LINE: f64 = 1.5;
 /// Room around the panel for its shadow and the rise it enters with.
 const SHADOW_MARGIN: f64 = 24.0;
-/// Icon strength for a column that is off screen, or on another workspace.
-const OFF_SCREEN_ICON_ALPHA: f64 = 0.4;
+/// Icon strength for a column that is off screen, or on another workspace:
+/// set back, but still easy to make out against the black wash.
+const OFF_SCREEN_ICON_ALPHA: f64 = 0.65;
 /// The pinned-window colour: an orange that reads apart from the green.
 const PIN_RED: f64 = 1.0;
 const PIN_GREEN: f64 = 0.62;
@@ -1083,10 +1081,8 @@ fn draw_icon(icon: &NSImage, tile: &Tile, card: NSRect, layouts: bool) {
     );
     let alpha = if tile.dimmed {
         OFF_SCREEN_ICON_ALPHA
-    } else if layouts || tile.focused {
-        1.0
     } else {
-        UNFOCUSED_ICON_ALPHA
+        1.0
     };
     NSGraphicsContext::saveGraphicsState_class();
     if !layouts {
