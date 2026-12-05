@@ -478,15 +478,19 @@ define_class!(
                     };
                     crate::minimap::draw_lit_card(slot.rect, SLOT_RADIUS, fill, ACCENT_LINE, 1.0);
                 } else {
-                    let edge = if slot.occupied {
-                        crate::minimap::CARD_EDGE_ALPHA
+                    // An empty workspace's slot is only an edge, fainter.
+                    let (fill, edge) = if slot.occupied {
+                        (
+                            crate::minimap::CARD_FILL_ALPHA,
+                            crate::minimap::CARD_EDGE_ALPHA,
+                        )
                     } else {
-                        crate::minimap::CARD_EDGE_ALPHA / 2.0
+                        (0.0, crate::minimap::CARD_EDGE_ALPHA / 2.0)
                     };
                     crate::minimap::draw_card(
                         slot.rect,
                         SLOT_RADIUS,
-                        &green(crate::minimap::CARD_FILL_ALPHA),
+                        &hex(crate::minimap::CARD_FILL, fill),
                         &green(edge),
                         hairline,
                     );

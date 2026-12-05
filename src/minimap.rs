@@ -805,9 +805,10 @@ const HUD_GLOW_ALPHA: f64 = 0.6;
 /// The HUD's green, bright and dim, as the grid's.
 pub(crate) const HUD_GREEN: u32 = MATRIX_GREEN;
 pub(crate) const HUD_DIM: u32 = MATRIX_DIM;
-/// A card standing for a column, or a workspace on the drop bar: no fill,
-/// a faint green edge.
-pub(crate) const CARD_FILL_ALPHA: f64 = 0.0;
+/// A card standing for a column, or a workspace on the drop bar: a grey
+/// tile on the black wash, so each icon sits on one, and a faint green edge.
+pub(crate) const CARD_FILL: u32 = 0x00FF_FFFF;
+pub(crate) const CARD_FILL_ALPHA: f64 = 0.10;
 pub(crate) const CARD_EDGE_ALPHA: f64 = 0.16;
 /// The focused card: a green wash under a bright green border that glows.
 pub(crate) const ACCENT_FILL_ALPHA: f64 = 0.08;
@@ -965,14 +966,14 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
     // marker in its own orange.
     for tile in frame.tiles.iter().filter(|tile| !tile.pinned) {
         let fill = if frame.layouts && tile.focused {
-            ACCENT_FILL_ALPHA / 2.0
+            green(ACCENT_FILL_ALPHA / 2.0)
         } else {
-            CARD_FILL_ALPHA
+            hex(CARD_FILL, CARD_FILL_ALPHA)
         };
         draw_card(
             card_rect(offset(tile.rect), frame.layouts),
             card_radius,
-            &green(fill),
+            &fill,
             &green(CARD_EDGE_ALPHA),
             hairline,
         );
