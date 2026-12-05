@@ -344,6 +344,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 )
                     .run_if(|config: Res<Config>| config.minimap_enabled()),
                 crate::minimap::minimap_on_workspace_switch,
+                crate::glitch::glitch_on_workspace_switch,
                 crate::minimap::update_minimap.run_if(crate::minimap::minimap_active),
                 systems::update_flash_messages.run_if(systems::flash_messages_active),
             )
@@ -1007,14 +1008,13 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
     let mut platform_callbacks = PlatformCallbacks::new(sender);
     let initial_config = platform_callbacks.setup_handlers()?;
     let mtm = platform_callbacks.main_thread_marker;
-    let overlay_manager = OverlayManager::new(mtm);
-    let flash_message_manager = FlashMessageManager::new(mtm);
     let minimap_manager = crate::minimap::MinimapManager::new(mtm, menu_events.clone());
     app.insert_non_send(platform_callbacks)
-        .insert_non_send(overlay_manager)
-        .insert_non_send(flash_message_manager)
+        .insert_non_send(OverlayManager::new(mtm))
+        .insert_non_send(FlashMessageManager::new(mtm))
         .insert_non_send(minimap_manager)
         .insert_non_send(crate::dropbar::DropBarManager::new(mtm))
+        .insert_non_send(crate::glitch::GlitchOverlays::new(mtm))
         .insert_non_send(crate::point_mode::PointIndicatorManager::new(mtm))
         .insert_non_send(receiver);
 

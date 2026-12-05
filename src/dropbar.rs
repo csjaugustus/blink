@@ -4,6 +4,7 @@
 //! for an empty workspace there, or a new one. Letting go of the window over
 //! a slot moves it to that workspace.
 
+use bevy::ecs::change_detection::DetectChangesMut;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::query::With;
@@ -26,6 +27,7 @@ use crate::ecs::numbering::WorkspaceCatalog;
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::workspace::{DropOnWorkspaceTrigger, DropTarget};
 use crate::events::{Event, InputEvent};
+use crate::glitch::GlitchOverlays;
 use crate::manager::{Origin, WindowManager, origin_from};
 use crate::minimap::hex;
 use crate::platform::WinID;
@@ -246,6 +248,9 @@ pub struct PaneDrag {
     /// The held window is moving with the pointer.
     dragging: bool,
     bar: Option<DropBar>,
+    /// Where a window dropped on another workspace was, for its outline to
+    /// break up there.
+    dropped: Option<IRect>,
 }
 
 impl PaneDrag {
@@ -368,6 +373,7 @@ pub(crate) fn track_pane_drag(
                         entity_commands.try_despawn();
                     }
                 }
+                drag.dropped = window_manager.window_bounds(held.window_id).ok();
                 commands.trigger(DropOnWorkspaceTrigger {
                     window: held.window,
                     target,
@@ -379,13 +385,24 @@ pub(crate) fn track_pane_drag(
 }
 
 /// Shows the bar while a window is dragged, and takes it down after.
-pub(crate) fn update_drop_bar(drag: Res<PaneDrag>, manager: Option<NonSendMut<DropBarManager>>) {
+pub(crate) fn update_drop_bar(
+    mut drag: ResMut<PaneDrag>,
+    manager: Option<NonSendMut<DropBarManager>>,
+    overlays: Option<NonSendMut<GlitchOverlays>>,
+) {
     let Some(mut manager) = manager else {
         return;
     };
     match drag.bar() {
         Some(bar) => manager.show(bar),
         None => manager.hide(),
+    }
+    // Taken without marking the drag changed, which would run this again.
+    if drag.dropped.is_some()
+        && let Some(frame) = drag.bypass_change_detection().dropped.take()
+        && let Some(mut overlays) = overlays
+    {
+        overlays.outline(frame);
     }
 }
 
@@ -637,6 +654,7 @@ impl DropBarManager {
         // The pointer is busy dragging a window; the bar only shows where it
         // would land.
         panel.setIgnoresMouseEvents(true);
+        crate::glitch::cancel_order_out(panel);
         panel.setAlphaValue(CGFloat::from(1.0));
         panel.setContentView(Some(&view));
         panel.setFrame_display(panel_frame, true);
@@ -649,14 +667,16 @@ impl DropBarManager {
         self.shown = Some(bar.clone());
     }
 
-    /// Glitches the bar out. The panel, which takes no clicks, stays ordered
-    /// in with nothing showing until the next drag replaces its view.
+    /// Glitches the bar out, and orders it out once it has.
     fn hide(&mut self) {
         if self.shown.take().is_some()
             && let Some(panel) = &self.panel
         {
             match panel.contentView() {
-                Some(view) if !crate::glitch::reduce_motion() => crate::glitch::glitch(&view, true),
+                Some(view) if !crate::glitch::reduce_motion() => {
+                    crate::glitch::glitch(&view, true);
+                    crate::glitch::order_out_after_glitch(panel);
+                }
                 _ => panel.orderOut(None::<&AnyObject>),
             }
         }

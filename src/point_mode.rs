@@ -443,7 +443,7 @@ pub(crate) fn away_from_click(rows: usize, cols: usize, from: usize, at: usize) 
 /// typed during it act at once all the same).
 pub(crate) const GLITCH_DURATION: f64 = 0.15;
 /// Its frames over that time, about one a screen refresh.
-const GLITCH_FRAMES: usize = 9;
+pub(crate) const GLITCH_FRAMES: usize = 9;
 /// The share of the glitch each piece spends breaking up, the outermost
 /// first and the one next to what is kept last.
 const GLITCH_WINDOW: f64 = 0.5;
@@ -465,7 +465,7 @@ pub(crate) struct GlitchFrame {
 }
 
 /// A number in `0..1` from `seed`, `frame` and `at`, the same each time.
-fn noise(seed: u64, frame: usize, at: usize) -> f64 {
+pub(crate) fn noise(seed: u64, frame: usize, at: usize) -> f64 {
     let mut x = seed
         ^ (frame as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (at as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
@@ -1065,7 +1065,7 @@ pub(crate) fn update_point_indicator(
 /// The dim's colour, if `dim` is set above 0.
 const DIM_COLOR: u32 = 0x0000_0000;
 
-fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
+pub(crate) fn cg_color(rgb: u32, alpha: f64) -> Retained<objc2_core_graphics::CGColor> {
     crate::minimap::hex(rgb, alpha).CGColor()
 }
 
@@ -1705,21 +1705,34 @@ pub(crate) fn play_glitch(
 /// A mask of `cols` × `rows` blocks: opaque where `mask` shows a block,
 /// clear where it does not.
 pub(crate) fn mask_image(mask: &[bool], cols: usize, rows: usize) -> Option<Retained<AnyObject>> {
+    let pixels: Vec<[u8; 4]> = (0..cols * rows)
+        .map(|at| {
+            [if mask.get(at).copied().unwrap_or(true) {
+                255
+            } else {
+                0
+            }; 4]
+        })
+        .collect();
+    pixel_image(&pixels, cols, rows)
+}
+
+/// A `cols` by `rows` image of premultiplied RGBA `pixels`, row by row from
+/// the top, as a `CGImage` for a layer's contents.
+pub(crate) fn pixel_image(
+    pixels: &[[u8; 4]],
+    cols: usize,
+    rows: usize,
+) -> Option<Retained<AnyObject>> {
     use objc2_core_foundation::CFData;
     use objc2_core_graphics::{
         CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage,
         CGImageAlphaInfo,
     };
-    let bytes: Vec<u8> = (0..cols * rows)
-        .flat_map(|at| {
-            let alpha = if mask.get(at).copied().unwrap_or(true) {
-                255
-            } else {
-                0
-            };
-            [alpha; 4]
-        })
-        .collect();
+    if pixels.len() != cols * rows {
+        return None;
+    }
+    let bytes: Vec<u8> = pixels.iter().flatten().copied().collect();
     let data = CFData::from_bytes(&bytes);
     let provider = CGDataProvider::with_cf_data(Some(&data))?;
     let space = CGColorSpace::new_device_rgb()?;
@@ -1743,7 +1756,7 @@ pub(crate) fn mask_image(mask: &[bool], cols: usize, rows: usize) -> Option<Reta
 }
 
 /// Plays `values` on `layer`'s `path` over the glitch, a frame each.
-fn keyframes(layer: &CALayer, path: &NSString, values: Vec<Retained<AnyObject>>) {
+pub(crate) fn keyframes(layer: &CALayer, path: &NSString, values: Vec<Retained<AnyObject>>) {
     let count = f64::from(u32::try_from(values.len()).unwrap_or(1).max(1));
     // One more time than values: each value holds until the next time.
     let times: Vec<Retained<NSNumber>> = (0..=values.len())
