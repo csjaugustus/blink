@@ -115,7 +115,8 @@
   .swin i:nth-of-type(2n) { width: 55%; }
   .swin i:nth-of-type(3n) { width: 75%; }
   .swin.focused { box-shadow: 0 0 0 1.5px rgba(110, 156, 128, .7); border-color: transparent; }
-  .swin.pinned { box-shadow: 0 0 0 1.5px rgba(255, 158, 10, .55); border-color: transparent; }
+  .swin.pinned { box-shadow: 0 0 0 1.5px rgba(255, 158, 10, .55); border-color: transparent; z-index: 2; }
+  .pin-gap { position: absolute; top: 42px; height: 290px; background: #0a0c0b; z-index: 1; }
   .viewport {
     position: absolute;
     left: 70px; top: 30px; width: 760px; height: 300px;
@@ -478,6 +479,10 @@ cd blink && cargo install --path .</code></pre>
     pinned.style.left = SCREEN_X + GAP + "px"; pinned.style.width = PIN_W + "px";
     pinned.innerHTML = winHTML("term");
     strip.appendChild(pinned);
+    // Columns scrolled past slide behind the pinned one, not over it.
+    const gap = document.createElement("div");
+    gap.className = "pin-gap"; gap.style.left = SCREEN_X + "px"; gap.style.width = (AREA_X - SCREEN_X) + "px";
+    strip.appendChild(gap);
     cols.forEach(c => {
       c.el = document.createElement("div");
       c.el.className = "swin";
