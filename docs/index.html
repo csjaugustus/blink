@@ -10,69 +10,87 @@
 <link rel="icon" href="blink.svg" type="image/svg+xml">
 <style>
   :root {
-    --bg: #0c1210;
-    --surface: #131c18;
-    --line: #22302a;
-    --text: #e6efe9;
-    --muted: #8fa39a;
-    --jade: #66be95;
-    --jade-soft: #c2f6de;
+    --bg: #0b0c0e;
+    --surface: #141518;
+    --raised: #1b1d21;
+    --line: #25282d;
+    --text: #ececef;
+    --muted: #9a9ea7;
+    --faint: #5d626b;
+    --accent: #7fd3ac;
     --pin: #e0a15a;
+    --grid: 8, 145, 178;   /* point mode's turquoise wash, as in the app */
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
   body {
     margin: 0;
-    background: var(--bg);
+    background:
+      radial-gradient(1100px 520px at 50% -180px, rgba(127, 211, 172, .07), transparent 70%),
+      var(--bg);
     color: var(--text);
     font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  a { color: var(--jade); text-decoration: none; }
-  a:hover { color: var(--jade-soft); }
-  code, kbd {
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: .88em;
-  }
+  a { color: var(--text); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+  a:hover { text-decoration-color: var(--accent); }
+  code, kbd { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .88em; }
   kbd {
     display: inline-block;
-    min-width: 1.7em;
+    min-width: 1.75em;
     padding: .05em .45em;
     border: 1px solid var(--line);
     border-bottom-width: 2px;
     border-radius: 6px;
-    background: var(--surface);
+    background: var(--raised);
     text-align: center;
+    color: var(--text);
   }
-  .wrap { max-width: 960px; margin: 0 auto; padding: 0 16px; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 16px; }
 
-  header { padding: 72px 0 40px; text-align: center; }
-  header img { width: 96px; height: 96px; }
-  h1 { font-size: clamp(2.4rem, 7vw, 3.6rem); letter-spacing: -.03em; margin: 12px 0 8px; }
-  .tagline { font-size: clamp(1.1rem, 2.6vw, 1.35rem); color: var(--muted); max-width: 34em; margin: 0 auto; }
-  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
+  /* Hero */
+  header { padding: 76px 0 24px; text-align: center; }
+  header img { width: 88px; height: 88px; }
+  h1 { font-size: clamp(2.4rem, 7vw, 3.5rem); letter-spacing: -.035em; margin: 10px 0 6px; font-weight: 700; }
+  .tagline { font-size: clamp(1.08rem, 2.5vw, 1.3rem); color: var(--muted); max-width: 30em; margin: 0 auto; }
+  .cta { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
   .btn {
-    padding: 11px 20px;
+    padding: 10px 18px;
     border-radius: 10px;
     border: 1px solid var(--line);
+    background: var(--surface);
     color: var(--text);
     font-weight: 600;
+    text-decoration: none;
   }
-  .btn.primary { background: var(--jade); border-color: var(--jade); color: #07120d; }
-  .btn.primary:hover { background: var(--jade-soft); color: #07120d; }
-  .btn:hover { border-color: var(--jade); color: var(--text); }
-  .brew { margin-top: 18px; color: var(--muted); font-size: .92rem; }
-  .brew code { color: var(--text); background: var(--surface); padding: 3px 8px; border-radius: 6px; }
+  .btn:hover { border-color: var(--faint); }
+  .btn.primary { background: var(--text); border-color: var(--text); color: #0b0c0e; }
+  .btn.primary:hover { background: #fff; }
+  .brew { margin-top: 16px; color: var(--muted); font-size: .9rem; }
+  .brew code { color: var(--text); background: var(--surface); border: 1px solid var(--line); padding: 3px 8px; border-radius: 6px; }
 
-  /* The strip demo: windows on an endless strip, a viewport sliding over it. */
-  .demo { margin: 24px auto 8px; max-width: 760px; }
-  .stage {
+  /* Sections */
+  section.wrap { padding-top: 64px; padding-bottom: 64px; }
+  .eyebrow { color: var(--accent); font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 6px; }
+  h2 { font-size: clamp(1.5rem, 3.6vw, 2rem); letter-spacing: -.02em; margin: 0 0 10px; line-height: 1.2; }
+  .lede { color: var(--muted); max-width: 40em; margin: 0 0 28px; }
+  .center { text-align: center; }
+  .center .lede { margin-left: auto; margin-right: auto; }
+
+  /* Demo frame shared by both demos */
+  .frame {
     position: relative;
-    height: 200px;
     overflow: hidden;
     border-radius: 14px;
-    background: linear-gradient(180deg, #0f1814, #0b110e);
     border: 1px solid var(--line);
+    background: linear-gradient(180deg, #131418, #0e0f12);
+    box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .7);
   }
+  .caption { text-align: center; color: var(--faint); font-size: .88rem; margin-top: 12px; }
+
+  /* Strip demo: windows on an endless strip, a viewport sliding over it. */
+  .strip-demo { max-width: 760px; margin: 36px auto 0; }
+  .strip-demo .frame { height: 200px; }
   .strip {
     position: absolute;
     top: 34px;
@@ -86,20 +104,14 @@
     height: 132px;
     flex: none;
     border-radius: 9px;
-    background: var(--surface);
+    background: var(--raised);
     border: 1px solid var(--line);
     overflow: hidden;
   }
-  .win::before {
-    content: "";
-    display: block;
-    height: 18px;
-    background: #1a2620;
-    border-bottom: 1px solid var(--line);
-  }
+  .win::before { content: ""; display: block; height: 18px; background: #212328; border-bottom: 1px solid var(--line); }
   .win.wide { width: 300px; }
   .win.pinned { border-color: var(--pin); }
-  .win i { display: block; height: 7px; margin: 10px 12px 0; border-radius: 4px; background: #22312a; }
+  .win i { display: block; height: 7px; margin: 10px 12px 0; border-radius: 4px; background: #2a2d33; }
   .win i:nth-child(2) { width: 60%; }
   .win i:nth-child(3) { width: 80%; }
   .viewport {
@@ -109,9 +121,9 @@
     width: 340px;
     height: 156px;
     transform: translateX(-50%);
-    border: 2px solid var(--jade);
+    border: 2px solid rgba(236, 236, 239, .85);
     border-radius: 12px;
-    box-shadow: 0 0 0 9999px rgba(8, 12, 10, .55);
+    box-shadow: 0 0 0 9999px rgba(6, 7, 9, .6);
     pointer-events: none;
   }
   @keyframes slide {
@@ -121,42 +133,149 @@
     75%, 93%  { transform: translateX(-650px); }
     100%      { transform: translateX(80px); }
   }
-  @media (prefers-reduced-motion: reduce) { .strip { animation: none; transform: translateX(-150px); } }
-  .caption { text-align: center; color: var(--muted); font-size: .9rem; margin-top: 10px; }
 
-  section { padding: 48px 0; border-top: 1px solid var(--line); }
-  h2 { font-size: 1.5rem; letter-spacing: -.01em; margin: 0 0 20px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
-  .card h3 { margin: 0 0 6px; font-size: 1.05rem; }
-  .card p { margin: 0; color: var(--muted); }
-
-  table { width: 100%; border-collapse: collapse; }
-  td { padding: 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-  td:first-child { white-space: nowrap; padding-right: 20px; }
-  td:last-child { color: var(--muted); }
-
-  ol { padding-left: 1.2em; margin: 0; }
-  ol li { margin-bottom: 8px; }
-  pre {
-    background: var(--surface);
-    border: 1px solid var(--line);
+  /* Point mode demo */
+  .point-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); gap: 40px; align-items: center; }
+  .steps { list-style: none; padding: 0; margin: 0; }
+  .steps li { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); color: var(--muted); transition: color .2s; }
+  .steps li:last-child { border-bottom: 0; }
+  .steps li.on { color: var(--text); }
+  .steps li.on kbd { border-color: rgb(var(--grid)); background: rgba(var(--grid), .25); }
+  .steps kbd { flex: none; align-self: flex-start; margin-top: 2px; transition: background .2s, border-color .2s; }
+  .screen { aspect-ratio: 16 / 10; }
+  .desk { position: absolute; inset: 0; background: linear-gradient(135deg, #1a1c22, #101115); }
+  .app {
+    position: absolute;
+    left: 7%; top: 6%; width: 86%; height: 74%;
     border-radius: 10px;
-    padding: 14px 16px;
-    overflow-x: auto;
+    background: #1d1f24;
+    border: 1px solid #2c2f35;
+    overflow: hidden;
+    display: grid;
+    grid-template-rows: 26px 1fr;
   }
+  .app-bar { background: #24262c; border-bottom: 1px solid #2c2f35; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
+  .app-bar span { width: 9px; height: 9px; border-radius: 50%; background: #3a3d44; }
+  .app-body { display: grid; grid-template-columns: 26% 1fr; min-height: 0; }
+  .side { border-right: 1px solid #2c2f35; padding: 12px 10px; }
+  .side i, .main i { display: block; height: 7px; border-radius: 4px; background: #2e3138; margin-bottom: 10px; }
+  .side i:nth-child(odd) { width: 70%; }
+  .main { padding: 16px 18px; position: relative; }
+  .main i:nth-child(1) { width: 45%; height: 10px; background: #3a3d45; margin-bottom: 16px; }
+  .main i:nth-child(2) { width: 90%; }
+  .main i:nth-child(3) { width: 75%; }
+  .main i:nth-child(4) { width: 82%; }
+  .save {
+    position: absolute;
+    right: 18px; bottom: 16px;
+    padding: 5px 14px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #0b0c0e;
+    background: #d9dbe0;
+    transition: background .2s, transform .1s;
+  }
+  .save.done { background: var(--accent); }
+  .save.press { transform: scale(.94); }
 
-  footer { padding: 36px 0 56px; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; text-align: center; }
+  .overlay { position: absolute; inset: 0; display: grid; pointer-events: none; opacity: 0; transition: opacity .18s; }
+  .overlay.show { opacity: 1; }
+  .cell {
+    position: relative;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(var(--grid), .3);
+    outline: 1px solid rgba(255, 255, 255, .08);
+    color: #fff;
+    font: 600 clamp(10px, 1.7vw, 15px)/1 ui-monospace, "SF Mono", Menlo, monospace;
+    letter-spacing: .04em;
+    transition: opacity .15s, background .15s;
+  }
+  .cell b { font-weight: 600; opacity: .55; }
+  .overlay.row-picked .cell:not(.in-row) { opacity: 0; }
+  .cell.picked { background: rgba(var(--grid), .55); }
+  .cell.picked > span { opacity: 0; }
+  .spots { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(10, 1fr); grid-template-rows: repeat(3, 1fr); opacity: 0; transition: opacity .15s; }
+  .cell.picked .spots { opacity: 1; }
+  .spots em { font-style: normal; font-size: clamp(7px, 1.15vw, 11px); display: flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, .85); }
+  .spots em.hit { background: rgba(255, 255, 255, .3); border-radius: 2px; }
+
+  .pointer {
+    position: absolute;
+    width: 18px; height: 18px;
+    left: 22%; top: 30%;
+    transform: translate(-2px, -1px);
+    transition: left .32s cubic-bezier(.3, .7, .2, 1), top .32s cubic-bezier(.3, .7, .2, 1);
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6));
+    z-index: 3;
+  }
+  .ripple {
+    position: absolute;
+    width: 30px; height: 30px;
+    margin: -15px 0 0 -15px;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    opacity: 0;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .ripple.go { animation: ripple .5s ease-out; }
+  @keyframes ripple { from { transform: scale(.3); opacity: .9; } to { transform: scale(1.4); opacity: 0; } }
+
+  .hud {
+    position: absolute;
+    left: 50%; bottom: 10px;
+    transform: translateX(-50%);
+    display: flex; gap: 6px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    background: rgba(11, 12, 14, .82);
+    border: 1px solid var(--line);
+    z-index: 4;
+    min-height: 34px;
+  }
+  .hud:empty { display: none; }
+  .hud kbd { animation: pop .18s ease-out; }
+  @keyframes pop { from { transform: scale(.7); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  /* Feature cards */
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 1rem; }
+  .card p { margin: 0; color: var(--muted); font-size: .95rem; }
+
+  /* Shortcuts and setup */
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; }
+  table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+  td { padding: 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { white-space: nowrap; padding-right: 16px; }
+  td:last-child { color: var(--muted); }
+  ol { padding-left: 1.2em; margin: 0; color: var(--muted); }
+  ol li { margin-bottom: 10px; }
+  ol strong { color: var(--text); font-weight: 600; }
+  pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; margin: 0; }
+  .note { color: var(--muted); font-size: .92rem; margin: 18px 0 10px; }
+  h3.small { font-size: 1.05rem; margin: 0 0 14px; }
+
+  footer { padding: 36px 0 56px; border-top: 1px solid var(--line); color: var(--faint); font-size: .88rem; text-align: center; }
   footer p { margin: 4px 0; }
+  footer a { color: var(--muted); }
 
+  @media (max-width: 760px) {
+    .point-layout, .two { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  }
   @media (max-width: 560px) {
-    header { padding-top: 48px; }
-    .stage { height: 170px; }
+    header { padding-top: 52px; }
+    .strip-demo .frame { height: 170px; }
     .strip { top: 30px; }
     .win { width: 150px; height: 104px; }
     .win.wide { width: 220px; }
     .viewport { width: 250px; height: 126px; top: 20px; }
     td:first-child { white-space: normal; }
+    section.wrap { padding-top: 44px; padding-bottom: 44px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .strip { animation: none; transform: translateX(-150px); }
   }
 </style>
 </head>
@@ -172,8 +291,8 @@
   </div>
   <p class="brew">or <code>brew install csjaugustus/blink/blink</code></p>
 
-  <div class="demo" aria-hidden="true">
-    <div class="stage">
+  <div class="strip-demo" aria-hidden="true">
+    <div class="frame">
       <div class="strip">
         <div class="win pinned"><i></i><i></i><i></i></div>
         <div class="win wide"><i></i><i></i><i></i></div>
@@ -189,41 +308,79 @@
 </header>
 
 <section class="wrap">
-  <h2>Why blink</h2>
+  <div class="point-layout">
+    <div>
+      <p class="eyebrow">Point mode</p>
+      <h2>Click anything in three keystrokes</h2>
+      <p class="lede">Most window managers stop at windows. blink also replaces the mouse: tap <kbd>⌘</kbd> and every spot on screen is a few letters away.</p>
+      <ol class="steps" id="steps">
+        <li data-step="0"><kbd>⌘</kbd><span>Tap left Command on its own. A labelled grid covers the screen.</span></li>
+        <li data-step="1"><kbd id="k1">d</kbd><span>Type the row's letter. Only that row stays.</span></li>
+        <li data-step="2"><kbd id="k2">c</kbd><span>Type the column's letter. The pointer jumps there and the cell splits like your keyboard.</span></li>
+        <li data-step="3"><kbd id="k3">k</kbd><span>Press the key for the spot. blink clicks it. Hold <kbd>⌘</kbd> to right-click.</span></li>
+      </ol>
+    </div>
+    <div>
+      <div class="frame screen" id="screen" aria-label="Animated demo of point mode clicking a Save button">
+        <div class="desk"></div>
+        <div class="app">
+          <div class="app-bar"><span></span><span></span><span></span></div>
+          <div class="app-body">
+            <div class="side"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="main"><i></i><i></i><i></i><i></i><div class="save" id="save">Save</div></div>
+          </div>
+        </div>
+        <div class="overlay" id="overlay"></div>
+        <div class="ripple" id="ripple"></div>
+        <svg class="pointer" id="pointer" viewBox="0 0 18 18"><path d="M2 1 L2 15 L5.6 11.6 L8 17 L10.4 16 L8 10.6 L13 10.6 Z" fill="#fff" stroke="#000" stroke-width="1" stroke-linejoin="round"/></svg>
+        <div class="hud" id="hud"></div>
+      </div>
+      <p class="caption">Prefer labels on buttons and links? Set <code>overlay = "hints"</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">Why blink</p>
+  <h2>Built for one screen and two hands</h2>
+  <p class="lede">Everything is designed to keep you on the keyboard and out of the way.</p>
   <div class="grid">
     <div class="card"><h3>Instant by default</h3><p>Animations are off out of the box, so windows appear the moment you ask for them.</p></div>
     <div class="card"><h3>One screen is enough</h3><p>Each workspace is a strip you can extend as far as you like. You get the room of several monitors without the hardware.</p></div>
     <div class="card"><h3>Stable layouts</h3><p>New windows never resize existing ones, and unplugging a display doesn't scramble your layout.</p></div>
-    <div class="card"><h3>Point mode</h3><p>Tap <kbd>⌘</kbd> and click anything on screen in three keystrokes, without touching the mouse.</p></div>
     <div class="card"><h3>Strip map</h3><p>A small map at the bottom of the screen shows where you are on the strip and across workspaces.</p></div>
+    <div class="card"><h3>Pin and float</h3><p>Keep one window fixed on the left while the strip scrolls beside it, or float any window above it.</p></div>
     <div class="card"><h3>Scriptable</h3><p>Configure blink in TOML or Lua, hook into events, and read live state as JSON from the CLI.</p></div>
   </div>
 </section>
 
 <section class="wrap">
-  <h2>Shortcuts</h2>
-  <table>
-    <tr><td><kbd>⌃⌥</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Focus the previous or next window</td></tr>
-    <tr><td><kbd>⌃⌥</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>Switch workspace</td></tr>
-    <tr><td><kbd>⌃⌥⇧</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Move the window along the strip</td></tr>
-    <tr><td><kbd>⌥</kbd> <kbd>1</kbd>–<kbd>9</kbd></td><td>Go to a workspace (add <kbd>⇧</kbd> to take the window)</td></tr>
-    <tr><td><kbd>⌃⌥</kbd> <kbd>R</kbd> / <kbd>F</kbd> / <kbd>C</kbd></td><td>Cycle column width, fill the screen, centre</td></tr>
-    <tr><td><kbd>⌃⌥</kbd> <kbd>P</kbd> / <kbd>T</kbd></td><td>Pin the window to the left, float it</td></tr>
-    <tr><td><kbd>⌘</kbd> (tap alone)</td><td>Point mode</td></tr>
-  </table>
-  <p style="color:var(--muted)">Every shortcut can be changed. See the <a href="https://github.com/csjaugustus/blink/blob/main/CONFIGURATION.md">configuration guide</a>.</p>
-</section>
-
-<section class="wrap">
-  <h2>Get started</h2>
-  <ol>
-    <li>Download the DMG from <a href="https://github.com/csjaugustus/blink/releases/latest">Releases</a> and drag <strong>blink</strong> into Applications.</li>
-    <li>Open it. blink isn't notarized yet, so allow it under <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.</li>
-    <li>Grant Accessibility access. blink then lives in your menu bar and starts at login.</li>
-  </ol>
-  <p style="color:var(--muted);margin-top:20px">Or build it yourself:</p>
-  <pre><code>git clone https://github.com/csjaugustus/blink.git
+  <div class="two">
+    <div>
+      <h3 class="small">Shortcuts</h3>
+      <table>
+        <tr><td><kbd>⌃⌥</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Focus the previous or next window</td></tr>
+        <tr><td><kbd>⌃⌥</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>Switch workspace</td></tr>
+        <tr><td><kbd>⌃⌥⇧</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Move the window along the strip</td></tr>
+        <tr><td><kbd>⌥</kbd> <kbd>1</kbd>–<kbd>9</kbd></td><td>Go to a workspace (add <kbd>⇧</kbd> to take the window)</td></tr>
+        <tr><td><kbd>⌃⌥</kbd> <kbd>R</kbd> <kbd>F</kbd> <kbd>C</kbd></td><td>Cycle width, fill the screen, centre</td></tr>
+        <tr><td><kbd>⌃⌥</kbd> <kbd>P</kbd> <kbd>T</kbd></td><td>Pin to the left, float</td></tr>
+        <tr><td><kbd>⌘</kbd> tap</td><td>Point mode</td></tr>
+      </table>
+      <p class="note">Every shortcut can be changed. See the <a href="https://github.com/csjaugustus/blink/blob/main/CONFIGURATION.md">configuration guide</a>.</p>
+    </div>
+    <div>
+      <h3 class="small">Get started</h3>
+      <ol>
+        <li>Download the DMG from <a href="https://github.com/csjaugustus/blink/releases/latest">Releases</a> and drag <strong>blink</strong> into Applications.</li>
+        <li>Open it. blink isn't notarized yet, so allow it under <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.</li>
+        <li>Grant Accessibility access. blink then lives in your menu bar and starts at login.</li>
+      </ol>
+      <p class="note">Or build it from source:</p>
+      <pre><code>git clone https://github.com/csjaugustus/blink.git
 cd blink && cargo install --path .</code></pre>
+    </div>
+  </div>
 </section>
 
 <footer class="wrap">
@@ -231,5 +388,137 @@ cd blink && cargo install --path .</code></pre>
   <p>Built in Rust on <a href="https://bevyengine.org">Bevy</a>. A fork of <a href="https://github.com/karinushka/paneru">Paneru</a> by karinushka.</p>
 </footer>
 
+<script>
+(() => {
+  const ROWS = 4, COLS = 4;
+  const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+  const KEYS = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"];
+  const screen = document.getElementById("screen");
+  const overlay = document.getElementById("overlay");
+  const pointer = document.getElementById("pointer");
+  const ripple = document.getElementById("ripple");
+  const save = document.getElementById("save");
+  const hud = document.getElementById("hud");
+  const steps = [...document.querySelectorAll("#steps li")];
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  overlay.style.gridTemplateColumns = `repeat(${COLS}, 1fr)`;
+  overlay.style.gridTemplateRows = `repeat(${ROWS}, 1fr)`;
+  const cells = [];
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      cell.dataset.r = r;
+      cell.dataset.c = c;
+      cell.innerHTML = `<span>${LETTERS[r]}${LETTERS[c]}</span><div class="spots">${
+        KEYS.map(row => [...row].map(k => `<em>${k}</em>`).join("")).join("")}</div>`;
+      overlay.appendChild(cell);
+      cells.push(cell);
+    }
+  }
+
+  const sleep = ms => new Promise(res => setTimeout(res, ms));
+  const place = (el, x, y) => { el.style.left = x + "px"; el.style.top = y + "px"; };
+  const mark = n => steps.forEach((li, i) => li.classList.toggle("on", i === n));
+  const press = key => {
+    const k = document.createElement("kbd");
+    k.textContent = key;
+    hud.appendChild(k);
+  };
+
+  // Work out, from the live layout, which cell and spot hold the Save button,
+  // so the letters shown are the ones that would really reach it.
+  function target() {
+    const s = screen.getBoundingClientRect();
+    const b = save.getBoundingClientRect();
+    const x = b.left + b.width / 2 - s.left, y = b.top + b.height / 2 - s.top;
+    const cw = s.width / COLS, ch = s.height / ROWS;
+    const r = Math.min(ROWS - 1, Math.floor(y / ch)), c = Math.min(COLS - 1, Math.floor(x / cw));
+    const sx = Math.min(9, Math.floor((x - c * cw) / (cw / 10)));
+    const sy = Math.min(2, Math.floor((y - r * ch) / (ch / 3)));
+    return {
+      r, c, sx, sy,
+      cellX: c * cw + cw / 2, cellY: r * ch + ch / 2,
+      spotX: c * cw + (sx + .5) * cw / 10, spotY: r * ch + (sy + .5) * ch / 3,
+    };
+  }
+
+  async function loop() {
+    for (;;) {
+      const s = screen.getBoundingClientRect();
+      const t = target();
+      const rowKey = LETTERS[t.r], colKey = LETTERS[t.c], spotKey = KEYS[t.sy][t.sx];
+      document.getElementById("k1").textContent = rowKey;
+      document.getElementById("k2").textContent = colKey;
+      document.getElementById("k3").textContent = spotKey;
+
+      // Reset.
+      hud.innerHTML = "";
+      overlay.className = "overlay";
+      cells.forEach(c => {
+        c.classList.remove("in-row", "picked");
+        c.querySelector("span").innerHTML = LETTERS[c.dataset.r] + LETTERS[c.dataset.c];
+        c.querySelectorAll("em").forEach(e => e.classList.remove("hit"));
+      });
+      save.classList.remove("done");
+      save.textContent = "Save";
+      place(pointer, s.width * .22, s.height * .3);
+      mark(-1);
+      await sleep(1400);
+
+      // ⌘ tap: grid on.
+      mark(0); press("⌘");
+      overlay.classList.add("show");
+      await sleep(1100);
+
+      // Row letter.
+      mark(1); press(rowKey);
+      cells.forEach(c => {
+        if (+c.dataset.r === t.r) {
+          c.classList.add("in-row");
+          c.querySelector("span").innerHTML = `<b>${rowKey}</b>${LETTERS[c.dataset.c]}`;
+        }
+      });
+      overlay.classList.add("row-picked");
+      await sleep(1000);
+
+      // Column letter: pointer to the cell's middle, cell splits.
+      mark(2); press(colKey);
+      const cell = cells[t.r * COLS + t.c];
+      cells.forEach(c => { if (c !== cell) c.style.opacity = "0"; });
+      cell.classList.add("picked");
+      place(pointer, t.cellX, t.cellY);
+      await sleep(1200);
+
+      // Spot key: pointer to the spot, click.
+      mark(3); press(spotKey);
+      cell.querySelectorAll("em")[t.sy * 10 + t.sx].classList.add("hit");
+      place(pointer, t.spotX, t.spotY);
+      await sleep(380);
+      overlay.classList.remove("show");
+      place(ripple, t.spotX, t.spotY);
+      ripple.classList.remove("go"); void ripple.offsetWidth; ripple.classList.add("go");
+      save.classList.add("press");
+      await sleep(120);
+      save.classList.remove("press");
+      save.classList.add("done");
+      save.textContent = "Saved ✓";
+      await sleep(2000);
+      cells.forEach(c => { c.style.opacity = ""; });
+    }
+  }
+
+  if (reduced) {
+    mark(-1);
+  } else {
+    // Start once the demo is on screen, so it begins from the top for the viewer.
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) { io.disconnect(); loop(); }
+    }, { threshold: .3 });
+    io.observe(screen);
+  }
+})();
+</script>
 </body>
 </html>
