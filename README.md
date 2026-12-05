@@ -4,117 +4,131 @@
 
 # blink
 
-### why many monitor when one do trick
+**A fast, keyboard-first scrolling window manager for macOS, built for a single screen.**
 
-**blink put all window in one long strip, slide strip, window there in a blink, no lag**
-
-**no second monitor, no third, max focus**
+[Install](#installation) · [Usage](#usage) · [Configuration](CONFIGURATION.md) · [Scripting](SCRIPTING.md) · [Architecture](ARCHITECTURE.md)
 
 </div>
 
 ---
 
-## why name blink
+blink lays your windows out side by side on an endless horizontal strip. Your display is a viewport onto that strip: switch windows and the strip slides the one you want into view at full size. Opening a new window adds a column instead of shrinking the ones you have, so a single laptop screen gives you as much room as you need.
 
-blink eye, window there. blink eye, pointer there
+It's free, open source under the MIT license, and you're welcome to use it, fork it, and change it however you like.
 
-no wait, no animation lag, default zero animation, window just there, mouse not needed
+## Why blink
 
-| many monitor | blink |
-|---|---|
-| buy monitor, buy another, buy arm, dock, cable | one screen, strip go forever |
-| turn neck to find window | window come to you |
-| open window, other window shrink | open window, nothing shrink, strip grow |
-| unplug laptop, layout explode | layout no care |
-| need more room, buy more monitor | need more room, stack more strip, free |
+- **Instant by default.** Animations are off out of the box, so windows appear the moment you ask for them.
+- **One screen is enough.** Each workspace is its own strip that you can extend as far as you like. You get the room of several monitors without the hardware, the cables, or the neck-turning.
+- **Stable layouts.** New windows never resize existing ones, and unplugging an external display doesn't scramble your layout.
+- **Keyboard-first, mouse optional.** Every action has a shortcut, and point mode lets you aim and click anywhere on screen from the keyboard.
 
-## how work
+## Features
 
-window sit side by side on strip, strip go right forever
+### Scrolling strip and workspaces
 
-screen is little hole you look through, swipe four finger or press key, strip slide, window you want slide into hole
+- Move left and right within a workspace's strip, and up and down between workspaces. Both wrap around.
+- Navigate with keyboard shortcuts or four-finger trackpad swipes.
+- Each workspace has its own strip, and each display numbers its own workspaces from 1. Numbered shortcuts and up/down act on the focused display.
+- Columns cycle through preset widths, can fill the screen, or can be centred. Windows can be stacked inside a column.
+- **Pinning:** keep one window fixed in a column on the left while the rest of the strip scrolls beside it.
+- **Floating:** take any window out of the strip, or use window rules to make some apps always float (for example, a chat client).
 
-left right = slide in workspace, up down = switch workspace, go round and round
+### Strip map
 
-each workspace own strip, is like many monitor but cost zero
+Whenever you move, a small map at the bottom of the screen shows one icon per window, so you always know where you are on the strip. Moving between workspaces expands it to show every workspace, one row each.
 
-have laptop and monitor? each display has its own workspace numbers starting at 1; numbered shortcuts and up/down stay on the focused display
+### Point mode
 
-need one window always there? pin it, it hold one column at left, rest of strip slide beside it
+Tap the left <kbd>⌘</kbd> key on its own to control the pointer from the keyboard.
 
-## point mode
+- The screen is overlaid with a grid in which every cell has a two-letter label (row, then column). Type a label to move the pointer to the middle of that cell.
+- The chosen cell is then subdivided to match the keyboard layout (<kbd>Q</kbd>–<kbd>P</kbd>, <kbd>A</kbd>–<kbd>;</kbd>, <kbd>Z</kbd>–<kbd>/</kbd>). A third key clicks that spot, or right-clicks it if you hold <kbd>⌘</kbd>. That makes most clicks three keystrokes.
+- <kbd>Space</kbd> clicks, <kbd>⌘</kbd><kbd>Space</kbd> right-clicks, the arrow keys nudge the pointer (hold to accelerate), <kbd>Backspace</kbd> steps back, and <kbd>Esc</kbd> exits.
+- Set `overlay = "hints"` to label each button and link in the focused window instead of showing a grid. Windows without accessible elements fall back to the grid.
+- Set `show_grid = false` to hide the overlay but keep the keys working, or choose a `theme` such as `"matrix"` or `"matrix_rain"`.
 
-hand on keyboard, no want touch mouse? tap left ⌘ alone
+### Scripting and integration
 
-grid: screen cut in many box, each box have two letter. first letter = row, second = column. type two letter, pointer go middle of that box, box cut like keyboard (q to p, a to ;, z to /). press one more key, click that spot (hold ⌘ with it = right click). three key, click anything. backspace = go back out. arrow key move pointer anywhere, hold arrow go faster
+- **TOML or Lua configuration**, reloaded automatically when you save. See [CONFIGURATION.md](CONFIGURATION.md).
+- **Embedded Lua runtime** (LuaJIT by default) for event hooks, custom key bindings, persistent state, and programmatic layout changes. Scripts run on their own thread, so they can never stall the window manager. See [SCRIPTING.md](SCRIPTING.md).
+- **IPC and CLI:** `blink query` and `blink subscribe` expose live window-manager state as JSON, which makes it easy to drive status bars and other tools. See [QUERY_AND_SUBSCRIBE_FORMAT.md](QUERY_AND_SUBSCRIBE_FORMAT.md).
 
-space = click, ⌘ space = right click, esc = done
+## Installation
 
-want label on every button and link of window instead? `overlay = "hints"`, type label, pointer go there (window with no label get grid by itself)
+blink requires macOS and Accessibility permission, which it needs in order to move and resize windows.
 
-no want see grid? `show_grid = false`, nothing drawn, keys still work
+### Download
 
-want hacker look? `theme = "matrix"` (green on dark) or `theme = "matrix_rain"` (with code falling)
+1. Download the latest DMG from [Releases](https://github.com/csjaugustus/blink/releases), open it, and drag **blink** into Applications.
+2. Open blink. The app isn't notarized yet, so macOS will block it the first time. Go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
+3. Grant Accessibility access when you're prompted.
 
-## strip map
+blink then runs from the menu bar and starts automatically at login. To update, replace the app and open it again.
 
-move, little map show at bottom, one icon per window
+### Homebrew
 
-go up down, map show all workspace, one row each
+```sh
+brew install csjaugustus/blink/blink
+blink install && blink start
+```
 
-## get
+To update, run `brew upgrade blink && blink restart`.
 
-ready app go in [Releases](https://github.com/csjaugustus/blink/releases)
-
-1. open DMG, drag blink into Applications
-2. open blink, Mac say no because blink not notarized, go System Settings → Privacy & Security, scroll down, click **Open Anyway**
-3. Mac ask for Accessibility, say yes, blink need it to move window
-
-blink live in menu bar now, start by itself at login, new version? replace app, open again
-
-or brew: `brew install csjaugustus/blink/blink`, then `blink install && blink start`, Mac ask for Accessibility, say yes, new version? `brew upgrade blink && blink restart`
-
-how delete: `/Applications/blink.app/Contents/MacOS/blink uninstall`, then app to Bin
-
-### if you nerd want tinker
+### From source
 
 ```sh
 git clone https://github.com/csjaugustus/blink.git
 cd blink
-cargo run                     # try
-cargo install --path .        # keep
+cargo run                  # try it out
+cargo install --path .     # install it
+blink install && blink start   # run it as a login service
 ```
 
-macOS ask for Accessibility, say yes (System Settings → Privacy & Security), blink need it to move window
+### Uninstall
 
-run all time: `blink install && blink start`
+```sh
+/Applications/blink.app/Contents/MacOS/blink uninstall
+```
 
-## how control
+Then move the app to the Bin.
 
-hold ⌃⌥ (control + option), add ⇧ to move window, not just look
+## Usage
 
-| key | do |
+The default modifier is <kbd>⌃</kbd><kbd>⌥</kbd> (Control + Option). Add <kbd>⇧</kbd> to move the focused window instead of just moving focus.
+
+| Shortcut | Action |
 |---|---|
-| ⌃⌥ ← → | go to next window, on floating window: put it away, back to strip |
-| ⌃⌥ ↑ ↓ | go to next workspace with window in it |
-| ⌃⌥⇧ ← → | move window |
-| ⌥ 1–9 | go to workspace 1–9, ⇧ = take window there |
-| ⌃⌥ R | next column width, up to full |
-| ⌃⌥ F | fill screen |
-| ⌃⌥ C | center |
-| ⌃⌥ P | pin left, again = unpin |
-| ⌃⌥ T | float, again = back in strip |
-| ⌃⌥ Q | quit |
-| ⌘ (tap alone) | point mode, see above |
+| <kbd>⌃⌥</kbd> <kbd>←</kbd> / <kbd>→</kbd> | Focus the previous or next window. On a floating window, this returns it to the strip. |
+| <kbd>⌃⌥</kbd> <kbd>↑</kbd> / <kbd>↓</kbd> | Go to the previous or next workspace that has windows |
+| <kbd>⌃⌥⇧</kbd> <kbd>←</kbd> / <kbd>→</kbd> | Move the window along the strip |
+| <kbd>⌥</kbd> <kbd>1</kbd>–<kbd>9</kbd> | Go to workspace 1–9. Add <kbd>⇧</kbd> to take the window with you. |
+| <kbd>⌃⌥</kbd> <kbd>R</kbd> | Cycle the column width, up to full width |
+| <kbd>⌃⌥</kbd> <kbd>F</kbd> | Fill the screen |
+| <kbd>⌃⌥</kbd> <kbd>C</kbd> | Centre the window |
+| <kbd>⌃⌥</kbd> <kbd>P</kbd> | Pin the window to the left, or unpin it |
+| <kbd>⌃⌥</kbd> <kbd>T</kbd> | Float the window, or put it back in the strip |
+| <kbd>⌃⌥</kbd> <kbd>Q</kbd> | Quit blink |
+| <kbd>⌘</kbd> (tap alone) | Enter point mode |
 
-can whitelist app to float, not go in strip, e.g. Telegram
+Every binding and option can be changed in the config file. See [CONFIGURATION.md](CONFIGURATION.md) for the full reference, and [`blink.example.toml`](blink.example.toml) for a starting point.
 
-want change any control or setting? open config file, not know how change? ask AI
+## Under the hood
 
-## where from
+blink is written in Rust on top of the [Bevy](https://bevyengine.org) Entity Component System. Windows, displays, and workspaces are plain components, layout is computed by small reactive systems, and macOS is only called when the state actually changes. The layout logic is covered by a large suite of harness-driven integration tests that run against a mock window manager, with no live desktop needed. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
-blink is fork of [Paneru](https://github.com/karinushka/paneru), Paneru do hard part, blink add pin, snap, strip map, up-and-down strip, column, auto fill, and point mode
+## Contributing
 
-README talk like [caveman](https://github.com/juliusbrussee/caveman), good repo, make AI talk less too
+Issues and pull requests are welcome. Before you submit a change, please run:
 
-MIT license
+```sh
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+```
+
+## License and acknowledgements
+
+blink is released under the [MIT License](LICENSE.txt).
+
+blink is a fork of [Paneru](https://github.com/karinushka/paneru) by karinushka. Thanks to Paneru and its contributors for the foundation this project builds on.
