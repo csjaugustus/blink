@@ -15,7 +15,7 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::query::{Added, Changed, Has, With};
 use bevy::ecs::resource::Resource;
-use bevy::ecs::system::{NonSendMut, Populated, Query, Res, ResMut};
+use bevy::ecs::system::{Local, NonSendMut, Populated, Query, Res, ResMut};
 use bevy::math::IRect;
 use bevy::time::{Time, Timer, TimerMode};
 use objc2::rc::Retained;
@@ -471,9 +471,14 @@ pub(crate) fn minimap_on_swipe(
 /// up or down (which shows every workspace instead): the old strip is about
 /// to go.
 pub(crate) fn minimap_on_workspace_switch(
-    _switched: Populated<(), Added<ActiveWorkspaceMarker>>,
+    _marked: Populated<(), Added<ActiveWorkspaceMarker>>,
+    active: Query<&LayoutStrip, With<ActiveWorkspaceMarker>>,
+    mut seen: Local<Option<std::collections::HashSet<crate::platform::WorkspaceId>>>,
     mut state: ResMut<MinimapState>,
 ) {
+    if !crate::ecs::workspace_switched(active.iter().map(LayoutStrip::id), &mut seen) {
+        return;
+    }
     if state.timer.is_some() && state.mode == MinimapMode::Strip {
         state.timer = None;
         state.gone_at_once = true;

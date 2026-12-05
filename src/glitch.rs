@@ -5,8 +5,10 @@
 //! Animation plays all of it in the window server, so blink draws nothing for
 //! it and nothing waits on it. Under Reduce Motion none of it plays.
 
-use bevy::ecs::query::Added;
-use bevy::ecs::system::{Local, NonSendMut, Populated};
+use std::collections::HashSet;
+
+use bevy::ecs::query::{Added, With};
+use bevy::ecs::system::{Local, NonSendMut, Populated, Query};
 use bevy::math::IRect;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -16,8 +18,10 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
 use objc2_quartz_core::{CACurrentMediaTime, CALayer, CATransaction, kCAFilterNearest};
 
-use crate::ecs::ActiveWorkspaceMarker;
+use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::ActiveDisplay;
+use crate::ecs::{ActiveWorkspaceMarker, workspace_switched};
+use crate::platform::WorkspaceId;
 use crate::point_mode::{
     GLITCH_BLOCK, GLITCH_DURATION, GLITCH_FRAMES, GLITCH_SPOT_BLOCK, MATRIX_GREEN, cg_color,
     keyframes, mask_image, noise, pixel_image, play_glitch, whole_frames,
@@ -308,14 +312,13 @@ impl GlitchOverlays {
 
 /// Tears bands across the display in front when its workspace changes.
 pub(crate) fn glitch_on_workspace_switch(
-    _switched: Populated<(), Added<ActiveWorkspaceMarker>>,
+    _marked: Populated<(), Added<ActiveWorkspaceMarker>>,
+    active: Query<&LayoutStrip, With<ActiveWorkspaceMarker>>,
     active_display: ActiveDisplay,
     overlays: Option<NonSendMut<GlitchOverlays>>,
-    mut primed: Local<bool>,
+    mut seen: Local<Option<HashSet<WorkspaceId>>>,
 ) {
-    // The first run sees every workspace marked at start up as new.
-    if !*primed {
-        *primed = true;
+    if !workspace_switched(active.iter().map(LayoutStrip::id), &mut seen) {
         return;
     }
     if let Some(mut overlays) = overlays {
@@ -349,6 +352,22 @@ mod tests {
                     .all(|pixel| [[0; 4], BAND_BLACK, BAND_GREEN].contains(pixel))
             );
         }
+    }
+
+    #[test]
+    fn only_a_different_workspace_counts_as_a_switch() {
+        let mut seen = None;
+        // At launch: only noted.
+        assert!(!workspace_switched([1].into_iter(), &mut seen));
+        // Session restore rebuilding the same workspace.
+        assert!(!workspace_switched([1].into_iter(), &mut seen));
+        assert!(!workspace_switched([1].into_iter(), &mut seen));
+        // Down to workspace 2, and back.
+        assert!(workspace_switched([2].into_iter(), &mut seen));
+        assert!(workspace_switched([1].into_iter(), &mut seen));
+        // A second display's workspace marked alongside.
+        assert!(workspace_switched([1, 7].into_iter(), &mut seen));
+        assert!(!workspace_switched([7, 1].into_iter(), &mut seen));
     }
 
     #[test]

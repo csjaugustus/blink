@@ -412,6 +412,22 @@ pub struct FocusedMarker;
 #[derive(Component)]
 pub struct ActiveWorkspaceMarker;
 
+/// Whether a workspace other than those active at the last call is active
+/// now: a switch. A strip rebuilt with its marker (session restore does this
+/// for a few seconds after launch) is the same workspace, not a switch. The
+/// first call only takes note of what is active.
+pub(crate) fn workspace_switched(
+    active: impl Iterator<Item = crate::platform::WorkspaceId>,
+    seen: &mut Option<std::collections::HashSet<crate::platform::WorkspaceId>>,
+) -> bool {
+    let now: std::collections::HashSet<_> = active.collect();
+    let switched = seen
+        .as_ref()
+        .is_some_and(|seen| now.iter().any(|id| !seen.contains(id)));
+    *seen = Some(now);
+    switched
+}
+
 #[derive(Component)]
 pub struct SelectedVirtualMarker;
 
