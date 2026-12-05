@@ -344,7 +344,6 @@ pub fn register_systems(app: &mut bevy::app::App) {
                 )
                     .run_if(|config: Res<Config>| config.minimap_enabled()),
                 crate::minimap::minimap_on_workspace_switch,
-                crate::glitch::glitch_on_workspace_switch,
                 crate::minimap::update_minimap.run_if(crate::minimap::minimap_active),
                 systems::update_flash_messages.run_if(systems::flash_messages_active),
             )
@@ -412,46 +411,20 @@ pub struct FocusedMarker;
 #[derive(Component)]
 pub struct ActiveWorkspaceMarker;
 
-/// A workspace switch: the workspaces that stopped being active, and those
-/// that became active.
-pub(crate) struct WorkspaceSwitch {
-    pub left: Vec<crate::platform::WorkspaceId>,
-    pub arrived: Vec<crate::platform::WorkspaceId>,
-}
-
-/// The switch since the last call, if a workspace other than those active
-/// then is active now. A strip rebuilt with its marker (session restore does
-/// this for a few seconds after launch) is the same workspace, not a switch.
-/// The first call only takes note of what is active.
-pub(crate) fn workspace_switch(
-    active: impl Iterator<Item = crate::platform::WorkspaceId>,
-    seen: &mut Option<std::collections::HashSet<crate::platform::WorkspaceId>>,
-) -> Option<WorkspaceSwitch> {
-    let now: std::collections::HashSet<_> = active.collect();
-    let switch = seen.as_ref().and_then(|seen| {
-        let arrived: Vec<_> = now
-            .iter()
-            .filter(|id| !seen.contains(id))
-            .copied()
-            .collect();
-        let left = seen
-            .iter()
-            .filter(|id| !now.contains(id))
-            .copied()
-            .collect();
-        (!arrived.is_empty()).then_some(WorkspaceSwitch { left, arrived })
-    });
-    *seen = Some(now);
-    switch
-}
-
 /// Whether a workspace other than those active at the last call is active
-/// now: [`workspace_switch`], when only whether matters.
+/// now: a switch. A strip rebuilt with its marker (session restore does this
+/// for a few seconds after launch) is the same workspace, not a switch. The
+/// first call only takes note of what is active.
 pub(crate) fn workspace_switched(
     active: impl Iterator<Item = crate::platform::WorkspaceId>,
     seen: &mut Option<std::collections::HashSet<crate::platform::WorkspaceId>>,
 ) -> bool {
-    workspace_switch(active, seen).is_some()
+    let now: std::collections::HashSet<_> = active.collect();
+    let switched = seen
+        .as_ref()
+        .is_some_and(|seen| now.iter().any(|id| !seen.contains(id)));
+    *seen = Some(now);
+    switched
 }
 
 #[derive(Component)]
@@ -1056,7 +1029,6 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
         .insert_non_send(FlashMessageManager::new(mtm))
         .insert_non_send(minimap_manager)
         .insert_non_send(crate::dropbar::DropBarManager::new(mtm))
-        .insert_non_send(crate::glitch::GlitchOverlays::new(mtm))
         .insert_non_send(crate::point_mode::PointIndicatorManager::new(mtm))
         .insert_non_send(receiver);
 

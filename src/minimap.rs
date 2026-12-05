@@ -1701,6 +1701,22 @@ mod tests {
     }
 
     #[test]
+    fn only_a_different_workspace_counts_as_a_switch() {
+        use crate::ecs::workspace_switched;
+        let mut seen = None;
+        // At launch: only noted.
+        assert!(!workspace_switched([1].into_iter(), &mut seen));
+        // Session restore rebuilding the same workspace.
+        assert!(!workspace_switched([1].into_iter(), &mut seen));
+        // Down to workspace 2, and back.
+        assert!(workspace_switched([2].into_iter(), &mut seen));
+        assert!(workspace_switched([1].into_iter(), &mut seen));
+        // A second display's workspace marked alongside.
+        assert!(workspace_switched([1, 7].into_iter(), &mut seen));
+        assert!(!workspace_switched([7, 1].into_iter(), &mut seen));
+    }
+
+    #[test]
     fn a_pinned_window_is_always_on_screen() {
         let mut pinned = column(-5000, 500);
         pinned.pinned = true;
