@@ -10,34 +10,35 @@
 <link rel="icon" href="blink.svg" type="image/svg+xml">
 <style>
   :root {
-    --bg: #0b0c0e;
-    --surface: #141518;
-    --raised: #1b1d21;
-    --line: #25282d;
-    --text: #ececef;
-    --muted: #9a9ea7;
-    --faint: #5d626b;
-    --accent: #7fd3ac;
-    --pin: #e0a15a;
-    --grid: 8, 145, 178;   /* point mode's turquoise wash, as in the app */
+    --bg: #070807;
+    --surface: #101211;
+    --raised: #161917;
+    --line: #222725;
+    --text: #e9ece9;
+    --muted: #949b96;
+    --faint: #59605b;
+    --matrix: #00ff41;      /* point mode's terminal green */
+    --matrix-dim: #00b32c;
+    --focus: #6e9c80;       /* the focused window's border */
+    --pin: #ff9e0a;         /* the pinned window */
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
   body {
     margin: 0;
-    background:
-      radial-gradient(1100px 520px at 50% -180px, rgba(127, 211, 172, .07), transparent 70%),
-      var(--bg);
+    background: var(--bg);
     color: var(--text);
     font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
   a { color: var(--text); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-  a:hover { text-decoration-color: var(--accent); }
-  code, kbd { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .88em; }
+  a:hover { text-decoration-color: var(--matrix); }
+  code, kbd, .mono { font-family: var(--mono); }
+  code, kbd { font-size: .86em; }
   kbd {
     display: inline-block;
-    min-width: 1.75em;
+    min-width: 1.8em;
     padding: .05em .45em;
     border: 1px solid var(--line);
     border-bottom-width: 2px;
@@ -45,208 +46,170 @@
     background: var(--raised);
     text-align: center;
     color: var(--text);
+    transition: color .12s, border-color .12s, background .12s, box-shadow .12s;
   }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 0 16px; }
+  kbd.lit {
+    color: var(--matrix);
+    border-color: var(--matrix-dim);
+    background: rgba(0, 255, 65, .08);
+    box-shadow: 0 0 12px rgba(0, 255, 65, .25);
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px; }
 
-  /* Hero */
-  header { padding: 76px 0 24px; text-align: center; }
-  header img { width: 88px; height: 88px; }
-  h1 { font-size: clamp(2.4rem, 7vw, 3.5rem); letter-spacing: -.035em; margin: 10px 0 6px; font-weight: 700; }
-  .tagline { font-size: clamp(1.08rem, 2.5vw, 1.3rem); color: var(--muted); max-width: 30em; margin: 0 auto; }
+  /* Hero, with the code rain falling faintly behind it */
+  header { position: relative; padding: 84px 0 8px; text-align: center; overflow: hidden; }
+  #hero-rain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55; pointer-events: none;
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, transparent 75%); mask-image: linear-gradient(180deg, #000 0%, transparent 75%); }
+  header > *:not(canvas) { position: relative; }
+  header img { width: 84px; height: 84px; }
+  h1 { font-size: clamp(2.6rem, 7vw, 3.8rem); letter-spacing: -.04em; margin: 8px 0 4px; font-weight: 700; }
+  .tagline { font-size: clamp(1.05rem, 2.5vw, 1.3rem); color: var(--muted); max-width: 30em; margin: 0 auto; }
+  .prompt { font-family: var(--mono); font-size: .85rem; color: var(--matrix); text-shadow: 0 0 8px rgba(0, 255, 65, .5); margin: 0 0 14px; letter-spacing: .02em; }
+  .prompt::after { content: "▍"; animation: blink 1.1s steps(1) infinite; margin-left: 2px; }
+  @keyframes blink { 50% { opacity: 0; } }
   .cta { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
-  .btn {
-    padding: 10px 18px;
-    border-radius: 10px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--text);
-    font-weight: 600;
-    text-decoration: none;
-  }
+  .btn { padding: 10px 18px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-weight: 600; text-decoration: none; }
   .btn:hover { border-color: var(--faint); }
-  .btn.primary { background: var(--text); border-color: var(--text); color: #0b0c0e; }
+  .btn.primary { background: var(--text); border-color: var(--text); color: #070807; }
   .btn.primary:hover { background: #fff; }
   .brew { margin-top: 16px; color: var(--muted); font-size: .9rem; }
   .brew code { color: var(--text); background: var(--surface); border: 1px solid var(--line); padding: 3px 8px; border-radius: 6px; }
 
-  /* Sections */
-  section.wrap { padding-top: 64px; padding-bottom: 64px; }
-  .eyebrow { color: var(--accent); font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 6px; }
-  h2 { font-size: clamp(1.5rem, 3.6vw, 2rem); letter-spacing: -.02em; margin: 0 0 10px; line-height: 1.2; }
-  .lede { color: var(--muted); max-width: 40em; margin: 0 0 28px; }
+  section.wrap { padding-top: 72px; padding-bottom: 72px; }
+  .eyebrow { font-family: var(--mono); color: var(--matrix); font-size: .78rem; letter-spacing: .06em; margin: 0 0 8px; text-shadow: 0 0 8px rgba(0, 255, 65, .35); }
+  .eyebrow::before { content: "> "; color: var(--matrix-dim); }
+  h2 { font-size: clamp(1.55rem, 3.6vw, 2.1rem); letter-spacing: -.025em; margin: 0 0 10px; line-height: 1.2; }
+  .lede { color: var(--muted); max-width: 42em; margin: 0 0 30px; }
   .center { text-align: center; }
   .center .lede { margin-left: auto; margin-right: auto; }
+  .caption { text-align: center; color: var(--faint); font-size: .86rem; margin: 14px 0 0; }
+  .keys { display: flex; gap: 6px; justify-content: center; align-items: center; margin-top: 16px; min-height: 30px; font-size: .9rem; color: var(--faint); }
 
-  /* Demo frame shared by both demos */
-  .frame {
+  /* Screens: a dark bezel round each demo */
+  .screen {
     position: relative;
-    overflow: hidden;
     border-radius: 14px;
     border: 1px solid var(--line);
-    background: linear-gradient(180deg, #131418, #0e0f12);
-    box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .7);
+    background: #0b0c0c;
+    overflow: hidden;
+    box-shadow: 0 40px 100px -40px rgba(0, 0, 0, .9), 0 0 0 6px #0d0f0e;
   }
-  .caption { text-align: center; color: var(--faint); font-size: .88rem; margin-top: 12px; }
 
-  /* Strip demo: windows on an endless strip, a viewport sliding over it. */
-  .strip-demo { max-width: 760px; margin: 36px auto 0; }
-  .strip-demo .frame { height: 200px; }
-  .strip {
+  /* ---------- Strip demo ---------- */
+  .strip-demo { margin: 44px auto 0; max-width: 900px; }
+  .stage-box { position: relative; width: 100%; aspect-ratio: 900 / 360; overflow: hidden; border-radius: 16px; }
+  .stage { position: absolute; left: 0; top: 0; width: 900px; height: 360px; transform-origin: 0 0; }
+  .wallpaper { position: absolute; inset: 0; background: radial-gradient(800px 300px at 50% 120%, #10201a, #0a0c0b 70%); }
+  .swin {
     position: absolute;
-    top: 34px;
-    left: 0;
-    display: flex;
-    gap: 10px;
-    animation: slide 12s cubic-bezier(.7, 0, .3, 1) infinite;
-  }
-  .win {
-    width: 200px;
-    height: 132px;
-    flex: none;
-    border-radius: 9px;
-    background: var(--raised);
-    border: 1px solid var(--line);
+    top: 46px;
+    height: 278px;
+    border-radius: 10px;
+    background: #181b1a;
+    border: 1px solid #262b29;
     overflow: hidden;
   }
-  .win::before { content: ""; display: block; height: 18px; background: #212328; border-bottom: 1px solid var(--line); }
-  .win.wide { width: 300px; }
-  .win.pinned { border-color: var(--pin); }
-  .win i { display: block; height: 7px; margin: 10px 12px 0; border-radius: 4px; background: #2a2d33; }
-  .win i:nth-child(2) { width: 60%; }
-  .win i:nth-child(3) { width: 80%; }
+  .swin .bar { height: 22px; background: #1f2321; border-bottom: 1px solid #262b29; display: flex; align-items: center; gap: 5px; padding: 0 8px; }
+  .swin .bar span { width: 8px; height: 8px; border-radius: 50%; background: #343a37; }
+  .swin i { display: block; height: 6px; border-radius: 3px; background: #262b29; margin: 11px 12px 0; }
+  .swin i:nth-of-type(2n) { width: 55%; }
+  .swin i:nth-of-type(3n) { width: 75%; }
+  .swin.focused { box-shadow: 0 0 0 1.5px rgba(110, 156, 128, .7); border-color: transparent; }
+  .swin.pinned { box-shadow: 0 0 0 1.5px rgba(255, 158, 10, .55); border-color: transparent; }
   .viewport {
     position: absolute;
-    top: 22px;
-    left: 50%;
-    width: 340px;
-    height: 156px;
-    transform: translateX(-50%);
-    border: 2px solid rgba(236, 236, 239, .85);
+    left: 70px; top: 30px; width: 760px; height: 300px;
     border-radius: 12px;
-    box-shadow: 0 0 0 9999px rgba(6, 7, 9, .6);
+    box-shadow: 0 0 0 1px rgba(233, 236, 233, .35), 0 0 0 9999px rgba(5, 6, 5, .74);
     pointer-events: none;
   }
-  @keyframes slide {
-    0%, 18%   { transform: translateX(80px); }
-    25%, 43%  { transform: translateX(-150px); }
-    50%, 68%  { transform: translateX(-410px); }
-    75%, 93%  { transform: translateX(-650px); }
-    100%      { transform: translateX(80px); }
-  }
+  .menubar { position: absolute; left: 70px; top: 30px; width: 760px; height: 12px; border-radius: 12px 12px 0 0; background: rgba(255, 255, 255, .04); }
 
-  /* Point mode demo */
-  .point-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); gap: 40px; align-items: center; }
-  .steps { list-style: none; padding: 0; margin: 0; }
-  .steps li { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); color: var(--muted); transition: color .2s; }
-  .steps li:last-child { border-bottom: 0; }
-  .steps li.on { color: var(--text); }
-  .steps li.on kbd { border-color: rgb(var(--grid)); background: rgba(var(--grid), .25); }
-  .steps kbd { flex: none; align-self: flex-start; margin-top: 2px; transition: background .2s, border-color .2s; }
-  .screen { aspect-ratio: 16 / 10; }
-  .desk { position: absolute; inset: 0; background: linear-gradient(135deg, #1a1c22, #101115); }
-  .app {
+  /* The strip map: a near-opaque dark panel, a card per column */
+  .smap {
     position: absolute;
-    left: 7%; top: 6%; width: 86%; height: 74%;
-    border-radius: 10px;
-    background: #1d1f24;
-    border: 1px solid #2c2f35;
-    overflow: hidden;
-    display: grid;
-    grid-template-rows: 26px 1fr;
-  }
-  .app-bar { background: #24262c; border-bottom: 1px solid #2c2f35; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
-  .app-bar span { width: 9px; height: 9px; border-radius: 50%; background: #3a3d44; }
-  .app-body { display: grid; grid-template-columns: 26% 1fr; min-height: 0; }
-  .side { border-right: 1px solid #2c2f35; padding: 12px 10px; }
-  .side i, .main i { display: block; height: 7px; border-radius: 4px; background: #2e3138; margin-bottom: 10px; }
-  .side i:nth-child(odd) { width: 70%; }
-  .main { padding: 16px 18px; position: relative; }
-  .main i:nth-child(1) { width: 45%; height: 10px; background: #3a3d45; margin-bottom: 16px; }
-  .main i:nth-child(2) { width: 90%; }
-  .main i:nth-child(3) { width: 75%; }
-  .main i:nth-child(4) { width: 82%; }
-  .save {
-    position: absolute;
-    right: 18px; bottom: 16px;
-    padding: 5px 14px;
-    border-radius: 7px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #0b0c0e;
-    background: #d9dbe0;
-    transition: background .2s, transform .1s;
-  }
-  .save.done { background: var(--accent); }
-  .save.press { transform: scale(.94); }
-
-  .overlay { position: absolute; inset: 0; display: grid; pointer-events: none; opacity: 0; transition: opacity .18s; }
-  .overlay.show { opacity: 1; }
-  .cell {
-    position: relative;
-    display: flex; align-items: center; justify-content: center;
-    background: rgba(var(--grid), .3);
-    outline: 1px solid rgba(255, 255, 255, .08);
-    color: #fff;
-    font: 600 clamp(10px, 1.7vw, 15px)/1 ui-monospace, "SF Mono", Menlo, monospace;
-    letter-spacing: .04em;
-    transition: opacity .15s, background .15s;
-  }
-  .cell b { font-weight: 600; opacity: .55; }
-  .overlay.row-picked .cell:not(.in-row) { opacity: 0; }
-  .cell.picked { background: rgba(var(--grid), .55); }
-  .cell.picked > span { opacity: 0; }
-  .spots { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(10, 1fr); grid-template-rows: repeat(3, 1fr); opacity: 0; transition: opacity .15s; }
-  .cell.picked .spots { opacity: 1; }
-  .spots em { font-style: normal; font-size: clamp(7px, 1.15vw, 11px); display: flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, .85); }
-  .spots em.hit { background: rgba(255, 255, 255, .3); border-radius: 2px; }
-
-  .pointer {
-    position: absolute;
-    width: 18px; height: 18px;
-    left: 22%; top: 30%;
-    transform: translate(-2px, -1px);
-    transition: left .32s cubic-bezier(.3, .7, .2, 1), top .32s cubic-bezier(.3, .7, .2, 1);
-    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6));
-    z-index: 3;
-  }
-  .ripple {
-    position: absolute;
-    width: 30px; height: 30px;
-    margin: -15px 0 0 -15px;
-    border-radius: 50%;
-    border: 2px solid #fff;
+    left: 450px; top: 252px;
+    display: flex; gap: 0;
+    padding: 4px;
+    border-radius: 14px;
+    background: rgba(28, 28, 31, .92);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .12), 0 10px 30px rgba(0, 0, 0, .5);
     opacity: 0;
-    z-index: 2;
-    pointer-events: none;
+    transform: translate(-50%, 6px) scale(.96);
+    transition: opacity .11s ease-in, transform .11s ease-in;
   }
-  .ripple.go { animation: ripple .5s ease-out; }
-  @keyframes ripple { from { transform: scale(.3); opacity: .9; } to { transform: scale(1.4); opacity: 0; } }
+  .smap.show { opacity: 1; transform: translate(-50%, 0) scale(1); transition: opacity .14s ease-out, transform .14s ease-out; }
+  .smap .card {
+    position: relative;
+    width: 50px; height: 40px;
+    margin: 0 2px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, .06);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .smap .card.off .ico { opacity: .4; }
+  .smap .card.cur { background: rgba(110, 156, 128, .16); }
+  .smap .card.pin { background: rgba(255, 158, 10, .14); box-shadow: inset 0 0 0 1px rgba(255, 158, 10, .5); }
+  .smap .card.pin::after { content: ""; position: absolute; right: 4px; top: 4px; width: 6px; height: 5px; border-radius: 1px; background: var(--pin); box-shadow: 0 -3px 0 -1px transparent; }
+  .smap .marker {
+    position: absolute; top: 4px; left: 6px;
+    width: 50px; height: 40px;
+    border-radius: 9px;
+    box-shadow: inset 0 0 0 2px var(--focus);
+    transition: left .18s cubic-bezier(.2, .8, .2, 1);
+  }
+  .ico { width: 22px; height: 22px; border-radius: 6px; font: 700 9px/22px var(--mono); text-align: center; color: #fff; }
 
-  .hud {
+  /* ---------- Point mode demo ---------- */
+  .pm-demo { max-width: 940px; margin: 0 auto; }
+  .pm-screen { aspect-ratio: 16 / 10; }
+  .desk { position: absolute; inset: 0; background: radial-gradient(900px 500px at 70% 110%, #12221b, #0b0d0c 70%); }
+  .desk .mbar { position: absolute; left: 0; right: 0; top: 0; height: 3.2%; background: rgba(255, 255, 255, .04); }
+  .pwin {
     position: absolute;
-    left: 50%; bottom: 10px;
-    transform: translateX(-50%);
-    display: flex; gap: 6px;
-    padding: 6px 8px;
+    top: 6.5%; height: 89%;
     border-radius: 10px;
-    background: rgba(11, 12, 14, .82);
-    border: 1px solid var(--line);
-    z-index: 4;
-    min-height: 34px;
+    background: #171a19;
+    border: 1px solid #262b29;
+    overflow: hidden;
   }
-  .hud:empty { display: none; }
-  .hud kbd { animation: pop .18s ease-out; }
-  @keyframes pop { from { transform: scale(.7); opacity: 0; } to { transform: none; opacity: 1; } }
+  .pwin.focused { box-shadow: 0 0 0 1.5px rgba(110, 156, 128, .7); border-color: transparent; }
+  .pwin .bar { height: 26px; background: #1e2220; border-bottom: 1px solid #262b29; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
+  .pwin .bar span { width: 9px; height: 9px; border-radius: 50%; background: #343a37; }
+  .code { padding: 14px 16px; font: 11px/1.9 var(--mono); color: #59605b; white-space: pre; overflow: hidden; }
+  .code .k { color: #7aa38a; } .code .s { color: #b9a46a; } .code .f { color: #8fb4d9; }
+  .form { padding: 18px 20px; }
+  .form h4 { margin: 0 0 14px; font-size: 13px; color: #c9cec9; font-weight: 600; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid #232826; font-size: 11.5px; color: #8b928d; }
+  .tog { width: 26px; height: 15px; border-radius: 8px; background: #2a302d; position: relative; }
+  .tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: #6b736e; }
+  .tog.on { background: #3f6b52; } .tog.on::after { left: 13px; background: #dfe7e1; }
+  .save {
+    position: absolute; right: 20px; bottom: 20px;
+    padding: 6px 16px; border-radius: 7px;
+    font-size: 12px; font-weight: 600;
+    color: #0b0c0c; background: #d9ddd9;
+    transition: background .15s, transform .08s;
+  }
+  .save.press { transform: scale(.94); }
+  .save.done { background: var(--focus); color: #fff; }
+  #pm-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .cursor { position: absolute; width: 17px; height: 17px; left: 30%; top: 40%; z-index: 3; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); pointer-events: none; }
+
+  .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 22px; }
+  .step { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; color: var(--muted); font-size: .9rem; transition: border-color .15s, color .15s; }
+  .step.on { border-color: rgba(0, 255, 65, .35); color: var(--text); }
+  .step .k { display: block; margin-bottom: 8px; }
 
   /* Feature cards */
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
-  .card h3 { margin: 0 0 6px; font-size: 1rem; }
-  .card p { margin: 0; color: var(--muted); font-size: .95rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
+  .card2 { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .card2 h3 { margin: 0 0 6px; font-size: 1rem; }
+  .card2 p { margin: 0; color: var(--muted); font-size: .94rem; }
 
-  /* Shortcuts and setup */
-  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; }
-  table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 44px; }
+  table { width: 100%; border-collapse: collapse; font-size: .94rem; }
   td { padding: 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
   td:first-child { white-space: nowrap; padding-right: 16px; }
   td:last-child { color: var(--muted); }
@@ -255,109 +218,127 @@
   ol strong { color: var(--text); font-weight: 600; }
   pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; margin: 0; }
   .note { color: var(--muted); font-size: .92rem; margin: 18px 0 10px; }
-  h3.small { font-size: 1.05rem; margin: 0 0 14px; }
+  h3.small { font-family: var(--mono); font-size: .9rem; color: var(--matrix); margin: 0 0 14px; font-weight: 500; }
 
   footer { padding: 36px 0 56px; border-top: 1px solid var(--line); color: var(--faint); font-size: .88rem; text-align: center; }
   footer p { margin: 4px 0; }
   footer a { color: var(--muted); }
 
   @media (max-width: 760px) {
-    .point-layout, .two { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+    .two { grid-template-columns: minmax(0, 1fr); gap: 30px; }
+    .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 560px) {
-    header { padding-top: 52px; }
-    .strip-demo .frame { height: 170px; }
-    .strip { top: 30px; }
-    .win { width: 150px; height: 104px; }
-    .win.wide { width: 220px; }
-    .viewport { width: 250px; height: 126px; top: 20px; }
+    header { padding-top: 56px; }
+    section.wrap { padding-top: 48px; padding-bottom: 48px; }
     td:first-child { white-space: normal; }
-    section.wrap { padding-top: 44px; padding-bottom: 44px; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .strip { animation: none; transform: translateX(-150px); }
+    .code { font-size: 8px; padding: 8px 10px; }
+    .form { padding: 10px 12px; } .form h4 { font-size: 10px; margin-bottom: 6px; }
+    .row { font-size: 8.5px; padding: 4px 0; }
+    .save { right: 10px; bottom: 10px; font-size: 9px; padding: 4px 10px; }
+    .pwin .bar { height: 16px; }
   }
 </style>
 </head>
 <body>
 
-<header class="wrap">
-  <img src="blink.svg" alt="blink logo">
-  <h1>blink</h1>
-  <p class="tagline">A fast, keyboard-first scrolling window manager for macOS, built for a single screen.</p>
-  <div class="cta">
-    <a class="btn primary" href="https://github.com/csjaugustus/blink/releases/latest">Download for macOS</a>
-    <a class="btn" href="https://github.com/csjaugustus/blink">View on GitHub</a>
-  </div>
-  <p class="brew">or <code>brew install csjaugustus/blink/blink</code></p>
+<header>
+  <canvas id="hero-rain" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <img src="blink.svg" alt="blink logo">
+    <h1>blink</h1>
+    <p class="prompt">one screen, every window, no lag</p>
+    <p class="tagline">A fast, keyboard-first scrolling window manager for macOS, built for a single screen.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/csjaugustus/blink/releases/latest">Download for macOS</a>
+      <a class="btn" href="https://github.com/csjaugustus/blink">View on GitHub</a>
+    </div>
+    <p class="brew">or <code>brew install csjaugustus/blink/blink</code></p>
 
-  <div class="strip-demo" aria-hidden="true">
-    <div class="frame">
-      <div class="strip">
-        <div class="win pinned"><i></i><i></i><i></i></div>
-        <div class="win wide"><i></i><i></i><i></i></div>
-        <div class="win"><i></i><i></i><i></i></div>
-        <div class="win"><i></i><i></i><i></i></div>
-        <div class="win wide"><i></i><i></i><i></i></div>
-        <div class="win"><i></i><i></i><i></i></div>
+    <div class="strip-demo">
+      <div class="stage-box" id="stage-box">
+        <div class="stage" id="stage" aria-label="Animated demo: focus moves along a strip of windows">
+          <div class="wallpaper"></div>
+          <div id="strip"></div>
+          <div class="menubar"></div>
+          <div class="viewport"></div>
+          <div class="smap" id="smap"><div class="marker" id="marker"></div></div>
+        </div>
       </div>
-      <div class="viewport"></div>
+      <div class="keys" id="strip-keys"><kbd>⌃⌥</kbd><kbd id="strip-arrow">→</kbd></div>
+      <p class="caption">Windows sit side by side on an endless strip. The pinned window stays put, the rest snap into view instantly, and the strip map shows where you are.</p>
     </div>
   </div>
-  <p class="caption">Windows sit side by side on an endless strip. Your screen slides along it.</p>
 </header>
 
 <section class="wrap">
-  <div class="point-layout">
-    <div>
-      <p class="eyebrow">Point mode</p>
-      <h2>Click anything in three keystrokes</h2>
-      <p class="lede">Most window managers stop at windows. blink also replaces the mouse: tap <kbd>⌘</kbd> and every spot on screen is a few letters away.</p>
-      <ol class="steps" id="steps">
-        <li data-step="0"><kbd>⌘</kbd><span>Tap left Command on its own. A labelled grid covers the screen.</span></li>
-        <li data-step="1"><kbd id="k1">d</kbd><span>Type the row's letter. Only that row stays.</span></li>
-        <li data-step="2"><kbd id="k2">c</kbd><span>Type the column's letter. The pointer jumps there and the cell splits like your keyboard.</span></li>
-        <li data-step="3"><kbd id="k3">k</kbd><span>Press the key for the spot. blink clicks it. Hold <kbd>⌘</kbd> to right-click.</span></li>
-      </ol>
-    </div>
-    <div>
-      <div class="frame screen" id="screen" aria-label="Animated demo of point mode clicking a Save button">
-        <div class="desk"></div>
-        <div class="app">
-          <div class="app-bar"><span></span><span></span><span></span></div>
-          <div class="app-body">
-            <div class="side"><i></i><i></i><i></i><i></i><i></i></div>
-            <div class="main"><i></i><i></i><i></i><i></i><div class="save" id="save">Save</div></div>
-          </div>
-        </div>
-        <div class="overlay" id="overlay"></div>
-        <div class="ripple" id="ripple"></div>
-        <svg class="pointer" id="pointer" viewBox="0 0 18 18"><path d="M2 1 L2 15 L5.6 11.6 L8 17 L10.4 16 L8 10.6 L13 10.6 Z" fill="#fff" stroke="#000" stroke-width="1" stroke-linejoin="round"/></svg>
-        <div class="hud" id="hud"></div>
+  <div class="center">
+    <p class="eyebrow">point mode</p>
+    <h2>Click anything in three keystrokes</h2>
+    <p class="lede">Most window managers stop at windows. blink also replaces the mouse: tap <kbd>⌘</kbd> and every spot on screen is three letters away.</p>
+  </div>
+  <div class="pm-demo">
+    <div class="screen pm-screen" id="pm-screen" aria-label="Animated demo of point mode clicking a Save button">
+      <div class="desk"><div class="mbar"></div></div>
+      <div class="pwin" style="left:1%; width:55%">
+        <div class="bar"><span></span><span></span><span></span></div>
+<div class="code"><span class="k">fn</span> <span class="f">focus_east</span>(strip: &amp;<span class="k">mut</span> Strip) {
+    <span class="k">let</span> next = strip.focused() + <span class="s">1</span>;
+    <span class="k">if let</span> Some(col) = strip.column(next) {
+        strip.focus(col);
+        strip.reveal(col);
+    }
+}
+
+<span class="k">fn</span> <span class="f">reveal</span>(strip: &amp;Strip, col: Column) {
+    <span class="k">let</span> view = strip.viewport();
+    <span class="k">if</span> col.right() &gt; view.right() {
+        strip.scroll_to(col.right() - view.width());
+    }
+}</div>
       </div>
-      <p class="caption">Prefer labels on buttons and links? Set <code>overlay = "hints"</code>.</p>
+      <div class="pwin focused" style="left:57%; width:42%" id="pm-form">
+        <div class="bar"><span></span><span></span><span></span></div>
+        <div class="form">
+          <h4>Preferences</h4>
+          <div class="row">Focus follows mouse <span class="tog on"></span></div>
+          <div class="row">Show strip map <span class="tog on"></span></div>
+          <div class="row">Animations <span class="tog"></span></div>
+          <div class="row">Launch at login <span class="tog on"></span></div>
+        </div>
+        <div class="save" id="save">Save</div>
+      </div>
+      <canvas id="pm-canvas"></canvas>
+      <svg class="cursor" id="cursor" viewBox="0 0 17 17"><path d="M2 1 L2 14.5 L5.4 11.3 L7.7 16.3 L10 15.3 L7.8 10.3 L12.6 10.3 Z" fill="#fff" stroke="#000" stroke-width="1" stroke-linejoin="round"/></svg>
     </div>
+    <div class="steps" id="steps">
+      <div class="step"><span class="k"><kbd>⌘</kbd></span>Tap left Command alone. The grid glitches in from the middle.</div>
+      <div class="step"><span class="k"><kbd id="k1">d</kbd></span>Type the row's letter. The other rows break up and fall away.</div>
+      <div class="step"><span class="k"><kbd id="k2">c</kbd></span>Type the column's letter. The pointer jumps there and the cell splits like your keyboard.</div>
+      <div class="step"><span class="k"><kbd id="k3">k</kbd></span>Press the key for the spot. blink clicks it, or right-clicks with <kbd>⌘</kbd>.</div>
+    </div>
+    <p class="caption">Shown with <code>theme = "matrix_rain"</code>. There's also <code>"matrix"</code>, a plain turquoise grid, and <code>overlay = "hints"</code> to label every button and link instead.</p>
   </div>
 </section>
 
 <section class="wrap">
-  <p class="eyebrow">Why blink</p>
+  <p class="eyebrow">why blink</p>
   <h2>Built for one screen and two hands</h2>
   <p class="lede">Everything is designed to keep you on the keyboard and out of the way.</p>
   <div class="grid">
-    <div class="card"><h3>Instant by default</h3><p>Animations are off out of the box, so windows appear the moment you ask for them.</p></div>
-    <div class="card"><h3>One screen is enough</h3><p>Each workspace is a strip you can extend as far as you like. You get the room of several monitors without the hardware.</p></div>
-    <div class="card"><h3>Stable layouts</h3><p>New windows never resize existing ones, and unplugging a display doesn't scramble your layout.</p></div>
-    <div class="card"><h3>Strip map</h3><p>A small map at the bottom of the screen shows where you are on the strip and across workspaces.</p></div>
-    <div class="card"><h3>Pin and float</h3><p>Keep one window fixed on the left while the strip scrolls beside it, or float any window above it.</p></div>
-    <div class="card"><h3>Scriptable</h3><p>Configure blink in TOML or Lua, hook into events, and read live state as JSON from the CLI.</p></div>
+    <div class="card2"><h3>Instant by default</h3><p>Animations are off out of the box. Windows are simply there the moment you ask for them.</p></div>
+    <div class="card2"><h3>One screen is enough</h3><p>Each workspace is a strip you can extend as far as you like. You get the room of several monitors without the hardware.</p></div>
+    <div class="card2"><h3>Stable layouts</h3><p>New windows never resize existing ones, and unplugging a display doesn't scramble your layout.</p></div>
+    <div class="card2"><h3>Strip map</h3><p>A small map at the bottom of the screen shows where you are on the strip and, moving up or down, across every workspace.</p></div>
+    <div class="card2"><h3>Pin and float</h3><p>Keep one window fixed on the left while the strip scrolls beside it, or float any window above it.</p></div>
+    <div class="card2"><h3>Scriptable</h3><p>Configure blink in TOML or Lua, hook into events, and read live state as JSON from the CLI.</p></div>
   </div>
 </section>
 
 <section class="wrap">
   <div class="two">
     <div>
-      <h3 class="small">Shortcuts</h3>
+      <h3 class="small">$ shortcuts</h3>
       <table>
         <tr><td><kbd>⌃⌥</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Focus the previous or next window</td></tr>
         <tr><td><kbd>⌃⌥</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>Switch workspace</td></tr>
@@ -370,7 +351,7 @@
       <p class="note">Every shortcut can be changed. See the <a href="https://github.com/csjaugustus/blink/blob/main/CONFIGURATION.md">configuration guide</a>.</p>
     </div>
     <div>
-      <h3 class="small">Get started</h3>
+      <h3 class="small">$ install</h3>
       <ol>
         <li>Download the DMG from <a href="https://github.com/csjaugustus/blink/releases/latest">Releases</a> and drag <strong>blink</strong> into Applications.</li>
         <li>Open it. blink isn't notarized yet, so allow it under <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>.</li>
@@ -390,134 +371,404 @@ cd blink && cargo install --path .</code></pre>
 
 <script>
 (() => {
-  const ROWS = 4, COLS = 4;
-  const LETTERS = "abcdefghijklmnopqrstuvwxyz";
-  const KEYS = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"];
-  const screen = document.getElementById("screen");
-  const overlay = document.getElementById("overlay");
-  const pointer = document.getElementById("pointer");
-  const ripple = document.getElementById("ripple");
-  const save = document.getElementById("save");
-  const hud = document.getElementById("hud");
-  const steps = [...document.querySelectorAll("#steps li")];
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const GREEN = "#00ff41", DIM_GREEN = "rgba(0, 179, 44, .8)";
+  const RAIN_GLYPHS = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789";
+  const glyph = () => RAIN_GLYPHS[Math.floor(Math.random() * RAIN_GLYPHS.length)];
 
-  overlay.style.gridTemplateColumns = `repeat(${COLS}, 1fr)`;
-  overlay.style.gridTemplateRows = `repeat(${ROWS}, 1fr)`;
-  const cells = [];
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      const cell = document.createElement("div");
-      cell.className = "cell";
-      cell.dataset.r = r;
-      cell.dataset.c = c;
-      cell.innerHTML = `<span>${LETTERS[r]}${LETTERS[c]}</span><div class="spots">${
-        KEYS.map(row => [...row].map(k => `<em>${k}</em>`).join("")).join("")}</div>`;
-      overlay.appendChild(cell);
-      cells.push(cell);
-    }
+  // Run `fn` only while `el` is on screen.
+  function whileVisible(el, start, stop) {
+    new IntersectionObserver(es => es.forEach(e => (e.isIntersecting ? start() : stop && stop())), { threshold: .15 }).observe(el);
   }
 
-  const sleep = ms => new Promise(res => setTimeout(res, ms));
-  const place = (el, x, y) => { el.style.left = x + "px"; el.style.top = y + "px"; };
-  const mark = n => steps.forEach((li, i) => li.classList.toggle("on", i === n));
-  const press = key => {
-    const k = document.createElement("kbd");
-    k.textContent = key;
-    hud.appendChild(k);
-  };
-
-  // Work out, from the live layout, which cell and spot hold the Save button,
-  // so the letters shown are the ones that would really reach it.
-  function target() {
-    const s = screen.getBoundingClientRect();
-    const b = save.getBoundingClientRect();
-    const x = b.left + b.width / 2 - s.left, y = b.top + b.height / 2 - s.top;
-    const cw = s.width / COLS, ch = s.height / ROWS;
-    const r = Math.min(ROWS - 1, Math.floor(y / ch)), c = Math.min(COLS - 1, Math.floor(x / cw));
-    const sx = Math.min(9, Math.floor((x - c * cw) / (cw / 10)));
-    const sy = Math.min(2, Math.floor((y - r * ch) / (ch / 3)));
+  // ---------- Code rain: columns of glyphs falling ----------
+  function makeRain(size, line, column) {
+    let cols = [];
     return {
-      r, c, sx, sy,
-      cellX: c * cw + cw / 2, cellY: r * ch + ch / 2,
-      spotX: c * cw + (sx + .5) * cw / 10, spotY: r * ch + (sy + .5) * ch / 3,
+      resize(w, h) {
+        const n = Math.ceil(w / column);
+        cols = Array.from({ length: n }, (_, i) => cols[i] || {
+          y: Math.random() * h * 1.5 - h,
+          speed: 30 + Math.random() * 70,
+          len: 6 + Math.floor(Math.random() * 14),
+          chars: Array.from({ length: 24 }, glyph),
+        });
+        this.h = h;
+      },
+      step(dt) {
+        for (const c of cols) {
+          c.y += c.speed * dt;
+          if (c.y - c.len * line > this.h) { c.y = -Math.random() * this.h * .5; c.speed = 30 + Math.random() * 70; }
+          if (Math.random() < .06) c.chars[Math.floor(Math.random() * c.chars.length)] = glyph();
+        }
+      },
+      draw(ctx, alpha) {
+        ctx.font = `${size}px ${getComputedStyle(document.body).getPropertyValue("--mono")}`;
+        ctx.textAlign = "center";
+        cols.forEach((c, i) => {
+          for (let k = 0; k < c.len; k++) {
+            const y = c.y - k * line;
+            if (y < -line || y > this.h + line) continue;
+            const a = k === 0 ? 1 : (1 - k / c.len) * .7;
+            ctx.fillStyle = k === 0 ? `rgba(180, 255, 200, ${alpha * a})` : `rgba(0, 255, 65, ${alpha * a})`;
+            ctx.fillText(c.chars[k % c.chars.length], i * column + column / 2, y);
+          }
+        });
+      },
     };
   }
 
-  async function loop() {
-    for (;;) {
-      const s = screen.getBoundingClientRect();
-      const t = target();
-      const rowKey = LETTERS[t.r], colKey = LETTERS[t.c], spotKey = KEYS[t.sy][t.sx];
-      document.getElementById("k1").textContent = rowKey;
-      document.getElementById("k2").textContent = colKey;
-      document.getElementById("k3").textContent = spotKey;
+  // Hero background rain.
+  (() => {
+    const canvas = document.getElementById("hero-rain");
+    const ctx = canvas.getContext("2d");
+    const rain = makeRain(13, 16, 16);
+    let raf = 0, last = 0;
+    const fit = () => {
+      const r = canvas.getBoundingClientRect(), d = devicePixelRatio || 1;
+      canvas.width = r.width * d; canvas.height = r.height * d;
+      ctx.setTransform(d, 0, 0, d, 0, 0);
+      rain.resize(r.width, r.height);
+    };
+    const frame = t => {
+      const dt = Math.min(.05, (t - last) / 1000 || 0); last = t;
+      const r = canvas.getBoundingClientRect();
+      ctx.clearRect(0, 0, r.width, r.height);
+      rain.step(dt); rain.draw(ctx, .16);
+      raf = requestAnimationFrame(frame);
+    };
+    fit(); addEventListener("resize", fit);
+    if (reduced) { rain.step(0); rain.draw(ctx, .16); return; }
+    whileVisible(canvas, () => { if (!raf) raf = requestAnimationFrame(frame); }, () => { cancelAnimationFrame(raf); raf = 0; });
+  })();
 
-      // Reset.
-      hud.innerHTML = "";
-      overlay.className = "overlay";
-      cells.forEach(c => {
-        c.classList.remove("in-row", "picked");
-        c.querySelector("span").innerHTML = LETTERS[c.dataset.r] + LETTERS[c.dataset.c];
-        c.querySelectorAll("em").forEach(e => e.classList.remove("hit"));
+  // ---------- Strip demo ----------
+  (() => {
+    const box = document.getElementById("stage-box"), stage = document.getElementById("stage");
+    const strip = document.getElementById("strip"), smap = document.getElementById("smap"), marker = document.getElementById("marker");
+    const arrow = document.getElementById("strip-arrow");
+    const fit = () => { stage.style.transform = `scale(${box.clientWidth / 900})`; };
+    fit(); addEventListener("resize", fit);
+
+    const APPS = {
+      term:  { bg: "#151815", fg: "#00ff41", t: ">_" },
+      code:  { bg: "#2c5aa0", fg: "#fff", t: "{}" },
+      web:   { bg: "#2f8f83", fg: "#fff", t: "◎" },
+      notes: { bg: "#c99a2e", fg: "#1a1305", t: "≡" },
+      chat:  { bg: "#6a5acd", fg: "#fff", t: "…" },
+      music: { bg: "#c2415d", fg: "#fff", t: "♪" },
+    };
+    const ico = (app, extra = "") => `<span class="ico" style="background:${APPS[app].bg};color:${APPS[app].fg};${extra}">${APPS[app].t}</span>`;
+    const winHTML = app => `<div class="bar"><span></span><span></span><span></span>${ico(app, "width:14px;height:14px;line-height:14px;font-size:7px;margin-left:6px;border-radius:4px")}</div>` + "<i></i>".repeat(10);
+
+    // Screen: x 70..830. The pinned column holds the left; the strip scrolls in the rest.
+    const SCREEN_X = 70, SCREEN_W = 760, GAP = 8;
+    const PIN_W = 210;
+    const AREA_X = SCREEN_X + GAP + PIN_W + GAP, AREA_W = SCREEN_X + SCREEN_W - GAP - AREA_X;
+    const cols = [
+      { app: "code", w: 260 }, { app: "web", w: 380 }, { app: "notes", w: 260 },
+      { app: "chat", w: 260 }, { app: "music", w: 380 }, { app: "web", w: 260 },
+    ];
+    let x = 0;
+    cols.forEach(c => { c.x = x; x += c.w + GAP; });
+
+    const pinned = document.createElement("div");
+    pinned.className = "swin pinned";
+    pinned.style.left = SCREEN_X + GAP + "px"; pinned.style.width = PIN_W + "px";
+    pinned.innerHTML = winHTML("term");
+    strip.appendChild(pinned);
+    cols.forEach(c => {
+      c.el = document.createElement("div");
+      c.el.className = "swin";
+      c.el.style.width = c.w + "px";
+      c.el.innerHTML = winHTML(c.app);
+      strip.appendChild(c.el);
+    });
+
+    // The map: the pinned card first, then a card per column.
+    const pinCard = document.createElement("div");
+    pinCard.className = "card pin"; pinCard.innerHTML = ico("term");
+    smap.appendChild(pinCard);
+    cols.forEach(c => { c.card = document.createElement("div"); c.card.className = "card"; c.card.innerHTML = ico(c.app); smap.appendChild(c.card); });
+
+    let offset = 0, focus = 0, hideTimer = 0;
+    function render() {
+      cols.forEach((c, i) => {
+        const left = AREA_X + c.x + offset;
+        c.el.style.left = left + "px";
+        c.el.classList.toggle("focused", i === focus);
+        const visible = left + c.w > AREA_X && left < AREA_X + AREA_W;
+        c.card.classList.toggle("off", !visible);
+        c.card.classList.toggle("cur", i === focus);
       });
-      save.classList.remove("done");
-      save.textContent = "Save";
-      place(pointer, s.width * .22, s.height * .3);
-      mark(-1);
-      await sleep(1400);
-
-      // ⌘ tap: grid on.
-      mark(0); press("⌘");
-      overlay.classList.add("show");
-      await sleep(1100);
-
-      // Row letter.
-      mark(1); press(rowKey);
-      cells.forEach(c => {
-        if (+c.dataset.r === t.r) {
-          c.classList.add("in-row");
-          c.querySelector("span").innerHTML = `<b>${rowKey}</b>${LETTERS[c.dataset.c]}`;
-        }
-      });
-      overlay.classList.add("row-picked");
-      await sleep(1000);
-
-      // Column letter: pointer to the cell's middle, cell splits.
-      mark(2); press(colKey);
-      const cell = cells[t.r * COLS + t.c];
-      cells.forEach(c => { if (c !== cell) c.style.opacity = "0"; });
-      cell.classList.add("picked");
-      place(pointer, t.cellX, t.cellY);
-      await sleep(1200);
-
-      // Spot key: pointer to the spot, click.
-      mark(3); press(spotKey);
-      cell.querySelectorAll("em")[t.sy * 10 + t.sx].classList.add("hit");
-      place(pointer, t.spotX, t.spotY);
-      await sleep(380);
-      overlay.classList.remove("show");
-      place(ripple, t.spotX, t.spotY);
-      ripple.classList.remove("go"); void ripple.offsetWidth; ripple.classList.add("go");
-      save.classList.add("press");
-      await sleep(120);
-      save.classList.remove("press");
-      save.classList.add("done");
-      save.textContent = "Saved ✓";
-      await sleep(2000);
-      cells.forEach(c => { c.style.opacity = ""; });
+      marker.style.left = (4 + 2 + (focus + 1) * 54) + "px";
     }
-  }
+    function show() {
+      smap.classList.add("show");
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => smap.classList.remove("show"), 1100);
+    }
+    function move(to) {
+      focus = to;
+      const c = cols[focus];
+      // Instant, like blink: the strip snaps so the focused column is in view.
+      if (c.x + offset < 0) offset = -c.x;
+      if (c.x + c.w + offset > AREA_W) offset = AREA_W - c.x - c.w;
+      render(); show();
+    }
+    render();
+    if (reduced) return;
+    let running = false, gen = 0;
+    async function loop(g) {
+      while (running && g === gen) {
+        for (const dir of [1, -1]) {
+          arrow.textContent = dir > 0 ? "→" : "←";
+          for (let n = 0; n < cols.length - 1 && running && g === gen; n++) {
+            await sleep(n === 0 ? 1200 : 1500);
+            const keys = document.querySelectorAll("#strip-keys kbd");
+            keys.forEach(k => k.classList.add("lit"));
+            move(focus + dir);
+            await sleep(180);
+            keys.forEach(k => k.classList.remove("lit"));
+          }
+        }
+      }
+    }
+    whileVisible(box, () => { if (!running) { running = true; loop(++gen); } }, () => { running = false; });
+  })();
 
-  if (reduced) {
-    mark(-1);
-  } else {
-    // Start once the demo is on screen, so it begins from the top for the viewer.
-    const io = new IntersectionObserver(entries => {
-      if (entries.some(e => e.isIntersecting)) { io.disconnect(); loop(); }
-    }, { threshold: .3 });
-    io.observe(screen);
-  }
+  // ---------- Point mode demo ----------
+  (() => {
+    const screen = document.getElementById("pm-screen");
+    const canvas = document.getElementById("pm-canvas");
+    const ctx = canvas.getContext("2d");
+    const cursor = document.getElementById("cursor");
+    const save = document.getElementById("save");
+    const steps = [...document.querySelectorAll("#steps .step")];
+    const MONO = getComputedStyle(document.body).getPropertyValue("--mono");
+    const ROWS = 9, COLS = 8;
+    const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+    const KEYS = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"];
+    // From the app: a black wash (0.6 over the grid, 0.78 over a picked cell),
+    // green hairlines at 0.4, glowing green letters, the typed letter darker,
+    // and a 0.2 dim over the whole display.
+    const WASH = .6, CELL_WASH = .78, DIM = .2;
+    // The glitch: 9 frames, each piece breaking up over half of it, in whole
+    // blocks that jitter sideways up to 3 blocks. The app plays it in 150 ms;
+    // it's slowed a little here so it reads.
+    const GLITCH_MS = 260, FRAMES = 9, WINDOW = .5, SHIFT = 3;
+
+    let W = 0, H = 0, dpr = 1;
+    const rain = makeRain(10, 12.5, 12);
+    const layer = document.createElement("canvas"), lctx = layer.getContext("2d");
+    function fit() {
+      const r = screen.getBoundingClientRect();
+      dpr = devicePixelRatio || 1; W = r.width; H = r.height;
+      for (const c of [canvas, layer]) { c.width = W * dpr; c.height = H * dpr; }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rain.resize(W, H);
+    }
+    fit(); addEventListener("resize", fit);
+
+    const cw = () => W / COLS, ch = () => H / ROWS;
+    const rowRect = r => [0, r * ch(), W, ch()];
+    const cellRect = (r, c) => [c * cw(), r * ch(), cw(), ch()];
+    const spotRect = (r, c, k) => { const [x, y, w, h] = cellRect(r, c); return [x + (k % 10) * w / 10, y + Math.floor(k / 10) * h / 3, w / 10, h / 3]; };
+
+    // A number in 0..1 from seed, frame and piece, the same each time.
+    function noise(seed, frame, at) {
+      let x = (seed ^ Math.imul(frame + 1, 0x9e3779b1) ^ Math.imul(at + 0x51, 0x85ebca77)) >>> 0;
+      x ^= x >>> 16; x = Math.imul(x, 0x7feb352d); x ^= x >>> 15; x = Math.imul(x, 0x846ca68b); x ^= x >>> 16;
+      return (x >>> 0) / 4294967296;
+    }
+    // A piece's frames, whole to gone, as in the app's glitch_frames.
+    function glitchFrame(away, blocks, block, seed, frame) {
+      const gone = WINDOW + (1 - WINDOW) * (1 - Math.min(1, Math.max(0, away)));
+      const at = frame / FRAMES;
+      const broken = Math.min(1, Math.max(0, (at - (gone - WINDOW)) / WINDOW));
+      if (broken <= 0) return { shown: true, shift: 0, mask: null };
+      const shift = Math.round((noise(seed, frame, -1) * 2 - 1) * SHIFT * broken) * block;
+      const mask = [];
+      for (let b = 0; b < blocks; b++) mask.push(noise(seed, frame, b) >= .85 * broken);
+      return { shown: broken < 1 && noise(seed, frame, -2) >= .3 * broken, shift, mask };
+    }
+
+    // What the grid shows: "all", { row }, or { row, col }.
+    let view = null, typedRow = -1, glitch = null;
+
+    function label(g, text, x, y, size, typed) {
+      g.font = `600 ${size}px ${MONO}`;
+      g.textAlign = "left"; g.textBaseline = "middle";
+      const w = g.measureText(text).width;
+      let cx = x - w / 2;
+      g.shadowColor = GREEN; g.shadowBlur = size * .6;
+      for (let i = 0; i < text.length; i++) {
+        g.fillStyle = typed && i === 0 ? DIM_GREEN : GREEN;
+        g.fillText(text[i], cx, y);
+        cx += g.measureText(text[i]).width;
+      }
+      g.shadowBlur = 0;
+    }
+    function hair(g, x, y, w, h) { g.fillStyle = "rgba(0, 255, 65, .4)"; g.fillRect(x, y, w, h); }
+    function outline(g, [x, y, w, h]) { hair(g, x, y, w, 1); hair(g, x, y + h - 1, w, 1); hair(g, x, y, 1, h); hair(g, x + w - 1, y, 1, h); }
+
+    // Draw a whole grid state into g: wash and rain under the area, the cut, the labels.
+    function drawState(g, v) {
+      g.clearRect(0, 0, W, H);
+      if (!v) return;
+      let area, wash;
+      if (v === "all") { area = [0, 0, W, H]; wash = WASH; }
+      else if (v.col === undefined) { area = rowRect(v.row); wash = WASH; }
+      else { area = cellRect(v.row, v.col); wash = CELL_WASH; }
+      g.save();
+      g.beginPath(); g.rect(...area); g.clip();
+      g.fillStyle = `rgba(0, 0, 0, ${wash})`; g.fillRect(...area);
+      rain.draw(g, .22);
+      g.restore();
+      const size = Math.max(9, Math.min(13, W / 72));
+      if (v === "all") {
+        for (let c = 1; c < COLS; c++) hair(g, c * cw(), 0, 1, H);
+        for (let r = 1; r < ROWS; r++) hair(g, 0, r * ch(), W, 1);
+        for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++)
+          label(g, LETTERS[r] + LETTERS[c], c * cw() + cw() / 2, r * ch() + ch() / 2, size, false);
+      } else if (v.col === undefined) {
+        outline(g, area);
+        for (let c = 1; c < COLS; c++) hair(g, c * cw(), area[1], 1, area[3]);
+        for (let c = 0; c < COLS; c++) label(g, LETTERS[v.row] + LETTERS[c], c * cw() + cw() / 2, area[1] + ch() / 2, size, true);
+      } else {
+        outline(g, area);
+        const s = Math.max(6, Math.min(11, area[2] / 11));
+        for (let k = 0; k < 30; k++) {
+          const [x, y, w, h] = spotRect(v.row, v.col, k);
+          label(g, KEYS[Math.floor(k / 10)][k % 10], x + w / 2, y + h / 2, s, false);
+        }
+      }
+    }
+
+    // Copy a piece from the layer, through a frame's block mask.
+    function blit(rect, f, block) {
+      if (!f.shown) return;
+      const [x, y, w, h] = rect;
+      if (!f.mask) { ctx.drawImage(layer, x * dpr, y * dpr, w * dpr, h * dpr, x + f.shift, y, w, h); return; }
+      const bx = Math.ceil(w / block), by = Math.ceil(h / block);
+      for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) {
+        if (!f.mask[(j * bx + i) % f.mask.length]) continue;
+        const sx = x + i * block, sy = y + j * block;
+        const sw = Math.min(block, x + w - sx), sh = Math.min(block, y + h - sy);
+        ctx.drawImage(layer, sx * dpr, sy * dpr, sw * dpr, sh * dpr, sx + f.shift, sy, sw, sh);
+      }
+    }
+
+    let dimOn = false, last = 0, raf = 0;
+    function frame(t) {
+      const dt = Math.min(.05, (t - last) / 1000 || 0); last = t;
+      rain.step(dt);
+      ctx.clearRect(0, 0, W, H);
+      if (dimOn) { ctx.fillStyle = `rgba(0, 0, 0, ${DIM})`; ctx.fillRect(0, 0, W, H); }
+      if (glitch) {
+        const p = (t - glitch.t0) / GLITCH_MS;
+        const fi = Math.min(FRAMES - 1, Math.floor(p * FRAMES));
+        // The state the pieces come from, then the one that stays, whole.
+        drawState(lctx, glitch.from);
+        glitch.pieces.forEach((piece, n) => {
+          const bx = Math.ceil(piece.rect[2] / glitch.block), by = Math.ceil(piece.rect[3] / glitch.block);
+          const f = glitchFrame(piece.away, bx * by, glitch.block, 0x5eed ^ (n * 7919), glitch.out ? fi : FRAMES - 1 - fi);
+          blit(piece.rect, f, glitch.block);
+        });
+        if (glitch.keep) { drawState(lctx, view); blit(glitch.keep, { shown: true, shift: 0, mask: null }, 1); }
+        if (p >= 1) { const done = glitch.done; glitch = null; done && done(); }
+      } else if (view) {
+        drawState(lctx, view);
+        ctx.drawImage(layer, 0, 0, W * dpr, H * dpr, 0, 0, W, H);
+      }
+      raf = requestAnimationFrame(frame);
+    }
+    const play = g => new Promise(res => { glitch = { ...g, t0: performance.now(), done: res }; });
+
+    const place = (x, y) => { cursor.style.left = x + "px"; cursor.style.top = y + "px"; };
+    const mark = n => steps.forEach((s, i) => {
+      s.classList.toggle("on", i === n);
+      s.querySelector(".k kbd").classList.toggle("lit", i === n);
+    });
+
+    function target() {
+      const s = screen.getBoundingClientRect(), b = save.getBoundingClientRect();
+      const x = b.left + b.width / 2 - s.left, y = b.top + b.height / 2 - s.top;
+      const r = Math.min(ROWS - 1, Math.floor(y / ch())), c = Math.min(COLS - 1, Math.floor(x / cw()));
+      const [cx, cy, w, h] = cellRect(r, c);
+      const sx = Math.min(9, Math.floor((x - cx) / (w / 10))), sy = Math.min(2, Math.floor((y - cy) / (h / 3)));
+      return { r, c, k: sy * 10 + sx };
+    }
+
+    async function loop(g) {
+      while (running && g === gen) {
+        const t = target();
+        document.getElementById("k1").textContent = LETTERS[t.r];
+        document.getElementById("k2").textContent = LETTERS[t.c];
+        document.getElementById("k3").textContent = KEYS[Math.floor(t.k / 10)][t.k % 10];
+        view = null; dimOn = false; mark(-1);
+        save.classList.remove("done"); save.textContent = "Save";
+        place(W * .3, H * .42);
+        await sleep(1500);
+
+        // ⌘: the grid glitches in, the middle rows whole first, the top and bottom last.
+        mark(0); dimOn = true;
+        const mid = (ROWS - 1) / 2;
+        await play({ from: "all", out: false, block: Math.max(3, W / 160),
+          pieces: Array.from({ length: ROWS }, (_, r) => ({ rect: rowRect(r), away: Math.abs(r - mid) / mid })) });
+        view = "all";
+        await sleep(1300);
+
+        // Row letter: the other rows break up, the farthest first.
+        mark(1);
+        const far = Math.max(t.r, ROWS - 1 - t.r);
+        view = { row: t.r };
+        await play({ from: "all", out: true, block: Math.max(3, W / 160), keep: rowRect(t.r),
+          pieces: Array.from({ length: ROWS }, (_, r) => r).filter(r => r !== t.r)
+            .map(r => ({ rect: rowRect(r), away: (Math.abs(r - t.r) - 1) / Math.max(1, far - 1) })) });
+        await sleep(1100);
+
+        // Column letter: the rest of the row goes, the pointer jumps to the cell's middle.
+        mark(2);
+        const farC = Math.max(t.c, COLS - 1 - t.c);
+        const [cx, cy, cwid, chei] = cellRect(t.r, t.c);
+        place(cx + cwid / 2, cy + chei / 2);
+        const from = { row: t.r };
+        view = { row: t.r, col: t.c };
+        await play({ from, out: true, block: Math.max(3, W / 160), keep: cellRect(t.r, t.c),
+          pieces: Array.from({ length: COLS }, (_, c) => c).filter(c => c !== t.c)
+            .map(c => ({ rect: cellRect(t.r, c), away: (Math.abs(c - t.c) - 1) / Math.max(1, farC - 1) })) });
+        await sleep(1300);
+
+        // Spot key: the pointer jumps to the spot and clicks; the dim goes at
+        // once and the spots glitch out, the clicked one first.
+        mark(3);
+        const [sx, sy, sw, sh] = spotRect(t.r, t.c, t.k);
+        place(sx + sw / 2, sy + sh / 2);
+        save.classList.add("press");
+        dimOn = false;
+        const picked = { row: t.r, col: t.c };
+        view = null;
+        const kx = t.k % 10, ky = Math.floor(t.k / 10);
+        const maxD = Math.max(...Array.from({ length: 30 }, (_, k) => Math.hypot(k % 10 - kx, Math.floor(k / 10) - ky)));
+        const clickOut = play({ from: picked, out: true, block: Math.max(2, W / 320),
+          pieces: Array.from({ length: 30 }, (_, k) => ({ rect: spotRect(t.r, t.c, k),
+            away: 1 - Math.hypot(k % 10 - kx, Math.floor(k / 10) - ky) / maxD })) });
+        await sleep(90);
+        save.classList.remove("press"); save.classList.add("done"); save.textContent = "Saved ✓";
+        await clickOut;
+        await sleep(2200);
+      }
+    }
+
+    let running = false, gen = 0;
+    if (reduced) { view = "all"; drawState(lctx, view); ctx.drawImage(layer, 0, 0, W * dpr, H * dpr, 0, 0, W, H); return; }
+    whileVisible(screen, () => {
+      if (!raf) raf = requestAnimationFrame(frame);
+      if (!running) { running = true; glitch = null; loop(++gen); }
+    }, () => { running = false; cancelAnimationFrame(raf); raf = 0; });
+  })();
 })();
 </script>
 </body>
