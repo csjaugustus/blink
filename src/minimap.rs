@@ -20,29 +20,27 @@ use bevy::math::IRect;
 use bevy::time::{Time, Timer, TimerMode};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSCompositingOperation, NSEvent,
-    NSFloatingWindowLevel, NSFont, NSFontWeightSemibold, NSGraphicsContext, NSImage,
-    NSImageSymbolConfiguration, NSPanel, NSRunningApplication, NSShadow, NSView,
-    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSFloatingWindowLevel, NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSPanel,
+    NSRunningApplication, NSShadow, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSWorkspace,
 };
-use objc2_foundation::{
-    NSArray, NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString,
-};
+use objc2_foundation::{NSArray, NSAttributedString, NSPoint, NSRect, NSSize, NSString};
 
 use crate::commands::{Command, Direction, Operation};
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, DockPosition, FocusedMarker, Position,
-    RepositionMarker, Scrolling, SystemTheme,
+    RepositionMarker, Scrolling,
 };
 use crate::events::{Event, EventSender};
 use crate::manager::{Display, Window};
 use crate::motion::Animated;
 use crate::platform::Pid;
-use crate::point_mode::GLITCH_DURATION;
+use crate::point_mode::{GLITCH_DURATION, MATRIX_DIM, MATRIX_GREEN, glowing};
 
 /// Height of one workspace's row: the panel's height with a single row.
 const ROW_HEIGHT: f64 = 70.0;
@@ -67,15 +65,16 @@ const MARKER_INSET: f64 = 9.5;
 /// ... and this far inside its slot from either side: half the gap
 /// between cards.
 const SLOT_INSET: f64 = 4.5;
-const PANEL_RADIUS: f64 = 16.0;
-const CARD_RADIUS: f64 = 10.0;
-/// The focused card's border, in the accent colour.
-const FOCUS_LINE: f64 = 2.0;
+/// Squarer than a macOS HUD, as a terminal's corners are.
+pub(crate) const PANEL_RADIUS: f64 = 6.0;
+pub(crate) const CARD_RADIUS: f64 = 4.0;
+/// The focused card's glowing green border.
+pub(crate) const FOCUS_LINE: f64 = 1.5;
 /// Room around the panel for its shadow and the rise it enters with.
 const SHADOW_MARGIN: f64 = 24.0;
 /// Icon strength for a column that is off screen, or on another workspace.
 const OFF_SCREEN_ICON_ALPHA: f64 = 0.4;
-/// The pinned-window colour: an orange that reads apart from the accent.
+/// The pinned-window colour: an orange that reads apart from the green.
 const PIN_RED: f64 = 1.0;
 const PIN_GREEN: f64 = 0.62;
 const PIN_BLUE: f64 = 0.04;
@@ -530,7 +529,6 @@ pub(crate) fn update_minimap(
     mut state: ResMut<MinimapState>,
     manager: Option<NonSendMut<MinimapManager>>,
     catalog: crate::ecs::numbering::WorkspaceCatalog,
-    theme: Option<Res<SystemTheme>>,
 ) {
     let Some(mut manager) = manager else {
         return;
@@ -563,7 +561,6 @@ pub(crate) fn update_minimap(
             &geometry,
             bottom_center,
             config.minimap_interactive(),
-            config.border_color(theme.is_some_and(|theme| theme.is_dark)),
         );
         Some(geometry.height)
     } else {
@@ -726,8 +723,6 @@ struct PanelFrame {
     marker_alpha: f64,
     /// Each column drawn as a tile as wide as it is, the layouts style.
     layouts: bool,
-    /// The focused card's colour: the focus border's.
-    accent: (f64, f64, f64),
     rows: Vec<RowLabel>,
     tiles: Vec<Tile>,
     /// Where clicks go; `None` when the minimap is not interactive.
@@ -801,25 +796,24 @@ pub(crate) fn hex(rgb: u32, alpha: f64) -> Retained<NSColor> {
     srgb(channel(16), channel(8), channel(0), alpha)
 }
 
-/// The HUD's fill, its edge and its text: a near-black panel, nearly
-/// opaque, with a faint white edge.
-pub(crate) const HUD_FILL: u32 = 0x001C_1C1F;
-pub(crate) const HUD_FILL_ALPHA: f64 = 0.9;
-pub(crate) const HUD_EDGE_ALPHA: f64 = 0.12;
-pub(crate) const HUD_TEXT: u32 = 0x00FF_FFFF;
-/// A card standing for a column, or a workspace on the drop bar: a faint
-/// white fill and a fainter white edge.
-pub(crate) const CARD_FILL_ALPHA: f64 = 0.06;
-pub(crate) const CARD_EDGE_ALPHA: f64 = 0.10;
-/// The accent's fill on the focused card, under its solid border.
-pub(crate) const ACCENT_FILL_ALPHA: f64 = 0.16;
+/// The HUD wears point mode's matrix look: a black wash with a green
+/// hairline round it and a faint green glow.
+pub(crate) const HUD_FILL_ALPHA: f64 = 0.78;
+pub(crate) const HUD_EDGE_ALPHA: f64 = 0.4;
+/// The panel's glow, cast by its thin edge, so stronger than it looks.
+const HUD_GLOW_ALPHA: f64 = 0.6;
+/// The HUD's green, bright and dim, as the grid's.
+pub(crate) const HUD_GREEN: u32 = MATRIX_GREEN;
+pub(crate) const HUD_DIM: u32 = MATRIX_DIM;
+/// A card standing for a column, or a workspace on the drop bar: no fill,
+/// a faint green edge.
+pub(crate) const CARD_FILL_ALPHA: f64 = 0.0;
+pub(crate) const CARD_EDGE_ALPHA: f64 = 0.16;
+/// The focused card: a green wash under a bright green border that glows.
+pub(crate) const ACCENT_FILL_ALPHA: f64 = 0.08;
+pub(crate) const ACCENT_GLOW_ALPHA: f64 = 0.8;
 /// Room around a HUD panel for its shadows.
 pub(crate) const HUD_SHADOW_MARGIN: f64 = SHADOW_MARGIN;
-
-/// An sRGB colour from an `(r, g, b)` in 0–1, as the config gives the accent.
-pub(crate) fn rgb(color: (f64, f64, f64), alpha: f64) -> Retained<NSColor> {
-    srgb(color.0, color.1, color.2, alpha)
-}
 
 /// Fills and strokes a rounded rectangle, its `line` wide border kept just
 /// inside `rect`.
@@ -844,30 +838,77 @@ pub(crate) fn draw_card(rect: NSRect, radius: f64, fill: &NSColor, border: &NSCo
     path.stroke();
 }
 
-/// Draws the HUD's panel: a dark rounded rectangle with a soft shadow and
-/// a faint edge `hairline` wide just inside it.
+/// Sets a shadow, `blur` points soft, in `color`: offset `drop` below for a
+/// shadow, or centred for a glow. Lasts until the graphics state is restored.
+fn set_shadow(color: &NSColor, blur: f64, drop: f64) {
+    let shadow = NSShadow::new();
+    shadow.setShadowBlurRadius(blur);
+    shadow.setShadowOffset(NSSize::new(0.0, -drop));
+    shadow.setShadowColor(Some(color));
+    shadow.set();
+}
+
+/// Draws the HUD's panel: a black wash with a soft shadow and a faint green
+/// glow, and a green edge `hairline` wide just inside it.
 pub(crate) fn draw_hud_panel(rect: NSRect, radius: f64, hairline: f64) {
     let panel = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
+    let wash = srgb(0.0, 0.0, 0.0, HUD_FILL_ALPHA);
     NSGraphicsContext::saveGraphicsState_class();
-    let shadow = NSShadow::new();
-    shadow.setShadowBlurRadius(18.0);
-    shadow.setShadowOffset(NSSize::new(0.0, -6.0));
-    shadow.setShadowColor(Some(&srgb(0.0, 0.0, 0.0, 0.3)));
-    shadow.set();
-    hex(HUD_FILL, HUD_FILL_ALPHA).setFill();
+    set_shadow(&srgb(0.0, 0.0, 0.0, 0.35), 18.0, 6.0);
+    wash.setFill();
     panel.fill();
     NSGraphicsContext::restoreGraphicsState_class();
-    let clear = srgb(0.0, 0.0, 0.0, 0.0);
+    // The edge casts the glow, so the wash is not laid twice.
+    NSGraphicsContext::saveGraphicsState_class();
+    set_shadow(&hex(HUD_GREEN, HUD_GLOW_ALPHA), 16.0, 0.0);
     draw_card(
         rect,
         radius,
-        &clear,
-        &hex(HUD_TEXT, HUD_EDGE_ALPHA),
+        &srgb(0.0, 0.0, 0.0, 0.0),
+        &hex(HUD_GREEN, HUD_EDGE_ALPHA),
         hairline,
     );
+    NSGraphicsContext::restoreGraphicsState_class();
 }
 
-/// Draws the panel, a card per column, the accent marker over the focused
+/// Draws the focused card, or the drop bar's slot under the pointer: a
+/// green wash of `fill` under a bright green border that glows.
+pub(crate) fn draw_lit_card(rect: NSRect, radius: f64, fill: f64, line: f64, alpha: f64) {
+    draw_card(
+        rect,
+        radius,
+        &hex(HUD_GREEN, fill * alpha),
+        &srgb(0.0, 0.0, 0.0, 0.0),
+        line,
+    );
+    NSGraphicsContext::saveGraphicsState_class();
+    set_shadow(&hex(HUD_GREEN, ACCENT_GLOW_ALPHA * alpha), 10.0, 0.0);
+    draw_card(
+        rect,
+        radius,
+        &srgb(0.0, 0.0, 0.0, 0.0),
+        &hex(HUD_GREEN, alpha),
+        line,
+    );
+    NSGraphicsContext::restoreGraphicsState_class();
+}
+
+/// A HUD label in SF Mono: bright green and glowing when `lit`, otherwise
+/// the dim green at `alpha`.
+pub(crate) fn hud_label(
+    text: &str,
+    size: f64,
+    lit: bool,
+    alpha: f64,
+) -> Retained<NSAttributedString> {
+    if lit {
+        glowing(text, HUD_GREEN, 1.0, size, Some(HUD_GREEN))
+    } else {
+        glowing(text, HUD_DIM, alpha, size, None)
+    }
+}
+
+/// Draws the panel, a card per column, the green marker over the focused
 /// card, each row's number and the app icons.
 fn draw_panel(frame: &PanelFrame, scale: f64) {
     let panel = frame.panel;
@@ -913,7 +954,7 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
             rect.size,
         )
     };
-    let white = |alpha| hex(HUD_TEXT, alpha);
+    let green = |alpha| hex(HUD_GREEN, alpha);
     let card_radius = if frame.layouts {
         LAYOUTS_CARD_RADIUS
     } else {
@@ -924,15 +965,15 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
     // marker in its own orange.
     for tile in frame.tiles.iter().filter(|tile| !tile.pinned) {
         let fill = if frame.layouts && tile.focused {
-            2.0 * CARD_FILL_ALPHA
+            ACCENT_FILL_ALPHA / 2.0
         } else {
             CARD_FILL_ALPHA
         };
         draw_card(
             card_rect(offset(tile.rect), frame.layouts),
             card_radius,
-            &white(fill),
-            &white(CARD_EDGE_ALPHA),
+            &green(fill),
+            &green(CARD_EDGE_ALPHA),
             hairline,
         );
     }
@@ -940,12 +981,12 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
     if let Some(marker) = frame.marker
         && frame.marker_alpha > 0.0
     {
-        draw_card(
+        draw_lit_card(
             offset(marker),
             CARD_RADIUS,
-            &rgb(frame.accent, ACCENT_FILL_ALPHA * frame.marker_alpha),
-            &rgb(frame.accent, frame.marker_alpha),
+            ACCENT_FILL_ALPHA,
             FOCUS_LINE,
+            frame.marker_alpha,
         );
     }
 
@@ -1023,25 +1064,15 @@ const TILE_INSET: f64 = 1.5;
 /// A card's corners in the layouts style, where cards can be narrow.
 const LAYOUTS_CARD_RADIUS: f64 = 6.0;
 
-/// A row's workspace number, one-based, brighter for the current workspace.
+/// A row's workspace number, one-based: glowing green for the current
+/// workspace, dim green for the rest.
 fn row_label(virtual_index: u32, active: bool) -> Retained<NSAttributedString> {
-    let font = NSFont::monospacedDigitSystemFontOfSize_weight(LABEL_FONT_SIZE, unsafe {
-        NSFontWeightSemibold
-    });
-    let color = hex(HUD_TEXT, if active { 0.9 } else { 0.45 });
-    let keys = [
-        &*NSString::from_str("NSFont"),
-        &*NSString::from_str("NSColor"),
-    ];
-    let objects = [&*font as &AnyObject, &*color as &AnyObject];
-    let attributes = NSDictionary::from_slices(&keys, &objects);
-    unsafe {
-        msg_send![
-            NSAttributedString::alloc(),
-            initWithString: &*NSString::from_str(&(virtual_index + 1).to_string()),
-            attributes: &*attributes
-        ]
-    }
+    hud_label(
+        &(virtual_index + 1).to_string(),
+        LABEL_FONT_SIZE,
+        active,
+        0.8,
+    )
 }
 
 /// Draws a small orange lock in the top-right corner of `card`, marking the
@@ -1102,19 +1133,6 @@ struct Content {
     bottom_center: NSPoint,
     interactive: bool,
     layouts: bool,
-    accent: (f64, f64, f64),
-}
-
-/// The accent colour, compared by its bits so a layout key holding it can
-/// be compared whole.
-#[derive(Clone, Copy, Debug)]
-struct Accent((f64, f64, f64));
-
-impl PartialEq for Accent {
-    fn eq(&self, other: &Self) -> bool {
-        let bits = |(r, g, b): (f64, f64, f64)| [r.to_bits(), g.to_bits(), b.to_bits()];
-        bits(self.0) == bits(other.0)
-    }
 }
 
 /// The marker's four edges, each on its own spring.
@@ -1194,7 +1212,7 @@ pub struct MinimapManager {
     view: Option<Retained<MinimapView>>,
     icons: HashMap<Pid, Option<Retained<NSImage>>>,
     /// What is laid out, so an unchanged frame is not laid out again.
-    shown: Option<(MinimapSnapshot, bool, Accent)>,
+    shown: Option<(MinimapSnapshot, bool)>,
     content: Option<Content>,
     /// How far in the panel is: aimed at 1 to show, 0 to go, over the
     /// glitch that brings it in or takes it out.
@@ -1255,7 +1273,6 @@ impl MinimapManager {
         geometry: &MinimapGeometry,
         bottom_center_abs_cg: NSPoint,
         interactive: bool,
-        accent: (f64, f64, f64),
     ) {
         let fresh = self.presence.target() < 1.0 && self.presence.value() <= f64::EPSILON;
         if fresh {
@@ -1273,7 +1290,7 @@ impl MinimapManager {
             self.dirty = true;
         }
 
-        let key = (snapshot.clone(), interactive, Accent(accent));
+        let key = (snapshot.clone(), interactive);
         if self.shown.as_ref() == Some(&key) {
             return;
         }
@@ -1335,7 +1352,6 @@ impl MinimapManager {
             bottom_center: bottom_center_abs_cg,
             interactive,
             layouts: snapshot.layouts,
-            accent,
         });
         self.shown = Some(key);
         self.dirty = true;
@@ -1429,7 +1445,6 @@ impl MinimapManager {
             frame.marker = self.marker.as_ref().map(MarkerMotion::rect);
             frame.marker_alpha = self.marker_alpha.value();
             frame.layouts = content.layouts;
-            frame.accent = content.accent;
             frame.events = content.interactive.then(|| self.events.clone());
             if let Some((tiles, rows)) = content.layout.take() {
                 frame.tiles = tiles;

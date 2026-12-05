@@ -1089,8 +1089,8 @@ struct GridLook {
 
 const GRID_WHITE: u32 = 0x00FF_FFFF;
 /// Terminal green, and a darker one.
-const MATRIX_GREEN: u32 = 0x0000_FF41;
-const MATRIX_DIM: u32 = 0x0000_B32C;
+pub(crate) const MATRIX_GREEN: u32 = 0x0000_FF41;
+pub(crate) const MATRIX_DIM: u32 = 0x0000_B32C;
 
 static TURQUOISE: GridLook = GridLook {
     wash: 0x0008_91B2,
@@ -1224,7 +1224,7 @@ fn label(text: &str, rgb: u32, alpha: f64, size: f64) -> Retained<NSAttributedSt
 }
 
 /// `text` in SF Mono, with a glow round it in `glow`'s colour, if any.
-fn glowing(
+pub(crate) fn glowing(
     text: &str,
     rgb: u32,
     alpha: f64,
