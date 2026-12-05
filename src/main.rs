@@ -30,7 +30,6 @@ mod pasteboard;
 mod platform;
 mod point_mode;
 mod reader;
-mod settings_panel;
 mod util;
 
 pub use blink::types;

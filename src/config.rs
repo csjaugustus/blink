@@ -39,7 +39,6 @@ use crate::{platform::CFStringRef, util::AXUIWrapper};
 pub mod decorations;
 pub mod padding;
 pub mod point_mode;
-pub mod settings;
 pub mod snippet;
 pub mod swipe;
 

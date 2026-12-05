@@ -172,16 +172,15 @@ define_class!(
                 warn!("no configuration file to open");
                 return;
             };
-            crate::settings_panel::open_in_editor(&path);
-        }
-
-        #[unsafe(method(openSettings:))]
-        fn open_settings(&self, _: &NSMenuItem) {
-            // Only offered with a TOML file: an init.lua replaces it.
-            let Some(path) = crate::config::CONFIGURATION_FILE.as_deref() else {
-                return;
-            };
-            crate::settings_panel::show_settings(self.mtm(), path);
+            // `-t` opens it in the default text editor: `.toml` and `.lua`
+            // often have no app of their own.
+            if let Err(error) = std::process::Command::new("/usr/bin/open")
+                .arg("-t")
+                .arg(&path)
+                .spawn()
+            {
+                warn!(%error, path = %path.display(), "unable to open the configuration file");
+            }
         }
 
         #[unsafe(method(openAccessibilitySettings:))]
@@ -683,16 +682,6 @@ impl MenuBarManager {
             self.menu.addItem(&NSMenuItem::separatorItem(self.mtm));
         }
 
-        let settings = self.add_item("Settings…", Some(sel!(openSettings:)));
-        settings.setKeyEquivalent(&NSString::from_str(","));
-        if crate::config::CONFIGURATION_FILE.is_none() {
-            // A script is in charge and the TOML file is ignored; settings
-            // written there would do nothing.
-            settings.setEnabled(false);
-            settings.setToolTip(Some(&NSString::from_str(
-                "init.lua is in charge of the configuration",
-            )));
-        }
         let open_config = self.add_item("Open Config File…", Some(sel!(openConfig:)));
         if let Some(path) = config_file() {
             open_config.setToolTip(Some(&NSString::from_str(&path.display().to_string())));
