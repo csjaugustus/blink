@@ -125,7 +125,8 @@
   .ws-tag.cur { color: var(--matrix); text-shadow: 0 0 8px rgba(0, 255, 65, .45); }
 
   /* The strip map, in point mode's matrix look: a black wash edged in
-     green, a card per column, the focused one outlined in glowing green; a
+     green, an icon per column on the bare wash, the focused one larger and
+     glowing green; a
      row per workspace when moving up or down. It glitches in and out. */
   .smap {
     position: absolute;
@@ -146,16 +147,18 @@
   .mlabel { width: 18px; text-align: center; font: 600 11px/1 var(--mono); color: rgba(0, 179, 44, .8); }
   .mrow.here .mlabel { color: var(--matrix); text-shadow: 0 0 6px var(--matrix); }
   .smap .card {
-    width: 50px; height: 40px;
-    margin: 0 2px;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, .15);
-    box-shadow: inset 0 0 0 1px rgba(0, 255, 65, .16);
+    width: 38px; height: 40px;
     display: flex; align-items: center; justify-content: center;
   }
+  .smap .card .ico { width: 25px; height: 25px; line-height: 25px; opacity: .8; box-shadow: 0 1.5px 4px rgba(0, 0, 0, .6); }
   .smap .card.off .ico { opacity: .4; }
-  .smap .card.cur { background: rgba(0, 255, 65, .08); }
+  .smap .card.cur .ico {
+    width: 31px; height: 31px; line-height: 31px; opacity: 1;
+    box-shadow: 0 0 14px rgba(0, 255, 65, .9);
+  }
+  /* The icons carry the focus now; the marker stays for the code's sake. */
   .smap .marker {
+    display: none;
     position: absolute;
     width: 50px; height: 40px;
     border-radius: 4px;
