@@ -160,7 +160,7 @@
     width: 50px; height: 40px;
     border-radius: 4px;
     box-shadow: inset 0 0 0 1.5px var(--matrix), 0 0 10px rgba(0, 255, 65, .35);
-    transition: left .18s cubic-bezier(.2, .8, .2, 1), top .18s cubic-bezier(.2, .8, .2, 1);
+    transition: left .16s cubic-bezier(.2, .8, .2, 1), top .16s cubic-bezier(.2, .8, .2, 1);
   }
   .ico { width: 22px; height: 22px; border-radius: 6px; font: 700 9px/22px var(--mono); text-align: center; color: #fff; }
 
@@ -339,14 +339,13 @@
       <tr><th></th><th>Paneru<small>window manager</small></th><th>Chain Your Mac<small>window manager</small></th><th>AeroSpace<small>window manager</small></th><th>yabai<small>window manager</small></th><th>Neru<small>keyboard mouse</small></th><th>Homerow<small>keyboard mouse</small></th><th class="us">blink<small>both</small></th></tr>
       <tr><td>Windows on a scrolling strip</td><td class="y">yes</td><td class="y">yes</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
       <tr><td>Arrange windows from the keyboard</td><td class="y">yes</td><td class="y">yes</td><td class="y">yes</td><td class="y">yes</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
-      <tr><td>Its own workspaces, no SIP changes</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Its own workspaces, without turning off macOS security</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
       <tr><td>Click any spot from the keyboard</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td></tr>
       <tr><td>Labels on buttons and links</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td><td class="y">yes</td><td class="y">yes</td></tr>
       <tr><td>Hint labels follow window focus</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
       <tr><td>Window manager and keyboard mouse in one</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
       <tr><td>Free and open source</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td><td class="y">yes</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td></tr>
     </table>
-    <p class="note">From each app's own site and README, December 2026. Something out of date? <a href="https://github.com/csjaugustus/blink/issues">Open an issue</a>.</p>
   </div>
 </section>
 
@@ -637,7 +636,7 @@ cd blink && cargo install --path .</code></pre>
         smap.style.maskImage = smap.style.webkitMaskImage = mask;
         smap.style.transform = `translate(calc(-50% + ${shift}px), 0)`;
         smap.classList.toggle("show", shown);
-        setTimeout(tick, 22);
+        setTimeout(tick, 17);
       };
       tick();
     }
@@ -689,7 +688,7 @@ cd blink && cargo install --path .</code></pre>
           const move = SCRIPT[n];
           // A beat before the first move, a longer one after a switch or
           // before the map goes.
-          await sleep(prev === "hide" ? 1300 : move === "hide" ? 1400 : prev === "up" || prev === "down" ? 1000 : 650);
+          await sleep(prev === "hide" ? 1000 : move === "hide" ? 1000 : prev === "up" || prev === "down" ? 450 : 280);
           if (!running || g !== gen) break;
           prev = move;
           if (move === "hide") { hideMap(); continue; }
@@ -697,7 +696,7 @@ cd blink && cargo install --path .</code></pre>
           const keys = document.querySelectorAll("#strip-keys kbd");
           keys.forEach(k => k.classList.add("lit"));
           step(move);
-          await sleep(160);
+          await sleep(100);
           keys.forEach(k => k.classList.remove("lit"));
         }
       }
@@ -722,9 +721,8 @@ cd blink && cargo install --path .</code></pre>
     // and a 0.2 dim over the whole display.
     const WASH = .6, CELL_WASH = .78, DIM = .2;
     // The glitch: 9 frames, each piece breaking up over half of it, in whole
-    // blocks that jitter sideways up to 3 blocks. The app plays it in 150 ms;
-    // it's slowed a little here so it reads.
-    const GLITCH_MS = 260, FRAMES = 9, WINDOW = .5, SHIFT = 3;
+    // blocks that jitter sideways up to 3 blocks, in 150 ms as in the app.
+    const GLITCH_MS = 150, FRAMES = 9, WINDOW = .5, SHIFT = 3;
 
     let W = 0, H = 0, dpr = 1;
     const rain = makeRain(10, 12.5, 12);
@@ -871,7 +869,7 @@ cd blink && cargo install --path .</code></pre>
         view = null; dimOn = false; mark(-1);
         save.classList.remove("done"); save.textContent = "Save";
         place(W * .3, H * .42);
-        await sleep(1500);
+        await sleep(1200);
 
         // ⌘: the grid glitches in, the middle rows whole first, the top and bottom last.
         mark(0); dimOn = true;
@@ -879,7 +877,7 @@ cd blink && cargo install --path .</code></pre>
         await play({ from: "all", out: false, block: Math.max(3, W / 160),
           pieces: Array.from({ length: ROWS }, (_, r) => ({ rect: rowRect(r), away: Math.abs(r - mid) / mid })) });
         view = "all";
-        await sleep(1300);
+        await sleep(500);
 
         // Row letter: the other rows break up, the farthest first.
         mark(1);
@@ -888,7 +886,7 @@ cd blink && cargo install --path .</code></pre>
         await play({ from: "all", out: true, block: Math.max(3, W / 160), keep: rowRect(t.r),
           pieces: Array.from({ length: ROWS }, (_, r) => r).filter(r => r !== t.r)
             .map(r => ({ rect: rowRect(r), away: (Math.abs(r - t.r) - 1) / Math.max(1, far - 1) })) });
-        await sleep(1100);
+        await sleep(400);
 
         // Column letter: the rest of the row goes, the pointer jumps to the cell's middle.
         mark(2);
@@ -900,7 +898,7 @@ cd blink && cargo install --path .</code></pre>
         await play({ from, out: true, block: Math.max(3, W / 160), keep: cellRect(t.r, t.c),
           pieces: Array.from({ length: COLS }, (_, c) => c).filter(c => c !== t.c)
             .map(c => ({ rect: cellRect(t.r, c), away: (Math.abs(c - t.c) - 1) / Math.max(1, farC - 1) })) });
-        await sleep(1300);
+        await sleep(450);
 
         // Spot key: the pointer jumps to the spot and clicks; the dim goes at
         // once and the spots glitch out, the clicked one first.
@@ -919,7 +917,7 @@ cd blink && cargo install --path .</code></pre>
         await sleep(90);
         save.classList.remove("press"); save.classList.add("done"); save.textContent = "Saved ✓";
         await clickOut;
-        await sleep(2200);
+        await sleep(1800);
       }
     }
 
