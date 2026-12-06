@@ -963,6 +963,17 @@ fn card_rect(slot: NSRect, layouts: bool) -> NSRect {
     )
 }
 
+/// A column's card fill: grey, but none under the focused card, so the
+/// outline's faint green sits straight on the black wash and the selection
+/// reads dark. In the layouts style the focused card is tinted green.
+fn card_fill(tile: &Tile, layouts: bool) -> Retained<NSColor> {
+    match (tile.focused, layouts) {
+        (true, true) => hex(HUD_GREEN, ACCENT_FILL_ALPHA / 2.0),
+        (true, false) => srgb(0.0, 0.0, 0.0, 0.0),
+        (false, _) => hex(CARD_FILL, CARD_FILL_ALPHA),
+    }
+}
+
 /// Draws what sits inside the panel: the cards, the marker, each row's
 /// number and the app icons.
 fn draw_contents(frame: &PanelFrame, hairline: f64) {
@@ -981,17 +992,12 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
     };
 
     // A card for every column but the pinned one, which is drawn over the
-    // marker in its own orange.
+    // marker in its own orange. The focused card is left black.
     for tile in frame.tiles.iter().filter(|tile| !tile.pinned) {
-        let fill = if frame.layouts && tile.focused {
-            green(ACCENT_FILL_ALPHA / 2.0)
-        } else {
-            hex(CARD_FILL, CARD_FILL_ALPHA)
-        };
         draw_card(
             card_rect(offset(tile.rect), frame.layouts),
             card_radius,
-            &fill,
+            &card_fill(tile, frame.layouts),
             &green(CARD_EDGE_ALPHA),
             hairline,
         );
