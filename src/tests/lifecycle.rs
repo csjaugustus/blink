@@ -175,6 +175,45 @@ fn closing_the_focused_first_column_focuses_the_one_to_its_right() {
     assert_eq!(focused_ids(harness.world()), vec![1]);
 }
 
+/// Moving right and then closing the focused window carries on right.
+#[test]
+fn closing_after_moving_right_focuses_the_column_to_its_right() {
+    let mut harness = TestHarness::new().with_windows(4);
+    harness.advance(SETTLE);
+    step(&mut harness, Operation::Focus(Direction::First));
+    step(&mut harness, Operation::Focus(Direction::East));
+    assert_focused!(harness.world(), 1);
+
+    close(&mut harness, 1);
+    assert_eq!(focused_ids(harness.world()), vec![2]);
+}
+
+/// Moving right into the last column, with nothing further right, turns back.
+#[test]
+fn closing_the_last_column_after_moving_right_focuses_the_one_to_its_left() {
+    let mut harness = TestHarness::new().with_windows(3);
+    harness.advance(SETTLE);
+    step(&mut harness, Operation::Focus(Direction::Nth(1)));
+    step(&mut harness, Operation::Focus(Direction::East));
+    assert_focused!(harness.world(), 2);
+
+    close(&mut harness, 2);
+    assert_eq!(focused_ids(harness.world()), vec![1]);
+}
+
+/// Moving left and then closing carries on left.
+#[test]
+fn closing_after_moving_left_focuses_the_column_to_its_left() {
+    let mut harness = TestHarness::new().with_windows(4);
+    harness.advance(SETTLE);
+    step(&mut harness, Operation::Focus(Direction::Last));
+    step(&mut harness, Operation::Focus(Direction::West));
+    assert_focused!(harness.world(), 2);
+
+    close(&mut harness, 2);
+    assert_eq!(focused_ids(harness.world()), vec![1]);
+}
+
 /// Builds one column stacking windows 0, 1 and 2, with window 3 in a column
 /// of its own after it.
 fn stacked_three() -> TestHarness {

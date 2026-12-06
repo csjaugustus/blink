@@ -31,6 +31,8 @@ pub struct GlobalState<'w> {
     focus_follows_mouse_id: ResMut<'w, FocusFollowsMouse>,
     /// Resource to determine if window reshuffling should be skipped.
     skip_reshuffle: ResMut<'w, SkipReshuffle>,
+    /// Which way the last move along the strip went.
+    heading: Res<'w, crate::ecs::focus::StripHeading>,
 
     initializing: Option<Res<'w, Initializing>>,
 }
@@ -71,6 +73,11 @@ impl GlobalState<'_> {
     /// `true` if reshuffling is skipped, `false` otherwise.
     pub fn skip_reshuffle(&self) -> bool {
         self.skip_reshuffle.0
+    }
+
+    /// Which way the last move left or right along the strip went.
+    pub fn strip_heading(&self) -> crate::ecs::focus::StripHeading {
+        *self.heading
     }
 
     pub fn initializing(&self) -> bool {

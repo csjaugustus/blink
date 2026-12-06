@@ -1093,11 +1093,11 @@ fn give_away_focus(
         return;
     }
 
-    // Step one window back: the window above it in its stack, else the column
-    // to its left, else (at the start of the strip) the column to its right.
-    // Only a window outside the columns (the pin, or one from another strip)
-    // falls through to the nearest-to-centre search below.
-    if let Some(previous) = previous_window(active_strip, entity)
+    // The window above it in its stack, else the next column the way the
+    // last move along the strip went, else the one the other way. Only a
+    // window outside the columns (the pin, or one from another strip) falls
+    // through to the nearest-to-centre search below.
+    if let Some(previous) = previous_window(active_strip, entity, config.strip_heading())
         && windows.get(previous).is_some()
     {
         config.set_ffm_flag(None);
@@ -1141,11 +1141,15 @@ fn give_away_focus(
     }
 }
 
-/// The window focus should step back to when `entity` goes away: the one
-/// above it in its stack (or below, if it was on top), else the column to its
-/// left, else the column to its right. `None` if `entity` owns no column in
-/// `strip` or is alone there.
-fn previous_window(strip: &LayoutStrip, entity: Entity) -> Option<Entity> {
+/// The window focus should go to when `entity` goes away: the one above it
+/// in its stack (or below, if it was on top), else the next column the way
+/// `heading` points, else the one the other way. `None` if `entity` owns no
+/// column in `strip` or is alone there.
+fn previous_window(
+    strip: &LayoutStrip,
+    entity: Entity,
+    heading: crate::ecs::focus::StripHeading,
+) -> Option<Entity> {
     let index = strip.index_of(entity).ok()?;
     let column = strip.columns().nth(index)?;
     if let Column::Stack(stack) = column
@@ -1160,10 +1164,15 @@ fn previous_window(strip: &LayoutStrip, entity: Entity) -> Option<Entity> {
             return sibling;
         }
     }
-    strip
-        .left_neighbour(entity)
-        .or_else(|| strip.right_neighbour(entity))
-        .filter(|&neighbour| neighbour != entity)
+    let (ahead, behind) = match heading {
+        crate::ecs::focus::StripHeading::West => {
+            (strip.left_neighbour(entity), strip.right_neighbour(entity))
+        }
+        crate::ecs::focus::StripHeading::East => {
+            (strip.right_neighbour(entity), strip.left_neighbour(entity))
+        }
+    };
+    ahead.or(behind).filter(|&neighbour| neighbour != entity)
 }
 
 /// Handles the event when a new window is created. It adds the window to the manager and sets focus.

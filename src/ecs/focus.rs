@@ -20,6 +20,7 @@ use std::pin::Pin;
 use tracing::{Level, debug, error, info, instrument, trace, warn};
 
 use super::{FocusedMarker, MouseHeldMarker, SystemTheme, Timeout, Unmanaged, VerifyFocus};
+use crate::commands::{Command, Direction, Operation};
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, GlobalState, WindowCtx, Windows};
@@ -114,6 +115,49 @@ pub struct FocusEventsPlugin;
 #[derive(Message)]
 pub(crate) struct PageHapticRequest;
 
+/// Which way the last move left or right along the strip went. When the
+/// focused window closes, focus carries on that way if there is a column
+/// there, else turns back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Resource)]
+pub enum StripHeading {
+    #[default]
+    West,
+    East,
+}
+
+impl StripHeading {
+    /// The heading `operation` sets, if it moves focus or a window along the
+    /// strip. A jump to the first or last column heads that way.
+    pub(crate) fn of(operation: &Operation) -> Option<Self> {
+        match operation {
+            Operation::Focus(direction) | Operation::Swap(direction) => match direction {
+                Direction::West | Direction::First => Some(Self::West),
+                Direction::East | Direction::Last => Some(Self::East),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// Records the heading of each move along the strip.
+fn track_strip_heading(mut messages: MessageReader<Event>, mut heading: ResMut<StripHeading>) {
+    let latest = messages
+        .read()
+        .filter_map(|event| match event {
+            Event::Command {
+                command: Command::Window(operation),
+            } => StripHeading::of(operation),
+            _ => None,
+        })
+        .last();
+    if let Some(latest) = latest
+        && *heading != latest
+    {
+        *heading = latest;
+    }
+}
+
 impl Plugin for FocusEventsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FocusHistory>();
@@ -121,7 +165,14 @@ impl Plugin for FocusEventsPlugin {
         app.init_resource::<LastPointer>();
         app.init_resource::<PendingSpot>();
         app.init_resource::<PointerRide>();
+        app.init_resource::<StripHeading>();
         app.add_message::<PageHapticRequest>();
+        app.add_systems(
+            Update,
+            track_strip_heading
+                .run_if(bevy::ecs::schedule::common_conditions::on_message::<Event>)
+                .in_set(super::UpdateSet::Events),
+        );
         app.add_systems(
             Update,
             (
