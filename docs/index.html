@@ -392,9 +392,9 @@
     </div>
     <div class="steps" id="steps">
       <div class="step"><span class="k"><kbd>⌘</kbd></span>Tap left Command alone. The grid glitches in from the middle.</div>
-      <div class="step"><span class="k"><kbd id="k1">d</kbd></span>Type the row's letter. The other rows break up and fall away.</div>
-      <div class="step"><span class="k"><kbd id="k2">c</kbd></span>Type the column's letter. The pointer jumps there and the cell splits like your keyboard.</div>
-      <div class="step"><span class="k"><kbd id="k3">k</kbd></span>Press the key for the spot. blink clicks it, or right-clicks with <kbd>⌘</kbd>.</div>
+      <div class="step"><span class="k"><kbd id="k1">D</kbd></span>Type the row's letter. The other rows break up and fall away.</div>
+      <div class="step"><span class="k"><kbd id="k2">C</kbd></span>Type the column's letter. The pointer jumps there and the cell splits like your keyboard.</div>
+      <div class="step"><span class="k"><kbd id="k3">K</kbd></span>Press the key for the spot. blink clicks it, or right-clicks with <kbd>⌘</kbd>.</div>
     </div>
     <p class="caption">Point mode can also show a plain grid, or label every button and link instead.</p>
   </div>
@@ -715,8 +715,8 @@ cd blink && cargo install --path .</code></pre>
     const steps = [...document.querySelectorAll("#steps .step")];
     const MONO = getComputedStyle(document.body).getPropertyValue("--mono");
     const ROWS = 9, COLS = 8;
-    const LETTERS = "abcdefghijklmnopqrstuvwxyz";
-    const KEYS = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,./"];
+    const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const KEYS = ["QWERTYUIOP", "ASDFGHJKL;", "ZXCVBNM,./"];
     // From the app: a black wash (0.6 over the grid, 0.78 over a picked cell),
     // green hairlines at 0.4, glowing green letters, the typed letter darker,
     // and a 0.2 dim over the whole display.
