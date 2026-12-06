@@ -27,8 +27,8 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSCompositingOperation, NSEvent,
     NSFloatingWindowLevel, NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSPanel,
-    NSRunningApplication, NSShadow, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
-    NSWorkspace,
+    NSRunningApplication, NSShadow, NSView, NSWindingRule, NSWindowCollectionBehavior,
+    NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSAttributedString, NSPoint, NSRect, NSSize, NSString};
 
@@ -981,15 +981,53 @@ fn card_rect(slot: NSRect, layouts: bool) -> NSRect {
     )
 }
 
-/// A column's card fill: grey, but none under the focused card, so the
-/// outline's faint green sits straight on the black wash and the selection
-/// reads dark. In the layouts style the focused card is tinted green.
+/// A column's card fill: grey, with the marker cut out of it (see
+/// [`draw_contents`]), so the selection reads dark. In the layouts style the
+/// focused card is tinted green.
 fn card_fill(tile: &Tile, layouts: bool) -> Retained<NSColor> {
-    match (tile.focused, layouts) {
-        (true, true) => hex(HUD_GREEN, ACCENT_FILL_ALPHA / 2.0),
-        (true, false) => srgb(0.0, 0.0, 0.0, 0.0),
-        (false, _) => hex(CARD_FILL, CARD_FILL_ALPHA),
+    if tile.focused && layouts {
+        hex(HUD_GREEN, ACCENT_FILL_ALPHA / 2.0)
+    } else {
+        hex(CARD_FILL, CARD_FILL_ALPHA)
     }
+}
+
+/// Clips drawing to everywhere but `hole`, a card's shape, until the
+/// graphics state is restored.
+fn clip_out(hole: NSRect, radius: f64) {
+    let path = NSBezierPath::bezierPathWithRect(NSRect::new(
+        NSPoint::new(-1.0e5, -1.0e5),
+        NSSize::new(2.0e5, 2.0e5),
+    ));
+    path.appendBezierPath(&NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+        hole, radius, radius,
+    ));
+    path.setWindingRule(NSWindingRule::EvenOdd);
+    path.addClip();
+}
+
+/// Draws a card for every column but the pinned one, which is drawn over the
+/// marker in its own orange. Where the marker is, the cards are cut away and
+/// the black wash shows: the dark selection moves with the marker as it
+/// glides, rather than jumping ahead of it to the focused column.
+fn draw_cards(frame: &PanelFrame, offset: &dyn Fn(NSRect) -> NSRect, radius: f64, hairline: f64) {
+    NSGraphicsContext::saveGraphicsState_class();
+    if !frame.layouts
+        && let Some(marker) = frame.marker
+        && frame.marker_alpha > 0.0
+    {
+        clip_out(offset(marker), CARD_RADIUS);
+    }
+    for tile in frame.tiles.iter().filter(|tile| !tile.pinned) {
+        draw_card(
+            card_rect(offset(tile.rect), frame.layouts),
+            radius,
+            &card_fill(tile, frame.layouts),
+            &hex(HUD_GREEN, CARD_EDGE_ALPHA),
+            hairline,
+        );
+    }
+    NSGraphicsContext::restoreGraphicsState_class();
 }
 
 /// Draws what sits inside the panel: the cards, the marker, each row's
@@ -1002,24 +1040,13 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
             rect.size,
         )
     };
-    let green = |alpha| hex(HUD_GREEN, alpha);
     let card_radius = if frame.layouts {
         LAYOUTS_CARD_RADIUS
     } else {
         CARD_RADIUS
     };
 
-    // A card for every column but the pinned one, which is drawn over the
-    // marker in its own orange. The focused card is left black.
-    for tile in frame.tiles.iter().filter(|tile| !tile.pinned) {
-        draw_card(
-            card_rect(offset(tile.rect), frame.layouts),
-            card_radius,
-            &card_fill(tile, frame.layouts),
-            &green(CARD_EDGE_ALPHA),
-            hairline,
-        );
-    }
+    draw_cards(frame, &offset, card_radius, hairline);
 
     if let Some(marker) = frame.marker
         && frame.marker_alpha > 0.0
