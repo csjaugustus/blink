@@ -239,3 +239,84 @@ fn pinning_shows_the_minimap() {
             },
         ]);
 }
+
+fn minimap_config() -> Config {
+    Config::try_from("[decorations.minimap]\nenabled = true\nduration = 1.0\n[bindings]\n")
+        .expect("config should parse")
+}
+
+fn focus_second(harness: &mut TestHarness) {
+    harness.world().write_message(Event::KeybindPressed);
+    harness.world().write_message(Event::Command {
+        command: Command::Window(Operation::Focus(Direction::Nth(1))),
+    });
+}
+
+/// Closing a window while the strip is up keeps it up, so focus is seen to
+/// land on the next window instead of the strip timing out under it.
+#[test]
+fn closing_a_window_keeps_the_minimap_up() {
+    use std::time::Duration;
+
+    let mut harness = TestHarness::new()
+        .with_config(minimap_config())
+        .with_windows(3);
+    harness.advance(Duration::from_millis(500));
+    focus_second(&mut harness);
+    harness.advance(Duration::from_millis(700));
+    assert!(minimap_visible(harness.world()), "navigation shows it");
+
+    harness.mock_state.os_close_window(1);
+    harness.advance(Duration::from_millis(100));
+    harness.mock_state.os_settle_window_list();
+    harness.advance(Duration::from_millis(600));
+    assert!(
+        minimap_visible(harness.world()),
+        "the close keeps it up past the navigation's countdown"
+    );
+
+    harness.advance(Duration::from_millis(1500));
+    assert!(!minimap_visible(harness.world()), "then it times out");
+}
+
+/// Quitting the focused app while the strip is up keeps it up too.
+#[test]
+fn quitting_an_app_keeps_the_minimap_up() {
+    use std::time::Duration;
+
+    let mut harness = TestHarness::new()
+        .with_config(minimap_config())
+        .with_windows(3);
+    harness.advance(Duration::from_millis(500));
+    focus_second(&mut harness);
+    harness.advance(Duration::from_millis(700));
+    assert!(minimap_visible(harness.world()));
+
+    harness.world().write_message(Event::ApplicationTerminated {
+        psn: crate::platform::ProcessSerialNumber {
+            high: 0,
+            low: TEST_PROCESS_ID.cast_unsigned(),
+        },
+    });
+    harness.advance(Duration::from_millis(700));
+    assert!(
+        minimap_visible(harness.world()),
+        "the quit keeps it up past the navigation's countdown"
+    );
+}
+
+/// A window closing while the strip is down does not bring it up.
+#[test]
+fn closing_a_window_does_not_show_the_minimap() {
+    use std::time::Duration;
+
+    let mut harness = TestHarness::new()
+        .with_config(minimap_config())
+        .with_windows(3);
+    harness.advance(Duration::from_millis(500));
+    harness.mock_state.os_close_window(1);
+    harness.advance(Duration::from_millis(100));
+    harness.mock_state.os_settle_window_list();
+    harness.advance(Duration::from_millis(500));
+    assert!(!minimap_visible(harness.world()));
+}

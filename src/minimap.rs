@@ -13,7 +13,9 @@ use std::time::Duration;
 use bevy::ecs::change_detection::DetectChanges;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::lifecycle::Remove;
 use bevy::ecs::message::MessageReader;
+use bevy::ecs::observer::On;
 use bevy::ecs::query::{Added, Changed, Has, With};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Local, NonSendMut, Populated, Query, Res, ResMut};
@@ -474,6 +476,22 @@ pub(crate) fn minimap_on_swipe(
     state.poke(&config, MinimapMode::Strip);
 }
 
+/// Keeps the minimap up when a window closes or its app quits while it is
+/// showing: the strip closes up and its marker moves to whatever takes focus,
+/// rather than the panel timing out under it. A close while it is down does
+/// not bring it up.
+pub(crate) fn minimap_on_window_removed(
+    _trigger: On<Remove, Window>,
+    config: Res<Config>,
+    mut state: ResMut<MinimapState>,
+) {
+    if state.pinned || !state.visible() {
+        return;
+    }
+    let mode = state.mode;
+    state.poke(&config, mode);
+}
+
 /// Ends a strip countdown when the workspace changes other than by stepping
 /// up or down (which shows every workspace instead): the old strip is about
 /// to go.
@@ -542,9 +560,6 @@ pub(crate) fn update_minimap(
     manager: Option<NonSendMut<MinimapManager>>,
     catalog: crate::ecs::numbering::WorkspaceCatalog,
 ) {
-    let Some(mut manager) = manager else {
-        return;
-    };
     // Only touch the state mutably while counting down: a mutable borrow
     // marks it changed, which would keep `minimap_active` true for good.
     if state.timer.is_some()
@@ -553,6 +568,9 @@ pub(crate) fn update_minimap(
     {
         state.timer = None;
     }
+    let Some(mut manager) = manager else {
+        return;
+    };
 
     let wanted = state
         .visible()

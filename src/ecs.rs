@@ -400,6 +400,7 @@ pub fn register_triggers(app: &mut bevy::app::App) {
         .add_observer(triggers::spawn_window_trigger)
         .add_observer(triggers::send_message_trigger)
         .add_observer(triggers::window_removal_trigger)
+        .add_observer(crate::minimap::minimap_on_window_removed)
         .add_observer(triggers::cleanup_timeout_trigger)
         .add_observer(restore::restore_window_state);
 }
