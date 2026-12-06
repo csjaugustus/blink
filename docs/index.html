@@ -218,7 +218,8 @@
   .together ul { margin: 0; padding-left: 1.1em; color: var(--muted); font-size: .94rem; }
   .together li { margin-bottom: 6px; }
   .compare { margin-top: 28px; overflow-x: auto; }
-  .compare table { min-width: 560px; }
+  .compare table { min-width: 760px; }
+  .compare th small { display: block; font-weight: 400; font-size: .72rem; color: var(--faint); }
   .compare th { text-align: left; font-weight: 600; font-size: .85rem; color: var(--muted); padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); }
   .compare th.us { color: var(--matrix); font-family: var(--mono); }
   .compare td { padding: 10px 12px 10px 0; }
@@ -335,12 +336,17 @@
   </div>
   <div class="compare">
     <table>
-      <tr><th></th><th>Window manager alone</th><th>Keyboard-mouse app alone</th><th class="us">blink</th></tr>
-      <tr><td>Arrange windows from the keyboard</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td></tr>
-      <tr><td>Click anything from the keyboard</td><td class="n">no</td><td class="y">yes</td><td class="y">yes</td></tr>
-      <tr><td>Both share one set of shortcuts and settings</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
-      <tr><td>Pointer labels follow window focus</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><th></th><th>Paneru<small>window manager</small></th><th>Chain Your Mac<small>window manager</small></th><th>AeroSpace<small>window manager</small></th><th>yabai<small>window manager</small></th><th>Neru<small>keyboard mouse</small></th><th>Homerow<small>keyboard mouse</small></th><th class="us">blink<small>both</small></th></tr>
+      <tr><td>Windows on a scrolling strip</td><td class="y">yes</td><td class="y">yes</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Arrange windows from the keyboard</td><td class="y">yes</td><td class="y">yes</td><td class="y">yes</td><td class="y">yes</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Its own workspaces, no SIP changes</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Click any spot from the keyboard</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Labels on buttons and links</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td><td class="y">yes</td><td class="y">yes</td></tr>
+      <tr><td>Hint labels follow window focus</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Window manager and keyboard mouse in one</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="n">no</td><td class="y">yes</td></tr>
+      <tr><td>Free and open source</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td><td class="y">yes</td><td class="y">yes</td><td class="n">no</td><td class="y">yes</td></tr>
     </table>
+    <p class="note">From each app's own site and README, December 2026. Something out of date? <a href="https://github.com/csjaugustus/blink/issues">Open an issue</a>.</p>
   </div>
 </section>
 
