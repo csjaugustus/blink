@@ -1682,9 +1682,20 @@ impl MinimapManager {
         // Clickable only while it is up or coming in, not on its way out.
         let interactive = content.interactive && self.presence.target() > 0.0;
 
-        let panel = self
-            .panel
-            .get_or_insert_with(|| make_panel(mtm, panel_frame));
+        let panel = self.panel.get_or_insert_with(|| {
+            let panel = make_panel(mtm, panel_frame);
+            // On native fullscreen Spaces too, where moving right from the
+            // strip's last column goes: without it a fullscreen window shows
+            // no strip map at all.
+            panel.setCollectionBehavior(
+                NSWindowCollectionBehavior::Transient
+                    | NSWindowCollectionBehavior::IgnoresCycle
+                    | NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary,
+            );
+            panel
+        });
         panel.setIgnoresMouseEvents(!interactive);
         panel.setAlphaValue(1.0);
         if panel.contentView().as_deref() != Some(&**view) {
