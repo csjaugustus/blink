@@ -546,15 +546,17 @@ pub struct Bounds(pub Size);
 #[derive(Component, Clone, Debug, Deref, DerefMut)]
 pub struct WidthRatio(pub f64);
 
-/// Marks a window entity that is currently on a native macOS fullscreen space.
-/// The window has been removed from its tiled position in the strip.
-/// `order` gives the sequence in which windows went fullscreen (0, 1, 2, …)
-/// so they can be navigated left-to-right in that order after the tiled strip.
+/// Marks the strip of a window on a native macOS fullscreen Space. The window
+/// has been removed from its tiled position in `layout_strip`, at `index`.
+/// `order` counts up as windows go fullscreen, so those of one strip line up
+/// left to right in that order past its right end, for navigation and the
+/// strip map alike.
 #[derive(Clone, Component, Debug)]
 pub struct NativeFullscreenMarker {
     pub layout_strip: Entity,
     pub workspace_id: WorkspaceId,
     pub index: usize,
+    pub order: u64,
 }
 
 #[derive(Component)]

@@ -114,6 +114,86 @@ fn native_fullscreen_transition_removes_window_from_original_strip_without_focus
         ]);
 }
 
+/// Two windows of one strip in native fullscreen line up past its right end
+/// in the order they went fullscreen: right from the last column enters the
+/// first, right again the second, and left walks back to the strip.
+#[test]
+fn fullscreen_windows_are_walked_in_the_order_they_went_fullscreen() {
+    const FIRST_SPACE: WorkspaceId = TEST_WORKSPACE_ID + 100;
+    const SECOND_SPACE: WorkspaceId = TEST_WORKSPACE_ID + 200;
+
+    let go_fullscreen = |state: &MockState, window: WinID, space: WorkspaceId| {
+        state.update_window(window, |window| {
+            window.workspace_id = space;
+            window.is_full_screen = true;
+        });
+        state.activate_workspace(TEST_DISPLAY_ID, space, true);
+    };
+    let focus = |direction| Event::Command {
+        command: Command::Window(Operation::Focus(direction)),
+    };
+
+    TestHarness::new()
+        // Window 2 goes fullscreen first, then window 1: the order they went
+        // fullscreen, not their place in the strip, sets the line.
+        .with_windows(3)
+        .on_iteration(0, move |_world, state| {
+            go_fullscreen(&state, 2, FIRST_SPACE);
+        })
+        .on_iteration(1, |_world, state| {
+            state.activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
+        })
+        .on_iteration(2, move |_world, state| {
+            go_fullscreen(&state, 1, SECOND_SPACE);
+        })
+        .on_iteration(3, |world, state| {
+            let mut strips = world.query::<&NativeFullscreenMarker>();
+            assert_eq!(strips.iter(world).count(), 2, "two fullscreen strips");
+            state.activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
+        })
+        .on_iteration(5, |world, _state| assert_focused!(world, 0))
+        .on_iteration(6, |world, state| {
+            assert_focused!(world, 2);
+            state.activate_workspace(TEST_DISPLAY_ID, FIRST_SPACE, true);
+        })
+        .on_iteration(8, |world, state| {
+            assert_focused!(world, 1);
+            state.activate_workspace(TEST_DISPLAY_ID, SECOND_SPACE, true);
+        })
+        .on_iteration(10, |world, _state| {
+            assert_focused!(world, 1);
+        })
+        .on_iteration(11, |world, state| {
+            assert_focused!(world, 2);
+            state.activate_workspace(TEST_DISPLAY_ID, FIRST_SPACE, true);
+        })
+        .on_iteration(13, |world, _state| assert_focused!(world, 0))
+        .run(vec![
+            Event::Command {
+                command: Command::PrintState,
+            },
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            Event::SpaceChanged,
+            // 5: back on the strip, at its last column.
+            focus(Direction::Last),
+            // 6: right enters the first to go fullscreen.
+            focus(Direction::East),
+            Event::SpaceChanged,
+            // 8: right again, the second.
+            focus(Direction::East),
+            Event::SpaceChanged,
+            // 10: nothing further right.
+            focus(Direction::East),
+            // 11: left, back to the first.
+            focus(Direction::West),
+            Event::SpaceChanged,
+            // 13: left again, the strip's last column.
+            focus(Direction::West),
+        ]);
+}
+
 #[test]
 fn frontmost_floating_window_is_focused_after_setup() {
     let mut params = WindowParams::new(".*", None);

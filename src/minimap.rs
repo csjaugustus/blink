@@ -655,7 +655,7 @@ fn minimap_snapshot(
                     space: strip.id(),
                     virtual_index: strip.virtual_index,
                     active,
-                    home: fullscreen.map(|marker| marker.layout_strip),
+                    home: fullscreen.map(|marker| (marker.layout_strip, marker.order)),
                     columns: row_columns(strip, strip_x, viewport, windows, focused),
                 }
             },
@@ -687,8 +687,9 @@ pub(crate) struct StripView {
     pub space: WorkspaceId,
     pub virtual_index: u32,
     pub active: bool,
-    /// For a native fullscreen window's strip, the strip it came from.
-    pub home: Option<Entity>,
+    /// For a native fullscreen window's strip, the strip it came from, and
+    /// when it went fullscreen relative to the others.
+    pub home: Option<(Entity, u64)>,
     pub columns: Vec<MinimapColumn>,
 }
 
@@ -703,6 +704,7 @@ pub(crate) fn assemble_rows(mut strips: Vec<StripView>, workspaces: bool) -> Vec
     };
     let current = front
         .home
+        .map(|(home, _)| home)
         .filter(|home| strips.iter().any(|strip| strip.entity == *home))
         .unwrap_or(front.entity);
     let away = current != front.entity;
@@ -716,22 +718,24 @@ pub(crate) fn assemble_rows(mut strips: Vec<StripView>, workspaces: bool) -> Vec
 
     // A fullscreen window whose strip is gone keeps a row of its own.
     let present = strips.iter().map(|strip| strip.entity).collect::<Vec<_>>();
-    let mut fullscreen: Vec<(Entity, Vec<MinimapColumn>)> = Vec::new();
+    let mut fullscreen: Vec<(Entity, u64, Vec<MinimapColumn>)> = Vec::new();
     for strip in &mut strips {
-        if let Some(home) = strip.home
+        if let Some((home, order)) = strip.home
             && home != strip.entity
             && present.contains(&home)
         {
-            fullscreen.push((home, std::mem::take(&mut strip.columns)));
+            fullscreen.push((home, order, std::mem::take(&mut strip.columns)));
         }
     }
+    // In the order they went fullscreen, as moving right steps through them.
+    fullscreen.sort_by_key(|(_, order, _)| *order);
 
     let mut numbered = strips
         .into_iter()
         .filter(|strip| {
             strip.space == space
                 && (strip.entity == current
-                    || strip.home.is_none_or(|home| !present.contains(&home)))
+                    || strip.home.is_none_or(|(home, _)| !present.contains(&home)))
         })
         .collect::<Vec<_>>();
     numbered.sort_by_key(|strip| strip.virtual_index);
@@ -754,8 +758,8 @@ pub(crate) fn assemble_rows(mut strips: Vec<StripView>, workspaces: bool) -> Vec
                 .unwrap_or(0);
             for column in fullscreen
                 .iter()
-                .filter(|(home, _)| *home == strip.entity)
-                .flat_map(|(_, columns)| columns)
+                .filter(|(home, ..)| *home == strip.entity)
+                .flat_map(|(_, _, columns)| columns)
             {
                 strip.columns.push(MinimapColumn {
                     x: end,
@@ -1963,14 +1967,20 @@ mod tests {
 
     /// Strip `id`'s window gone native fullscreen, on a Space of its own.
     fn fullscreen_of(home: u32, focused: bool) -> StripView {
+        fullscreen_nth(home, 0, focused)
+    }
+
+    /// Strip `home`'s `order`th window to go native fullscreen.
+    fn fullscreen_nth(home: u32, order: u64, focused: bool) -> StripView {
         let mut window = column(0, 1000);
         window.focused = focused;
         StripView {
-            entity: Entity::from_raw_u32(100 + home).expect("an entity"),
-            space: FULLSCREEN_SPACE + u64::from(home),
+            entity: Entity::from_raw_u32(100 + 10 * home + u32::try_from(order).unwrap())
+                .expect("an entity"),
+            space: FULLSCREEN_SPACE + u64::from(home) * 10 + order,
             virtual_index: 0,
             active: focused,
-            home: Entity::from_raw_u32(home),
+            home: Entity::from_raw_u32(home).map(|home| (home, order)),
             columns: vec![window],
         }
     }
@@ -2049,5 +2059,23 @@ mod tests {
         let marker = marker_rect(&snapshot, &geometry).expect("a marker");
         let (slot_x, _) = geometry.rows[0].1[1];
         assert!(close(marker.origin.x, slot_x + TILE_INSET));
+    }
+
+    #[test]
+    fn fullscreen_windows_line_up_in_the_order_they_went_fullscreen() {
+        let mut home = strip(1, 0, vec![column(0, 1000)]);
+        home.active = true;
+        let mut second = fullscreen_nth(1, 1, false);
+        second.columns[0].width = 700;
+        // Listed out of order, as a query may give them.
+        let strips = vec![second, home, fullscreen_nth(1, 0, false)];
+
+        let rows = assemble_rows(strips, false);
+
+        assert_eq!(
+            shape(&rows),
+            vec![(0, true, false, vec![(0, false), (1000, true), (2000, true)])]
+        );
+        assert_eq!(rows[0].columns[2].width, 700, "the later one last");
     }
 }

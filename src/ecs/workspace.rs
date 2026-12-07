@@ -308,6 +308,7 @@ fn workspace_change_handler(
     )>,
     active_display: Single<(&Display, Entity), With<ActiveDisplayMarker>>,
     window_manager: Res<WindowManager>,
+    mut fullscreen_order: Local<u64>,
     mut commands: Commands,
 ) {
     if !messages
@@ -363,7 +364,9 @@ fn workspace_change_handler(
             layout_strip: old_strip_entity,
             workspace_id: old_strip.id(),
             index: original_index,
+            order: *fullscreen_order,
         };
+        *fullscreen_order += 1;
         old_strip.remove(fullscreen_window);
 
         let fullscreen_strip = LayoutStrip::fullscreen(workspace_id, fullscreen_window);
@@ -574,6 +577,7 @@ fn workspace_destroyed_handler(
                 layout_strip,
                 workspace_id,
                 index,
+                ..
             },
         )) = fullscreen
         {

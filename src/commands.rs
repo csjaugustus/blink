@@ -364,12 +364,34 @@ fn focus_with_verification(
     commands.focus_entity(entity, true);
 }
 
+/// The windows of `home` in native fullscreen, each on a Space of its own, in
+/// the order they went fullscreen: the line past the strip's right end that
+/// moving right walks along. Each comes with its strip's entity.
+fn fullscreen_line(
+    home: Entity,
+    workspaces: &Query<(&LayoutStrip, Entity, Option<&NativeFullscreenMarker>)>,
+) -> Vec<(Entity, Entity)> {
+    let mut line = workspaces
+        .iter()
+        .filter_map(|(strip, entity, fullscreen)| {
+            let fullscreen = fullscreen.filter(|marker| marker.layout_strip == home)?;
+            let window = strip.first().ok().and_then(|column| column.top())?;
+            Some((fullscreen.order, entity, window))
+        })
+        .collect::<Vec<_>>();
+    line.sort_by_key(|(order, ..)| *order);
+    line.into_iter()
+        .map(|(_, strip, window)| (strip, window))
+        .collect()
+}
+
 fn active_focus_candidate(
     direction: &Direction,
     focused_entity: Entity,
-    active_strip: &LayoutStrip,
+    active_display: &ActiveDisplay,
     workspaces: &Query<(&LayoutStrip, Entity, Option<&NativeFullscreenMarker>)>,
 ) -> Option<Entity> {
+    let active_strip = active_display.active_strip();
     // Enter the active strip from the appropriate side when focus is outside it.
     if !active_strip.contains(focused_entity) {
         return match direction {
@@ -386,16 +408,14 @@ fn active_focus_candidate(
     }
 
     get_window_in_direction(direction, focused_entity, active_strip).or_else(|| {
-        // At the right edge going East, enter the fullscreen workspaces.
+        // At the right edge going East, enter this strip's first fullscreen
+        // window.
         (matches!(direction, Direction::East)
             && active_strip.right_neighbour(focused_entity).is_none())
         .then(|| {
-            workspaces
-                .iter()
-                .find(|(strip, _, fullscreen)| {
-                    fullscreen.is_some() && strip.id() != active_strip.id()
-                })
-                .and_then(|(strip, _, _)| strip.get(0).ok().and_then(|col| col.top()))
+            fullscreen_line(active_display.active_strip_entity(), workspaces)
+                .first()
+                .map(|&(_, window)| window)
         })
         .flatten()
     })
@@ -549,18 +569,17 @@ fn command_move_focus(
 
     let active_strip = active_display.active_strip();
 
-    // On a fullscreen space, swap to the last column in the workspace.
-    if let Some(fullscreen) = active_display.fullscreen()
-        && matches!(direction, Direction::West)
-    {
-        focus_from_fullscreen(
-            fullscreen,
-            &workspaces,
-            &windows,
-            is_page,
-            &mut paging.page_state,
-            &mut commands,
-        );
+    // On a fullscreen Space, step along the strip's fullscreen windows.
+    let page_state = &mut paging.page_state;
+    if step_from_fullscreen(
+        direction,
+        &active_display,
+        &workspaces,
+        &windows,
+        is_page,
+        page_state,
+        &mut commands,
+    ) {
         return;
     }
 
@@ -606,7 +625,7 @@ fn command_move_focus(
         return;
     }
 
-    let candidate = active_focus_candidate(direction, focused_entity, active_strip, &workspaces);
+    let candidate = active_focus_candidate(direction, focused_entity, &active_display, &workspaces);
 
     if let Some(entity) = candidate {
         focus_with_verification(
@@ -637,6 +656,49 @@ fn command_move_focus(
             command: Command::Mouse(MouseMove::ToNextDisplay),
         }));
     }
+}
+
+/// From a fullscreen window in front, focuses the next of its strip's
+/// fullscreen windows East or West, or from the first going West the strip's
+/// last column. Says whether it took the move: not off a fullscreen Space,
+/// nor North or South.
+fn step_from_fullscreen(
+    direction: &Direction,
+    active_display: &ActiveDisplay,
+    workspaces: &Query<(&LayoutStrip, Entity, Option<&NativeFullscreenMarker>)>,
+    windows: &Windows,
+    is_page: bool,
+    page_state: &mut PageGestureState,
+    commands: &mut Commands,
+) -> bool {
+    let Some(fullscreen) = active_display.fullscreen() else {
+        return false;
+    };
+    if !matches!(direction, Direction::West | Direction::East) {
+        return false;
+    }
+    let line = fullscreen_line(fullscreen.layout_strip, workspaces);
+    let here = line
+        .iter()
+        .position(|&(strip, _)| strip == active_display.active_strip_entity());
+    let next = match direction {
+        Direction::West => here.and_then(|index| index.checked_sub(1)),
+        _ => here.map(|index| index + 1),
+    }
+    .and_then(|index| line.get(index));
+    if let Some(&(_, window)) = next {
+        focus_with_verification(
+            window,
+            windows.focused().map(|(_, entity)| entity),
+            is_page.then_some(page_state),
+            commands,
+        );
+    } else if matches!(direction, Direction::West) {
+        focus_from_fullscreen(
+            fullscreen, workspaces, windows, is_page, page_state, commands,
+        );
+    }
+    true
 }
 
 fn focus_from_fullscreen(
