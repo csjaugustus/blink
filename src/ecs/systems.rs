@@ -1210,6 +1210,15 @@ pub(crate) fn gather_initial_processes(
     }
 }
 
+/// Whether a window `width` wide fills a screen `edge` wide, so has no
+/// border: all of it, or near enough when it was asked to be full width and
+/// its app stopped it short (a video player keeping to the video's shape).
+pub(crate) fn fills_width(width: i32, edge: i32, asked_full: bool) -> bool {
+    /// How much of the screen a window asked to be full width has to cover.
+    const NEARLY_FULL: f64 = 0.9;
+    width >= edge - 2 || (asked_full && f64::from(width) >= NEARLY_FULL * f64::from(edge))
+}
+
 #[derive(Default)]
 pub(super) struct OverlayWindowConfigCache {
     window_id: Option<WinID>,
@@ -1230,6 +1239,7 @@ pub(super) fn update_overlays(
     window_manager: Res<WindowManager>,
     display: Query<(&Display, Option<&DockPosition>), With<ActiveDisplayMarker>>,
     drag: Option<Res<crate::dropbar::PaneDrag>>,
+    intents: Query<&crate::ecs::autofill::WidthIntent>,
 ) {
     use crate::overlay::BorderParams;
 
@@ -1285,15 +1295,20 @@ pub(super) fn update_overlays(
     // marked minimized or hidden, as a restored floating window is when its
     // focus is reported before its restore. Nor does a window filling the
     // screen - fill screen, toggled to full width, or alone on its
-    // workspace: it would frame the whole screen.
+    // workspace: it would frame the whole screen. Asked to be full width
+    // counts too, when it is nearly there: an app that keeps its window to
+    // a shape, as IINA keeps a video's, can stop short of the screen's width.
     let untiled = matches!(windows.get_managed(entity), Some((_, _, Some(_))));
+    let asked_full = intents
+        .get(entity)
+        .is_ok_and(|intent| matches!(intent, crate::ecs::autofill::WidthIntent::Full));
     let fills_screen = untiled
         || windows.full_width(entity).is_some()
         || display.single().is_ok_and(|(display, dock)| {
             // The whole usable width, not the strip's viewport: a pinned
             // window narrows that, and a column beside it is no full width.
-            let edge = display.edge_bounds(dock, &config);
-            window.frame().width() >= edge.width() - 2
+            let edge = display.edge_bounds(dock, &config).width();
+            fills_width(window.frame().width(), edge, asked_full)
         });
     // A dragged window outruns its border, so it goes until the drop.
     let dragging = drag.is_some_and(|drag| drag.dragging());
@@ -2124,6 +2139,26 @@ mod move_wave_tests {
         assert_eq!(
             move_wave(parked, Origin::new(1790, 48), SCREEN),
             MoveWave::Staying
+        );
+    }
+}
+
+#[cfg(test)]
+mod border_tests {
+    use super::fills_width;
+
+    #[test]
+    fn a_window_asked_full_width_but_kept_short_has_no_border() {
+        // IINA keeping a 16:9 video's shape on a 2550 wide screen.
+        assert!(fills_width(2482, 2550, true));
+        assert!(!fills_width(2482, 2550, false), "not asked: a wide column");
+        assert!(
+            fills_width(2549, 2550, false),
+            "the whole width, asked or not"
+        );
+        assert!(
+            !fills_width(1275, 2550, true),
+            "asked once, since made a column: the border is back"
         );
     }
 }
