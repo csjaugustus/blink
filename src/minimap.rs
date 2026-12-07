@@ -36,13 +36,14 @@ use crate::commands::{Command, Direction, Operation};
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::{
-    ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, DockPosition, FocusedMarker, Position,
-    RepositionMarker, Scrolling,
+    ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, DockPosition, FocusedMarker,
+    NativeFullscreenMarker, Position, RepositionMarker, Scrolling,
 };
 use crate::events::{Event, EventSender};
 use crate::manager::{Display, Window};
 use crate::motion::Animated;
 use crate::platform::Pid;
+use crate::platform::WorkspaceId;
 use crate::point_mode::{GLITCH_DURATION, MATRIX_DIM, MATRIX_GREEN, glowing};
 
 /// Height of one workspace's row: the panel's height with a single row.
@@ -104,6 +105,10 @@ pub struct MinimapColumn {
     pub focused: bool,
     /// The window pinned to an edge of the viewport, outside the columns.
     pub pinned: bool,
+    /// A window of this strip in native fullscreen, on a Space of its own:
+    /// past the strip's right end, where moving right from the last column
+    /// goes.
+    pub fullscreen: bool,
 }
 
 /// One workspace's strip.
@@ -112,6 +117,9 @@ pub struct MinimapRow {
     pub virtual_index: u32,
     /// The workspace on screen.
     pub active: bool,
+    /// The workspace is current, but one of its fullscreen windows is in
+    /// front of it rather than its strip.
+    pub away: bool,
     pub columns: Vec<MinimapColumn>,
 }
 
@@ -237,7 +245,7 @@ fn strip_x_to_slot(row: &MinimapRow, slots: &[(f64, f64)], x: i32) -> Option<f64
         .columns
         .iter()
         .zip(slots)
-        .filter(|(column, _)| !column.pinned)
+        .filter(|(column, _)| !column.pinned && !column.fullscreen)
         .collect::<Vec<_>>();
     let &(first, &(first_x, _)) = columns.first()?;
     let &(last, &(last_x, last_width)) = columns.last()?;
@@ -258,7 +266,8 @@ fn strip_x_to_slot(row: &MinimapRow, slots: &[(f64, f64)], x: i32) -> Option<f64
 
 /// Where the marker sits, in the same points as [`MinimapGeometry`]: around
 /// the focused column, or with the layouts style around the part of the
-/// strip on screen; nowhere without either.
+/// strip on screen, or the fullscreen window in front; nowhere without
+/// either.
 pub(crate) fn marker_rect(
     snapshot: &MinimapSnapshot,
     geometry: &MinimapGeometry,
@@ -269,7 +278,16 @@ pub(crate) fn marker_rect(
         .zip(&geometry.rows)
         .find(|(row, _)| row.active)
         .and_then(|(row, (bottom, slots))| {
-            let (left, right) = if snapshot.layouts {
+            let in_front = row
+                .columns
+                .iter()
+                .zip(slots)
+                .find(|(column, _)| column.fullscreen && column.focused);
+            let (left, right) = if let Some((_, &(x, width))) = in_front
+                && snapshot.layouts
+            {
+                (x + TILE_INSET, x + width - TILE_INSET)
+            } else if snapshot.layouts {
                 let pinned = row
                     .columns
                     .iter()
@@ -292,10 +310,13 @@ pub(crate) fn marker_rect(
 }
 
 /// Whether most of `column` is inside the visible range `viewport`. A pinned
-/// window always is.
+/// window always is; a fullscreen one only while it is in front.
 pub(crate) fn column_on_screen(column: &MinimapColumn, viewport: (i32, i32)) -> bool {
     if column.pinned {
         return true;
+    }
+    if column.fullscreen {
+        return column.focused;
     }
     let (view_min, view_max) = viewport;
     let overlap = (column.x + column.width).min(view_max) - column.x.max(view_min);
@@ -543,6 +564,7 @@ type MinimapStrips<'w, 's> = Query<
         Option<&'static RepositionMarker>,
         &'static ChildOf,
         Has<ActiveWorkspaceMarker>,
+        Option<&'static NativeFullscreenMarker>,
     ),
 >;
 
@@ -558,7 +580,6 @@ pub(crate) fn update_minimap(
     clock: Res<Time>,
     mut state: ResMut<MinimapState>,
     manager: Option<NonSendMut<MinimapManager>>,
-    catalog: crate::ecs::numbering::WorkspaceCatalog,
 ) {
     // Only touch the state mutably while counting down: a mutable borrow
     // marks it changed, which would keep `minimap_active` true for good.
@@ -581,7 +602,6 @@ pub(crate) fn update_minimap(
                 &windows,
                 focused.iter().next(),
                 &config,
-                &catalog,
                 state.shows_every_workspace(),
             )
         })
@@ -618,41 +638,30 @@ fn minimap_snapshot(
     windows: &Query<(&Window, &Bounds)>,
     focused: Option<Entity>,
     config: &Config,
-    catalog: &crate::ecs::numbering::WorkspaceCatalog,
     workspaces: bool,
 ) -> Option<(MinimapSnapshot, MinimapGeometry, NSPoint)> {
-    let (_, _, _, _, child_of, _) = strips.iter().find(|strip| strip.5)?;
-    let (display, dock) = displays.get(child_of.parent()).ok()?;
+    let (_, _, _, _, child_of, _, _) = strips.iter().find(|strip| strip.5)?;
+    let display_entity = child_of.parent();
+    let (display, dock) = displays.get(display_entity).ok()?;
     let viewport = display.actual_display_bounds(dock, config);
-    // Row numbers match this display’s numbered shortcuts.
-    let numbered = catalog.on_display(child_of.parent());
-    let number_of = |entity| {
-        numbered
-            .iter()
-            .position(|workspace| workspace.strip == entity)
-            .and_then(|number| u32::try_from(number).ok())
-    };
-    let mut rows = strips
+    let display_strips = strips
         .iter()
-        .filter_map(
-            |(entity, strip, Position(position), reposition, _, active)| {
-                if !active && !workspaces {
-                    return None;
-                }
-                let number = number_of(entity)?;
+        .filter(|strip| strip.4.parent() == display_entity)
+        .map(
+            |(entity, strip, Position(position), reposition, _, active, fullscreen)| {
                 let strip_x = reposition.map_or(position.x, |target| target.0.x);
-                Some(MinimapRow {
-                    virtual_index: number,
+                StripView {
+                    entity,
+                    space: strip.id(),
+                    virtual_index: strip.virtual_index,
                     active,
+                    home: fullscreen.map(|marker| marker.layout_strip),
                     columns: row_columns(strip, strip_x, viewport, windows, focused),
-                })
+                }
             },
         )
-        // Workspaces without windows are left out; the current one stays,
-        // so it is clear where the switch landed.
-        .filter(|row| row.active || !row.columns.is_empty())
-        .collect::<Vec<_>>();
-    rows.sort_by_key(|row| row.virtual_index);
+        .collect();
+    let rows = assemble_rows(display_strips, workspaces);
     if rows.iter().all(|row| row.columns.is_empty()) {
         return None;
     }
@@ -669,6 +678,104 @@ fn minimap_snapshot(
     );
     let geometry = minimap_geometry(&snapshot, f64::from(edge.width()) * MAX_WIDTH_RATIO);
     Some((snapshot, geometry, bottom_center))
+}
+
+/// One strip of the display in front, as [`assemble_rows`] reads it.
+pub(crate) struct StripView {
+    pub entity: Entity,
+    /// The native Space it is on.
+    pub space: WorkspaceId,
+    pub virtual_index: u32,
+    pub active: bool,
+    /// For a native fullscreen window's strip, the strip it came from.
+    pub home: Option<Entity>,
+    pub columns: Vec<MinimapColumn>,
+}
+
+/// The minimap's rows: the workspaces on the Space of the strip in front, or
+/// with `workspaces` only that one, numbered as the workspace shortcuts
+/// number them. A fullscreen window lives on a Space of its own, so it is
+/// shown at the end of the strip it came from, where moving right reaches
+/// it; while it is in front, that strip's row is the current one.
+pub(crate) fn assemble_rows(mut strips: Vec<StripView>, workspaces: bool) -> Vec<MinimapRow> {
+    let Some(front) = strips.iter().find(|strip| strip.active) else {
+        return Vec::new();
+    };
+    let current = front
+        .home
+        .filter(|home| strips.iter().any(|strip| strip.entity == *home))
+        .unwrap_or(front.entity);
+    let away = current != front.entity;
+    let Some(space) = strips
+        .iter()
+        .find(|strip| strip.entity == current)
+        .map(|strip| strip.space)
+    else {
+        return Vec::new();
+    };
+
+    // A fullscreen window whose strip is gone keeps a row of its own.
+    let present = strips.iter().map(|strip| strip.entity).collect::<Vec<_>>();
+    let mut fullscreen: Vec<(Entity, Vec<MinimapColumn>)> = Vec::new();
+    for strip in &mut strips {
+        if let Some(home) = strip.home
+            && home != strip.entity
+            && present.contains(&home)
+        {
+            fullscreen.push((home, std::mem::take(&mut strip.columns)));
+        }
+    }
+
+    let mut numbered = strips
+        .into_iter()
+        .filter(|strip| {
+            strip.space == space
+                && (strip.entity == current
+                    || strip.home.is_none_or(|home| !present.contains(&home)))
+        })
+        .collect::<Vec<_>>();
+    numbered.sort_by_key(|strip| strip.virtual_index);
+
+    numbered
+        .into_iter()
+        .enumerate()
+        .filter_map(|(number, mut strip)| {
+            let active = strip.entity == current;
+            if !active && !workspaces {
+                return None;
+            }
+            // Past the right end of the strip, a screen's width each.
+            let mut end = strip
+                .columns
+                .iter()
+                .filter(|column| !column.pinned)
+                .map(|column| column.x + column.width)
+                .max()
+                .unwrap_or(0);
+            for column in fullscreen
+                .iter()
+                .filter(|(home, _)| *home == strip.entity)
+                .flat_map(|(_, columns)| columns)
+            {
+                strip.columns.push(MinimapColumn {
+                    x: end,
+                    pinned: false,
+                    fullscreen: true,
+                    ..column.clone()
+                });
+                end += column.width;
+            }
+            Some(MinimapRow {
+                virtual_index: u32::try_from(number).ok()?,
+                active,
+                away: active && away,
+                columns: strip.columns,
+            })
+        })
+        // Workspaces without windows are left out; the current one stays,
+        // so it is clear where the switch landed.
+        .filter(|row| row.active || !row.columns.is_empty())
+        .collect()
 }
 
 /// The columns of `strip`, offset to `strip_x`, with the pinned window at the
@@ -699,6 +806,7 @@ fn row_columns(
                 width: column.width(&frame)?,
                 focused: focused.is_some_and(|entity| column.window_iter().any(|e| e == entity)),
                 pinned: false,
+                fullscreen: false,
             })
         })
         .collect::<Vec<_>>();
@@ -712,6 +820,7 @@ fn row_columns(
             width: size.x,
             focused: focused == Some(pin.entity),
             pinned: true,
+            fullscreen: false,
         };
         columns.insert(0, pinned);
     }
@@ -737,8 +846,19 @@ struct Tile {
     icon: Option<Retained<NSImage>>,
     focused: bool,
     dimmed: bool,
-    pinned: bool,
+    kind: TileKind,
     click: TileClick,
+}
+
+/// What a tile stands for, which decides how it is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TileKind {
+    /// A column of the strip.
+    Column,
+    /// The window pinned to an edge, drawn over the marker in orange.
+    Pinned,
+    /// A window in native fullscreen, badged.
+    Fullscreen,
 }
 
 /// A workspace's row: its number, at the left.
@@ -1018,7 +1138,11 @@ fn draw_cards(frame: &PanelFrame, offset: &dyn Fn(NSRect) -> NSRect, radius: f64
     {
         clip_out(offset(marker), CARD_RADIUS);
     }
-    for tile in frame.tiles.iter().filter(|tile| !tile.pinned) {
+    for tile in frame
+        .tiles
+        .iter()
+        .filter(|tile| tile.kind != TileKind::Pinned)
+    {
         draw_card(
             card_rect(offset(tile.rect), frame.layouts),
             radius,
@@ -1060,7 +1184,11 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
         );
     }
 
-    for tile in frame.tiles.iter().filter(|tile| tile.pinned) {
+    for tile in frame
+        .tiles
+        .iter()
+        .filter(|tile| tile.kind == TileKind::Pinned)
+    {
         let rect = card_rect(offset(tile.rect), frame.layouts);
         draw_card(
             rect,
@@ -1075,6 +1203,16 @@ fn draw_contents(frame: &PanelFrame, hairline: f64) {
             if tile.focused { FOCUS_LINE } else { 1.5 },
         );
         draw_pin_lock(rect);
+    }
+
+    for tile in frame
+        .tiles
+        .iter()
+        .filter(|tile| tile.kind == TileKind::Fullscreen)
+    {
+        let rect = card_rect(offset(tile.rect), frame.layouts);
+        let alpha = if tile.dimmed { 0.6 } else { 1.0 };
+        draw_corner_symbol(rect, FULLSCREEN_SYMBOL, hex(HUD_GREEN, alpha));
     }
 
     for row in &frame.rows {
@@ -1145,18 +1283,26 @@ fn row_label(virtual_index: u32, active: bool) -> Retained<NSAttributedString> {
     )
 }
 
+/// The badge on a native fullscreen window's card.
+const FULLSCREEN_SYMBOL: &str = "arrow.up.left.and.arrow.down.right";
+
 /// Draws a small orange lock in the top-right corner of `card`, marking the
 /// pinned window.
 fn draw_pin_lock(card: NSRect) {
+    draw_corner_symbol(card, "lock.fill", srgb(PIN_RED, PIN_GREEN, PIN_BLUE, 1.0));
+}
+
+/// Draws SF Symbol `name` small, in `color`, in the top-right corner of
+/// `card`.
+fn draw_corner_symbol(card: NSRect, name: &str, color: Retained<NSColor>) {
     let Some(symbol) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str("lock.fill"),
+        &NSString::from_str(name),
         None,
     ) else {
         return;
     };
-    let orange = srgb(PIN_RED, PIN_GREEN, PIN_BLUE, 1.0);
     let colored = NSImageSymbolConfiguration::configurationWithPaletteColors(
-        &NSArray::from_retained_slice(&[orange]),
+        &NSArray::from_retained_slice(&[color]),
     );
     let Some(lock) = symbol.imageWithSymbolConfiguration(&colored) else {
         return;
@@ -1370,7 +1516,7 @@ impl MinimapManager {
         for (row, (bottom, slots)) in snapshot.rows.iter().zip(&geometry.rows) {
             let mut next_column = 0;
             for (column, &(x, width)) in row.columns.iter().zip(slots) {
-                let click = if column.pinned {
+                let click = if column.pinned || column.fullscreen {
                     TileClick::Nothing
                 } else if row.active {
                     next_column += 1;
@@ -1382,8 +1528,16 @@ impl MinimapManager {
                     rect: NSRect::new(NSPoint::new(x, *bottom), NSSize::new(width, ROW_HEIGHT)),
                     icon: column.pid.and_then(|pid| self.icon(pid)),
                     focused: column.focused && row.active,
-                    dimmed: !row.active || !column_on_screen(column, snapshot.viewport),
-                    pinned: column.pinned,
+                    dimmed: !row.active
+                        || (row.away && !column.fullscreen)
+                        || !column_on_screen(column, snapshot.viewport),
+                    kind: if column.pinned {
+                        TileKind::Pinned
+                    } else if column.fullscreen {
+                        TileKind::Fullscreen
+                    } else {
+                        TileKind::Column
+                    },
                     click,
                 });
             }
@@ -1590,9 +1744,10 @@ pub(crate) fn make_panel(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSPan
 mod tests {
     use super::{
         LABEL_WIDTH, MARKER_INSET, MinimapColumn, MinimapRow, MinimapSnapshot, ROW_HEIGHT,
-        SCREEN_WIDTH, SLOT_INSET, SLOT_WIDTH, TRAILING_PADDING, column_on_screen, marker_rect,
-        minimap_geometry,
+        SCREEN_WIDTH, SLOT_INSET, SLOT_WIDTH, StripView, TILE_INSET, TRAILING_PADDING,
+        assemble_rows, column_on_screen, marker_rect, minimap_geometry,
     };
+    use bevy::ecs::entity::Entity;
 
     fn column(x: i32, width: i32) -> MinimapColumn {
         MinimapColumn {
@@ -1601,6 +1756,7 @@ mod tests {
             width,
             focused: false,
             pinned: false,
+            fullscreen: false,
         }
     }
 
@@ -1608,6 +1764,7 @@ mod tests {
         MinimapRow {
             virtual_index,
             active,
+            away: false,
             columns,
         }
     }
@@ -1788,5 +1945,109 @@ mod tests {
         let mut pinned = column(-5000, 500);
         pinned.pinned = true;
         assert!(column_on_screen(&pinned, (0, 1000)));
+    }
+
+    const SPACE: u64 = 2;
+    const FULLSCREEN_SPACE: u64 = 9;
+
+    fn strip(id: u32, virtual_index: u32, columns: Vec<MinimapColumn>) -> StripView {
+        StripView {
+            entity: Entity::from_raw_u32(id).expect("an entity"),
+            space: SPACE,
+            virtual_index,
+            active: false,
+            home: None,
+            columns,
+        }
+    }
+
+    /// Strip `id`'s window gone native fullscreen, on a Space of its own.
+    fn fullscreen_of(home: u32, focused: bool) -> StripView {
+        let mut window = column(0, 1000);
+        window.focused = focused;
+        StripView {
+            entity: Entity::from_raw_u32(100 + home).expect("an entity"),
+            space: FULLSCREEN_SPACE + u64::from(home),
+            virtual_index: 0,
+            active: focused,
+            home: Entity::from_raw_u32(home),
+            columns: vec![window],
+        }
+    }
+
+    /// A row as its number, whether it is current and away, and each
+    /// column's x and whether it is fullscreen.
+    type Shape = (u32, bool, bool, Vec<(i32, bool)>);
+
+    fn shape(rows: &[MinimapRow]) -> Vec<Shape> {
+        rows.iter()
+            .map(|row| {
+                let columns = row
+                    .columns
+                    .iter()
+                    .map(|column| (column.x, column.fullscreen))
+                    .collect();
+                (row.virtual_index, row.active, row.away, columns)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_fullscreen_window_shows_past_the_end_of_its_strip() {
+        let mut home = strip(1, 0, vec![column(0, 600), column(600, 400)]);
+        home.active = true;
+        let other = strip(2, 1, vec![column(0, 500)]);
+        let strips = vec![home, other, fullscreen_of(1, false)];
+
+        let rows = assemble_rows(strips, true);
+
+        assert_eq!(
+            shape(&rows),
+            vec![
+                (0, true, false, vec![(0, false), (600, false), (1000, true)]),
+                (1, false, false, vec![(0, false)]),
+            ],
+            "after the last column, and no row of its own"
+        );
+    }
+
+    #[test]
+    fn with_a_fullscreen_window_in_front_its_strip_is_the_current_row() {
+        let home = strip(1, 3, vec![column(0, 1000)]);
+        let first = strip(2, 0, vec![column(0, 500)]);
+        let strips = vec![home, first, fullscreen_of(1, true)];
+
+        let rows = assemble_rows(strips, false);
+
+        assert_eq!(
+            shape(&rows),
+            vec![(1, true, true, vec![(0, false), (1000, true)])],
+            "numbered among its own Space's workspaces"
+        );
+        assert!(rows[0].columns[1].focused);
+    }
+
+    #[test]
+    fn a_fullscreen_window_whose_strip_is_gone_keeps_a_row() {
+        let rows = assemble_rows(vec![fullscreen_of(1, true)], false);
+
+        assert_eq!(shape(&rows), vec![(0, true, false, vec![(0, false)])]);
+    }
+
+    #[test]
+    fn a_fullscreen_card_is_on_screen_and_marked_only_in_front() {
+        let mut window = column(1000, 1000);
+        window.fullscreen = true;
+        assert!(!column_on_screen(&window, (0, 1000)));
+        assert!(!column_on_screen(&window, (1000, 2000)), "not by position");
+        window.focused = true;
+        assert!(column_on_screen(&window, (0, 1000)));
+
+        let mut snapshot = snapshot(vec![row(0, true, vec![column(0, 1000), window])]);
+        snapshot.layouts = true;
+        let geometry = minimap_geometry(&snapshot, 10_000.0);
+        let marker = marker_rect(&snapshot, &geometry).expect("a marker");
+        let (slot_x, _) = geometry.rows[0].1[1];
+        assert!(close(marker.origin.x, slot_x + TILE_INSET));
     }
 }
