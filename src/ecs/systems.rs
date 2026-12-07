@@ -20,8 +20,9 @@ use std::time::{Duration, Instant};
 use tracing::{Level, debug, error, info, instrument, trace, warn};
 
 use super::{
-    ActiveDisplayMarker, BProcess, ExistingMarker, FreshMarker, RepositionMarker, ResizeMarker,
-    RetryFrontSwitch, SpawnWindowTrigger, Timeout, VerifyWindowPosition,
+    APP_WINDOWS_TIMEOUT, ActiveDisplayMarker, BProcess, ExistingMarker, FreshMarker,
+    PROCESS_READY_TIMEOUT, Rechecking, RepositionMarker, ResizeMarker, RetryFrontSwitch,
+    SpawnWindowTrigger, Timeout, VerifyWindowPosition,
 };
 
 use crate::config::{Config, decorations::BorderRadiusOption};
@@ -50,6 +51,34 @@ type TimedOutSpawns<'w, 's> = Populated<
     's,
     (Entity, Has<FreshMarker>, &'static Timeout),
     Or<(With<BProcess>, With<Application>)>,
+>;
+
+/// Processes being polled for readiness: whether each already has its
+/// application, and whether it is a [`Rechecking`] of one blink may have lost.
+type FreshProcesses<'w, 's> = Populated<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut BProcess,
+        Has<Children>,
+        Has<Rechecking>,
+    ),
+    With<FreshMarker>,
+>;
+
+/// Applications being polled for windows: whether each has any yet, and
+/// whether it is a [`Rechecking`] of one blink may have lost windows of.
+type FreshApplications<'w, 's> = Populated<
+    'w,
+    's,
+    (
+        &'static mut Application,
+        Entity,
+        Has<Children>,
+        Has<Rechecking>,
+    ),
+    With<FreshMarker>,
 >;
 
 /// Windows as [`window_moved_update_frame`] sees them: the element to re-read,
@@ -364,25 +393,47 @@ pub(crate) fn finish_setup(
 
 /// Handles the event when a new application is launched. It creates a `Process` and `Application` object,
 /// observes the application for events, and adds its windows to the manager.
+/// What a process gets while blink polls it for readiness: see
+/// [`add_launched_process`].
+pub(super) fn poll_process(name: &str, commands: &mut Commands) -> (FreshMarker, Timeout) {
+    let message = format!(
+        "Process '{name}' did not become ready in {}s.",
+        PROCESS_READY_TIMEOUT.as_secs()
+    );
+    (
+        FreshMarker,
+        Timeout::for_fresh(PROCESS_READY_TIMEOUT, message, commands),
+    )
+}
+
+/// What an application gets while blink polls it for windows: see
+/// [`add_launched_application`].
+fn poll_application(name: &str, commands: &mut Commands) -> (FreshMarker, Timeout) {
+    let message = format!(
+        "'{name}' showed no new windows in {}s.",
+        APP_WINDOWS_TIMEOUT.as_secs()
+    );
+    (
+        FreshMarker,
+        Timeout::for_fresh(APP_WINDOWS_TIMEOUT, message, commands),
+    )
+}
+
 /// This system processes `BProcess` entities marked with `FreshMarker`.
-/// If the process is not yet ready, it continues observing it. If ready, it attempts to create and observe an `Application`.
-/// A `Timeout` is added to the application if it takes too long to become observable.
+/// If the process is not yet ready, it continues observing it. If ready, it creates and observes
+/// an `Application`, which is then polled for its windows by [`add_launched_application`].
 ///
-/// # Arguments
-///
-/// * `window_manager` - The `WindowManager` resource for creating new application instances.
-/// * `process_query` - A `Populated` query for `(Entity, &mut BProcess, Has<Children>)` with `With<FreshMarker>`.
-/// * `commands` - Bevy commands to spawn entities and manage components.
+/// A process that is not ready in [`PROCESS_READY_TIMEOUT`] is kept, not dropped: its
+/// `finishedLaunching` / `activationPolicy` observers announce it again when it gets there.
 pub(super) fn add_launched_process(
     window_manager: Res<WindowManager>,
-    fresh_processes: Populated<(Entity, &mut BProcess, Has<Children>), With<FreshMarker>>,
+    fresh_processes: FreshProcesses,
     config: Res<Config>,
     mut commands: Commands,
 ) {
-    const APP_OBSERVABLE_TIMEOUT: Duration = Duration::from_secs(10);
     let mut already_seen = HashSet::new();
 
-    for (entity, mut process, children) in fresh_processes {
+    for (entity, mut process, children, rechecking) in fresh_processes {
         let process = &mut *process.0;
 
         if !already_seen.insert(process.psn()) {
@@ -404,7 +455,7 @@ pub(super) fn add_launched_process(
         if children {
             // Process already has an attached Application, so finish.
             if let Ok(mut entity_commands) = commands.get_entity(entity) {
-                entity_commands.try_remove::<FreshMarker>();
+                entity_commands.try_remove::<(FreshMarker, Rechecking)>();
             }
             continue;
         }
@@ -415,15 +466,15 @@ pub(super) fn add_launched_process(
         };
 
         if app.observe().is_ok_and(|good| good) {
-            let timeout = Timeout::new(
-                APP_OBSERVABLE_TIMEOUT,
-                Some(format!(
-                    "{app} did not become observable in {}s.",
-                    APP_OBSERVABLE_TIMEOUT.as_secs()
-                )),
-                &mut commands,
-            );
-            commands.spawn((app, FreshMarker, timeout, ChildOf(entity)));
+            let polling = poll_application(process.name(), &mut commands);
+            let mut app_commands = commands.spawn((app, polling, ChildOf(entity)));
+            if rechecking {
+                warn!(
+                    "'{}' was running without blink managing it: picking it up now.",
+                    process.name()
+                );
+                app_commands.insert(Rechecking);
+            }
         } else {
             debug!("failed to register some observers {}", process.name());
         }
@@ -432,38 +483,61 @@ pub(super) fn add_launched_process(
 
 /// Adds windows for a newly launched application.
 /// This system processes `Application` entities marked with `FreshMarker`.
-/// It queries the application's window list, filters out already existing windows, and triggers `SpawnWindowTrigger` events for new windows.
-/// The `FreshMarker` is removed from the application entity after processing.
+/// It queries the application's window list, filters out already existing windows, and triggers
+/// `SpawnWindowTrigger` events for new windows. The `FreshMarker` is removed once it found some,
+/// or when its [`Timeout`] runs out; the application stays either way.
 ///
-/// # Arguments
-///
-/// * `app_query` - A `Populated` query for `(&mut Application, Entity)` with `With<FreshMarker>`.
-/// * `windows` - A query for all `Window` components, used to check for existing windows.
-/// * `commands` - Bevy commands to spawn entities and manage components.
+/// An application being [`Rechecking`]ed is one blink may have lost windows of: only windows on
+/// screen are taken (a closed one can linger in an app's list for a moment), and it is reported.
 pub(super) fn add_launched_application(
-    app_query: Populated<(&mut Application, Entity, Has<Children>), With<FreshMarker>>,
+    app_query: FreshApplications,
     windows: Windows,
+    window_manager: Res<WindowManager>,
     config: Res<Config>,
     mut commands: Commands,
 ) {
     // TODO: maybe refactor this with add_existing_application_windows()
     let find_window = |window_id| windows.find(window_id);
 
-    for (app, entity, has_children) in app_query {
+    for (app, entity, has_children, rechecking) in app_query {
+        if rechecking
+            && app
+                .ax_window_ids()
+                .into_iter()
+                .all(|window_id| find_window(window_id).is_some())
+        {
+            // The cheap list says there is nothing new: skip building windows.
+            continue;
+        }
+
         let mut create_windows = app.window_list(&config);
         // Retain the non-existing windows, so they can be created.
-        create_windows.retain(|window| find_window(window.id()).is_none());
+        create_windows.retain(|window| {
+            find_window(window.id()).is_none()
+                && !(rechecking && window_manager.window_is_unordered(window.id()))
+        });
 
         if !create_windows.is_empty() {
             if let Ok(mut entity_commands) = commands.get_entity(entity) {
-                entity_commands.try_remove::<FreshMarker>();
+                entity_commands.try_remove::<(FreshMarker, Rechecking)>();
             }
-            debug!(
-                "spawn! (polling path found {} new windows for {entity})",
-                create_windows.len(),
-            );
+            if rechecking {
+                let ids = create_windows
+                    .iter()
+                    .map(|window| window.id())
+                    .collect::<Vec<_>>();
+                warn!(
+                    "{} has windows blink was not managing, picking them up: {ids:?}",
+                    *app
+                );
+            } else {
+                debug!(
+                    "spawn! (polling path found {} new windows for {entity})",
+                    create_windows.len(),
+                );
+            }
             commands.trigger(SpawnWindowTrigger(create_windows));
-        } else if has_children {
+        } else if has_children && !rechecking {
             // Windows were already created via AXCreated notification path.
             // Remove FreshMarker so the Timeout gets cleaned up.
             debug!("removing FreshMarker from {entity}: windows already created via AXCreated");
@@ -471,6 +545,50 @@ pub(super) fn add_launched_application(
                 entity_commands.try_remove::<FreshMarker>();
             }
         }
+    }
+}
+
+/// Looks again at every app after the system wakes: an app that relaunched
+/// itself while the machine went to sleep (a browser installing an update) can
+/// miss its polling window and never be managed. Apps and processes already
+/// being polled are left alone.
+pub(super) fn recheck_after_wake(
+    mut messages: MessageReader<Event>,
+    processes: Query<(Entity, &BProcess, Has<Children>), Without<FreshMarker>>,
+    applications: Query<(Entity, &Application), Without<FreshMarker>>,
+    mut commands: Commands,
+) {
+    if !messages
+        .read()
+        .any(|event| matches!(event, Event::SystemWoke { .. }))
+    {
+        return;
+    }
+    debug!("system woke: rechecking apps for windows blink is not managing");
+    for (entity, BProcess(process), has_app) in processes {
+        if !has_app {
+            recheck_process(entity, process.name(), &mut commands);
+        }
+    }
+    for (entity, app) in applications {
+        recheck_application(entity, app.name(), &mut commands);
+    }
+}
+
+/// Polls a process again as if it had just launched, reporting it if it turns
+/// out to be an app blink should have been managing.
+pub(super) fn recheck_process(entity: Entity, name: &str, commands: &mut Commands) {
+    let polling = poll_process(name, commands);
+    if let Ok(mut entity_commands) = commands.get_entity(entity) {
+        entity_commands.try_insert((polling, Rechecking));
+    }
+}
+
+/// Polls an application for windows again, reporting any blink was not managing.
+pub(super) fn recheck_application(entity: Entity, name: &str, commands: &mut Commands) {
+    let polling = poll_application(name, commands);
+    if let Ok(mut entity_commands) = commands.get_entity(entity) {
+        entity_commands.try_insert((polling, Rechecking));
     }
 }
 

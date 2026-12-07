@@ -840,6 +840,10 @@ impl MockState {
         let mut wm = MockWindowManagerApi::new();
 
         let s = self.clone();
+        wm.expect_new_application()
+            .returning(move |process| Ok(s.create_application(process.pid())));
+
+        let s = self.clone();
         wm.expect_window_is_unordered().returning(move |window_id| {
             let inner = s.inner.force_read();
             inner.unordered_windows.contains(&window_id) || !inner.windows.contains_key(&window_id)

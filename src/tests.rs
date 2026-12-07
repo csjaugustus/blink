@@ -13,6 +13,7 @@ mod mouse_focus;
 mod parking;
 mod pinning;
 mod point_mode;
+mod recovery;
 mod replacement;
 mod session_restore;
 mod state;

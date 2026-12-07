@@ -271,6 +271,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
         (
             systems::add_launched_process.run_if(on_timer(APP_OBSERVABILITY_CHECK_FREQ)),
             systems::add_launched_application.run_if(on_timer(APP_OBSERVABILITY_CHECK_FREQ)),
+            systems::recheck_after_wake.run_if(on_message::<Event>),
             (
                 systems::add_existing_process,
                 systems::add_existing_application,
@@ -445,6 +446,22 @@ pub struct ActiveDisplayMarker;
 /// Marker component signifying a freshly created process, application, or window.
 #[derive(Component)]
 pub struct FreshMarker;
+
+/// How long a launched process gets to finish launching and become a regular
+/// app before blink stops polling it. The process is kept either way: a late
+/// `finishedLaunching` or `activationPolicy` change starts the polling again.
+pub const PROCESS_READY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a freshly observed application is polled for its windows. Windows
+/// it opens later still arrive through its `AXCreated` notification.
+pub const APP_WINDOWS_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Rides along with [`FreshMarker`] on a process or application blink is
+/// looking at again because it may have lost track of it: the app came to the
+/// front with a window blink does not know, or the system woke from sleep.
+/// Anything found this way was missed, so it is reported.
+#[derive(Component)]
+pub struct Rechecking;
 
 /// Marker component used to gather existing processes and windows during initialization.
 #[derive(Component)]
@@ -637,6 +654,19 @@ impl Timeout {
             on_expire: Some(|entity_commands| {
                 entity_commands.try_remove::<(Self, C)>();
             }),
+        }
+    }
+
+    /// Creates a timeout for a process or application still being polled
+    /// ([`FreshMarker`]): when it runs out the polling stops, but the entity,
+    /// and the OS observers it holds, stay. Despawning it instead would lose
+    /// the app for good, since nothing announces it again.
+    pub fn for_fresh(duration: Duration, message: String, commands: &mut Commands) -> Self {
+        Self {
+            on_expire: Some(|entity_commands| {
+                entity_commands.try_remove::<(Self, FreshMarker, Rechecking)>();
+            }),
+            ..Self::new(duration, Some(message), commands)
         }
     }
 

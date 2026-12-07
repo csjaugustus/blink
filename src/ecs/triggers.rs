@@ -27,6 +27,7 @@ use crate::ecs::focus::FocusHistory;
 use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::params::{ActiveDisplay, GlobalState, WindowCtx, Windows};
 use crate::ecs::state::BlinkState;
+use crate::ecs::systems::{poll_process, recheck_application, recheck_process};
 use crate::ecs::workspace::RestoreFocusMarker;
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, DockPosition, Initializing, LayoutPosition,
@@ -112,8 +113,9 @@ pub(crate) fn apply_config_side_effects(
 /// * `commands` - Bevy commands to trigger events and manage components.
 pub(super) fn front_switched_trigger(
     mut messages: MessageReader<Event>,
-    processes: Query<(&BProcess, &Children)>,
-    applications: Query<&Application>,
+    processes: Query<(&BProcess, Entity, Option<&Children>, Has<FreshMarker>)>,
+    applications: Query<(&Application, Has<FreshMarker>)>,
+    windows: Windows,
     window_manager: Res<WindowManager>,
     mut config: GlobalState,
     mut commands: Commands,
@@ -124,13 +126,22 @@ pub(super) fn front_switched_trigger(
             continue;
         };
 
-        let Some((BProcess(process), children)) =
+        let Some((BProcess(process), process_entity, children, process_fresh)) =
             processes.iter().find(|process| &process.0.psn() == psn)
         else {
             debug!("Unable to find process with PSN {psn:?}");
             continue;
         };
 
+        let Some(children) = children else {
+            // An app in front with no application behind it: blink stopped
+            // polling it before it was ready. Look at it again.
+            if !process_fresh {
+                debug!("'{}' came to the front unmanaged.", process.name());
+                recheck_process(process_entity, process.name(), &mut commands);
+            }
+            continue;
+        };
         if children.len() > 1 {
             warn!("Multiple apps registered to process '{}'.", process.name());
         }
@@ -138,7 +149,7 @@ pub(super) fn front_switched_trigger(
             error!("No application for process '{}'.", process.name());
             continue;
         };
-        let Some(app) = applications.get(app_entity).ok() else {
+        let Ok((app, app_fresh)) = applications.get(app_entity) else {
             error!("No application for process '{}'.", process.name());
             continue;
         };
@@ -148,6 +159,12 @@ pub(super) fn front_switched_trigger(
         if let Ok(focused_id) = app.focused_window_id().inspect_err(|err| {
             warn!("can not get current focus: {err}");
         }) {
+            if windows.find(focused_id).is_none() && !app_fresh {
+                // Focus went to a window blink does not know: it may have
+                // missed it, so look at the app's windows again.
+                debug!("{app} focused unknown window {focused_id}, rechecking its windows.");
+                recheck_application(app_entity, app.name(), &mut commands);
+            }
             if let Some(point) = window_manager.cursor_position()
                 && window_manager
                     .find_window_at_point(&point)
@@ -486,37 +503,41 @@ pub(super) fn mission_control_trigger(
 /// * `commands` - Bevy commands to spawn or despawn entities.
 pub(super) fn application_event_trigger(
     mut messages: MessageReader<Event>,
-    processes: Query<(&BProcess, Entity)>,
+    processes: Query<(&BProcess, Entity, Has<Children>, Has<FreshMarker>)>,
     mut commands: Commands,
 ) {
-    const PROCESS_READY_TIMEOUT_SEC: u64 = 5;
     let find_process = |psn| {
         processes
             .iter()
-            .find(|(BProcess(process), _)| process.psn() == psn)
+            .find(|(BProcess(process), ..)| process.psn() == psn)
     };
 
     for event in messages.read() {
         match event {
-            Event::ApplicationLaunched { psn, observer } if find_process(*psn).is_none() => {
-                let process: BProcess = Process::new(psn, observer.clone()).into();
-                if process.pid() == 0 {
-                    debug!("Skipping process with PID 0 (likely kernel_task).");
-                    continue;
+            Event::ApplicationLaunched { psn, observer } => match find_process(*psn) {
+                None => {
+                    let process: BProcess = Process::new(psn, observer.clone()).into();
+                    if process.pid() == 0 {
+                        debug!("Skipping process with PID 0 (likely kernel_task).");
+                        continue;
+                    }
+                    let polling = poll_process(process.name(), &mut commands);
+                    commands.spawn((polling, process));
                 }
-                let timeout = Timeout::new(
-                    Duration::from_secs(PROCESS_READY_TIMEOUT_SEC),
-                    Some(format!(
-                        "Process '{}' did not become ready in {PROCESS_READY_TIMEOUT_SEC}s.",
-                        process.name()
-                    )),
-                    &mut commands,
-                );
-                commands.spawn((FreshMarker, timeout, process));
-            }
+                // A process that outlasted its first look and has now finished
+                // launching, or turned into a regular app: look again.
+                Some((BProcess(process), entity, false, false)) => {
+                    debug!("'{}' is launched again, polling it.", process.name());
+                    let polling = poll_process(process.name(), &mut commands);
+                    if let Ok(mut entity_commands) = commands.get_entity(entity) {
+                        entity_commands.try_insert(polling);
+                    }
+                }
+                Some(_) => (),
+            },
 
             Event::ApplicationTerminated { psn } => {
-                if let Some((BProcess(process), entity)) = find_process(*psn) {
+                if let Some((BProcess(process), entity, ..)) = find_process(*psn) {
                     forget_enhanced_ui_state(process.pid());
                     if let Ok(mut entity_commands) = commands.get_entity(entity) {
                         entity_commands.try_despawn();
