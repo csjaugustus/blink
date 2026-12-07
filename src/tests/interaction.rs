@@ -318,6 +318,95 @@ fn fullscreen_command_lets_the_app_animate() {
         ]);
 }
 
+/// Coming out of fullscreen the app animates again, now on the fullscreen
+/// Space. blink lets that be too, and puts the window back in its strip at
+/// the size it had there, wherever the animation happened to end.
+#[test]
+fn fullscreen_command_out_restores_the_window_size() {
+    const FULLSCREEN_SPACE: WorkspaceId = TEST_WORKSPACE_ID + 100;
+
+    fn window_state(world: &mut World, id: WinID) -> (IVec2, bool) {
+        let mut query = world.query::<(
+            &Window,
+            &crate::ecs::Bounds,
+            Has<crate::ecs::FullscreenTransition>,
+        )>();
+        query
+            .iter(world)
+            .find(|(window, ..)| window.id() == id)
+            .map(|(_, bounds, switching)| (bounds.0, switching))
+            .expect("the window")
+    }
+    let toggle = || Event::Command {
+        command: Command::Window(Operation::ToggleFullscreen),
+    };
+    let screen = IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT);
+    // Where the app's animation out happens to leave the window.
+    let midway = IRect::new(100, 50, 700, 600);
+
+    TestHarness::new()
+        .with_windows(2)
+        .on_iteration(0, |_world, state| state.focus_window(1))
+        .on_iteration(2, move |_world, state| {
+            state.update_window(1, |window| {
+                window.frame = screen;
+                window.workspace_id = FULLSCREEN_SPACE;
+            });
+            state.activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_SPACE, true);
+        })
+        .on_iteration(3, |world, state| {
+            let (size, switching) = window_state(world, 1);
+            assert_eq!(size.x, TEST_DISPLAY_WIDTH, "fullscreen");
+            assert!(!switching);
+            state.focus_window(1);
+        })
+        // Focused in fullscreen, it goes back out; the app animates on its
+        // Space.
+        .on_iteration(5, move |world, state| {
+            assert!(window_state(world, 1).1, "on its way out");
+            state.update_window(1, |window| window.frame = midway);
+        })
+        .on_iteration(7, |world, state| {
+            let (size, switching) = window_state(world, 1);
+            assert_eq!(size.x, TEST_DISPLAY_WIDTH, "the animation is let be");
+            assert!(switching);
+            state.update_window(1, |window| window.workspace_id = TEST_WORKSPACE_ID);
+            state.activate_workspace(TEST_DISPLAY_ID, TEST_WORKSPACE_ID, false);
+        })
+        .on_iteration(9, |world, state| {
+            let (size, switching) = window_state(world, 1);
+            assert!(!switching, "done, back in its strip");
+            assert_eq!(size.x, TEST_WINDOW_WIDTH, "at its old width");
+            assert_eq!(
+                state.create_window(1).frame().width(),
+                TEST_WINDOW_WIDTH,
+                "and the window is made that wide"
+            );
+        })
+        .run(vec![
+            Event::Command {
+                command: Command::PrintState,
+            },
+            Event::Command {
+                command: Command::PrintState,
+            },
+            toggle(),
+            Event::SpaceChanged,
+            Event::Command {
+                command: Command::PrintState,
+            },
+            toggle(),
+            Event::WindowResized { window_id: 1 },
+            Event::WindowMoved { window_id: 1 },
+            Event::SpaceDestroyed {
+                space_id: FULLSCREEN_SPACE,
+            },
+            Event::Command {
+                command: Command::PrintState,
+            },
+        ]);
+}
+
 #[test]
 fn frontmost_floating_window_is_focused_after_setup() {
     let mut params = WindowParams::new(".*", None);

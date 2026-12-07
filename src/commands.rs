@@ -2191,9 +2191,10 @@ pub fn toggle_fullscreen_handler(
     match window.fullscreenable() {
         Ok(true) => {
             let entering = !window.is_full_screen();
-            if entering && let Ok(mut entity_commands) = commands.get_entity(entity) {
+            if let Ok(mut entity_commands) = commands.get_entity(entity) {
                 entity_commands.try_insert(crate::ecs::FullscreenTransition {
                     since: time.elapsed(),
+                    entering,
                 });
             }
             window.set_full_screen(entering);

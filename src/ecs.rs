@@ -558,17 +558,22 @@ pub struct NativeFullscreenMarker {
     pub workspace_id: WorkspaceId,
     pub index: usize,
     pub order: u64,
+    /// The window's size in the strip, given back when it returns there:
+    /// its frame on the way out is the app's animation, not its size.
+    pub size: Option<bevy::math::IVec2>,
 }
 
-/// On a window blink is taking into native fullscreen, from `since` (elapsed
-/// time). Until it lands on its fullscreen Space, its moves and resizes are
-/// the app animating there, not a hand at its edges: following them shoved
-/// the strip about and fought the animation (IINA animates its own). Ends,
-/// taking the window's frame as it then is, once the window is in its
-/// fullscreen strip or after [`FULLSCREEN_TRANSITION_TIMEOUT`].
+/// On a window blink is taking into native fullscreen or out of it, from
+/// `since` (elapsed time). Until it arrives, its moves and resizes are the
+/// app animating, not a hand at its edges: following them shoved the strip
+/// about and fought the animation (IINA animates its own). Ends once the
+/// window is in its fullscreen strip (`entering`) or back in its own strip,
+/// or after [`FULLSCREEN_TRANSITION_TIMEOUT`]. Going in, the window's frame
+/// is then read; coming out it is laid out at its old size instead.
 #[derive(Component)]
 pub struct FullscreenTransition {
     pub since: Duration,
+    pub entering: bool,
 }
 
 /// The longest a [`FullscreenTransition`] lasts, should the window never go

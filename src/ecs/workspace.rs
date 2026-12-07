@@ -1,3 +1,4 @@
+use crate::ecs::Bounds;
 use bevy::app::{App, Plugin, PostUpdate, PreUpdate, Update};
 use bevy::ecs::change_detection::{DetectChanges as _, DetectChangesMut, Ref};
 use bevy::ecs::component::Component;
@@ -296,6 +297,7 @@ fn fullscreen_window_in_strip(
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 #[instrument(level = Level::DEBUG, skip_all, fields(trigger))]
 fn workspace_change_handler(
     mut messages: MessageReader<Event>,
@@ -308,6 +310,7 @@ fn workspace_change_handler(
     )>,
     active_display: Single<(&Display, Entity), With<ActiveDisplayMarker>>,
     window_manager: Res<WindowManager>,
+    sizes: Query<&Bounds>,
     mut fullscreen_order: Local<u64>,
     mut commands: Commands,
 ) {
@@ -365,6 +368,7 @@ fn workspace_change_handler(
             workspace_id: old_strip.id(),
             index: original_index,
             order: *fullscreen_order,
+            size: sizes.get(fullscreen_window).ok().map(|Bounds(size)| *size),
         };
         *fullscreen_order += 1;
         old_strip.remove(fullscreen_window);
@@ -553,6 +557,7 @@ fn is_batch_workspace_move(
 fn workspace_destroyed_handler(
     mut messages: MessageReader<Event>,
     mut workspaces: Populated<(&mut LayoutStrip, Entity, Option<&NativeFullscreenMarker>)>,
+    mut sizes: Query<&mut Bounds, Without<LayoutStrip>>,
     mut focus_history: ResMut<FocusHistory>,
     mut commands: Commands,
 ) {
@@ -577,6 +582,7 @@ fn workspace_destroyed_handler(
                 layout_strip,
                 workspace_id,
                 index,
+                size,
                 ..
             },
         )) = fullscreen
@@ -596,6 +602,13 @@ fn workspace_destroyed_handler(
             );
             if let Some(mut strip) = strip {
                 strip.insert_at(index, window);
+                // Back at the size it had in the strip, not wherever the
+                // app's animation out of fullscreen has got to.
+                if let Some(size) = size
+                    && let Ok(mut bounds) = sizes.get_mut(window)
+                {
+                    bounds.0 = size;
+                }
                 commands.reshuffle_around(window);
             }
         }

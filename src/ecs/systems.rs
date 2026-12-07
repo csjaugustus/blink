@@ -1068,32 +1068,60 @@ pub(crate) fn window_moved_update_frame(
     }
 }
 
-/// Ends each [`FullscreenTransition`] once its window is in its fullscreen
-/// strip, or once it has gone on too long, and has the window's frame read
-/// as it now is: what happened meanwhile was the app's animation.
+/// Windows on their way into or out of fullscreen, with their frame in blink
+/// and whether blink is still moving or resizing them.
+type SwitchingWindows<'w, 's> = Populated<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Window,
+        &'static FullscreenTransition,
+        &'static Position,
+        &'static Bounds,
+        Has<RepositionMarker>,
+        Has<ResizeMarker>,
+    ),
+>;
+
+/// Ends each [`FullscreenTransition`] once its window has arrived, or once
+/// it has gone on too long. Going in, the window's frame is read as it now
+/// is. Coming out, the window is back in its strip at its old size; once
+/// blink has finished moving it there, it is put there once more, in case
+/// the app's animation ended elsewhere.
 pub(super) fn end_fullscreen_transitions(
-    switching: Populated<(Entity, &Window, &FullscreenTransition)>,
+    mut switching: SwitchingWindows,
     strips: Query<&LayoutStrip, With<NativeFullscreenMarker>>,
     time: Res<Time>,
     mut messages: MessageWriter<Event>,
     mut commands: Commands,
 ) {
-    for (entity, window, transition) in &switching {
-        let landed = strips.iter().any(|strip| strip.contains(entity));
+    for (entity, mut window, transition, position, bounds, moving, resizing) in &mut switching {
+        let in_fullscreen = strips.iter().any(|strip| strip.contains(entity));
+        let arrived =
+            transition.entering == in_fullscreen && (transition.entering || !(moving || resizing));
         let overdue =
             time.elapsed().saturating_sub(transition.since) > FULLSCREEN_TRANSITION_TIMEOUT;
-        if !landed && !overdue {
+        if !arrived && !overdue {
             continue;
         }
-        if overdue && !landed {
-            debug!("window {} did not reach a fullscreen Space", window.id());
+        if !arrived {
+            debug!(
+                "window {} did not finish its fullscreen switch",
+                window.id()
+            );
         }
         if let Ok(mut entity_commands) = commands.get_entity(entity) {
             entity_commands.try_remove::<FullscreenTransition>();
         }
-        let window_id = window.id();
-        messages.write(Event::WindowResized { window_id });
-        messages.write(Event::WindowMoved { window_id });
+        if transition.entering || !arrived {
+            let window_id = window.id();
+            messages.write(Event::WindowResized { window_id });
+            messages.write(Event::WindowMoved { window_id });
+        } else {
+            window.resize(bounds.0);
+            window.reposition(position.0);
+        }
     }
 }
 
