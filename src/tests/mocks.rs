@@ -705,6 +705,13 @@ impl MockState {
         mw.expect_element().return_const(None);
         mw.expect_raise_without_focus().return_const(());
 
+        // Fullscreen only flips the flag: the Space change that follows in the
+        // real thing is left to the test.
+        let s_full_screen = self.clone();
+        mw.expect_set_full_screen().returning(move |full_screen| {
+            s_full_screen.update_window(id, |window| window.is_full_screen = full_screen);
+        });
+
         // Minimizing reports back the way macOS does.
         let s_minimize = self.clone();
         mw.expect_minimize()

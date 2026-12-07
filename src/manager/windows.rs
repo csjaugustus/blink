@@ -316,6 +316,8 @@ pub trait WindowApi: Send + Sync {
     fn is_alive(&self) -> bool;
     fn is_minimized(&self) -> bool;
     fn is_full_screen(&self) -> bool;
+    /// Asks the app to take the window into or out of native fullscreen.
+    fn set_full_screen(&self, full_screen: bool);
     fn reposition(&mut self, origin: Origin);
     fn resize(&mut self, size: Size);
     fn update_frame(&mut self) -> Result<IRect>;
@@ -962,6 +964,25 @@ impl WindowApi for WindowOS {
         let element_ref = self.ax_element.as_ptr();
         let action = CFString::from_static_str(kAXRaiseAction);
         unsafe { AXUIElementPerformAction(element_ref, &action) };
+    }
+
+    fn set_full_screen(&self, full_screen: bool) {
+        let value = unsafe {
+            if full_screen {
+                kCFBooleanTrue
+            } else {
+                kCFBooleanFalse
+            }
+        };
+        if let Some(value) = value {
+            unsafe {
+                AXUIElementSetAttributeValue(
+                    self.ax_element.as_ptr(),
+                    CFString::from_static_str("AXFullScreen").as_ref(),
+                    value,
+                )
+            };
+        }
     }
 
     fn minimize(&self) {

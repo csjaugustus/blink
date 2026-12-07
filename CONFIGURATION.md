@@ -384,6 +384,7 @@ https://github.com/karinushka/paneru/blob/3790b01f8d65df5d9000142db7cf25f9270dcc
 | `window_taller` | Grow a stacked window by `window_height_step`. No-op outside a stack. |
 | `window_shorter` | Shrink a stacked window by `window_height_step`. No-op outside a stack. |
 | `window_fullwidth` | Toggle full-width mode. |
+| `window_fullscreen` | Take the focused window into macOS native fullscreen, or out of it, as its green button does. In fullscreen it gets a Space of its own past the right end of its strip: move right from the last column to reach it. Windows without a fullscreen button are left alone. |
 | `window_manage` | Toggle between tiled and floating state. |
 | `window_stack` | Stack the current window into the column on the left. |
 | `window_unstack` | Pull a window out of a stack into its own column. |

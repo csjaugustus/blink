@@ -154,6 +154,7 @@ pub fn register_commands(app: &mut bevy::app::App) {
         (
             copy_window_rule,
             toggle_tabbed_display_handler,
+            toggle_fullscreen_handler,
             pin_window,
             minimize_floats_under_strip.before(command_move_focus),
         )
@@ -2163,6 +2164,29 @@ pub fn toggle_tabbed_display_handler(
                 1.0,
             );
         }
+    }
+}
+
+/// Takes the focused window into native fullscreen, or out of it. macOS then
+/// moves it to a Space of its own or back, which `workspace_change_handler`
+/// and `workspace_destroyed_handler` follow as for the green button.
+#[instrument(level = Level::DEBUG, skip_all)]
+pub fn toggle_fullscreen_handler(mut messages: MessageReader<Event>, windows: Windows) {
+    if filter_window_operations(&mut messages, |op| {
+        matches!(op, Operation::ToggleFullscreen)
+    })
+    .next()
+    .is_none()
+    {
+        return;
+    }
+    let Some((window, _)) = windows.focused() else {
+        return;
+    };
+    match window.fullscreenable() {
+        Ok(true) => window.set_full_screen(!window.is_full_screen()),
+        Ok(false) => debug!("window {} can not go fullscreen", window.id()),
+        Err(err) => tracing::warn!("fullscreen toggle on {}: {err}", window.id()),
     }
 }
 

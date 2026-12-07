@@ -194,6 +194,52 @@ fn fullscreen_windows_are_walked_in_the_order_they_went_fullscreen() {
         ]);
 }
 
+/// The fullscreen command takes the focused window into native fullscreen
+/// and, pressed again, out of it; a window without a fullscreen button is
+/// left alone.
+#[test]
+fn fullscreen_command_toggles_the_focused_window() {
+    fn full_screen(state: &MockState, id: WinID) -> bool {
+        state.create_window(id).is_full_screen()
+    }
+    let toggle = || Event::Command {
+        command: Command::Window(Operation::ToggleFullscreen),
+    };
+
+    TestHarness::new()
+        .with_windows(2)
+        .on_iteration(0, |_world, state| {
+            assert!(!full_screen(&state, 1));
+            state.focus_window(1);
+        })
+        .on_iteration(1, |world, _state| assert_focused!(world, 1))
+        .on_iteration(2, |_world, state| {
+            assert!(full_screen(&state, 1), "into fullscreen");
+            assert!(!full_screen(&state, 0), "only the focused window");
+        })
+        .on_iteration(3, |_world, state| {
+            assert!(!full_screen(&state, 1), "and out again");
+            state.update_window(1, |window| window.fullscreenable = false);
+        })
+        .on_iteration(4, |_world, state| {
+            assert!(
+                !full_screen(&state, 1),
+                "no fullscreen button, no fullscreen"
+            );
+        })
+        .run(vec![
+            Event::Command {
+                command: Command::PrintState,
+            },
+            Event::Command {
+                command: Command::PrintState,
+            },
+            toggle(),
+            toggle(),
+            toggle(),
+        ]);
+}
+
 #[test]
 fn frontmost_floating_window_is_focused_after_setup() {
     let mut params = WindowParams::new(".*", None);

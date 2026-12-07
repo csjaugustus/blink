@@ -262,6 +262,10 @@ pub enum Operation {
     /// window visible at a time, sharing the full column). Cycle tabs with
     /// the existing `Focus` North/South directions.
     ToggleTabbedDisplay,
+    /// Takes the focused window into or out of macOS native fullscreen, as
+    /// its green button does. In fullscreen it gets a Space of its own, past
+    /// the right end of its strip.
+    ToggleFullscreen,
     /// Resizes and repositions the focused window to fit within the visible viewport
     /// (including edge padding).
     Snap,

@@ -112,6 +112,7 @@ fn parse_operation(argv: &[&str]) -> Result<Operation> {
         "stack" => Operation::Stack(true),
         "unstack" => Operation::Stack(false),
         "tabbeddisplay" => Operation::ToggleTabbedDisplay,
+        "fullscreen" => Operation::ToggleFullscreen,
         // `window_pin_left`.
         "pin" => match argument()? {
             "left" => Operation::Pin,
@@ -238,6 +239,7 @@ impl Operation {
             Operation::Stack(false) => owned(&["unstack"]),
             Operation::Pin => owned(&["pin", "left"]),
             Operation::ToggleTabbedDisplay => owned(&["tabbeddisplay"]),
+            Operation::ToggleFullscreen => owned(&["fullscreen"]),
             Operation::Snap => owned(&["snap"]),
             Operation::Virtual(direction) => vec!["virtual".to_string(), direction.token()],
             Operation::VirtualOccupied(direction) => {
@@ -308,6 +310,7 @@ mod tests {
             Operation::Stack(false),
             Operation::Pin,
             Operation::ToggleTabbedDisplay,
+            Operation::ToggleFullscreen,
             Operation::Snap,
             Operation::Virtual(Direction::First),
             Operation::FocusOrVirtual(Direction::North),

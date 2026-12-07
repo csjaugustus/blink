@@ -99,6 +99,8 @@ window_swap_last = "ctrl + alt + cmd + shift - rightarrow"
 window_center = "ctrl + alt - c"
 window_resize = "ctrl + alt - r"
 window_fullwidth = "ctrl + alt - f"
+# Native macOS fullscreen for the focused window, or back out of it.
+window_fullscreen = "cmd + shift - f"
 # Step the height of a stacked window by 10% (window_height_step).
 window_taller = "ctrl + alt + shift - equal"
 window_shorter = "ctrl + alt + shift - minus"
