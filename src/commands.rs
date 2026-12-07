@@ -2171,7 +2171,12 @@ pub fn toggle_tabbed_display_handler(
 /// moves it to a Space of its own or back, which `workspace_change_handler`
 /// and `workspace_destroyed_handler` follow as for the green button.
 #[instrument(level = Level::DEBUG, skip_all)]
-pub fn toggle_fullscreen_handler(mut messages: MessageReader<Event>, windows: Windows) {
+pub fn toggle_fullscreen_handler(
+    mut messages: MessageReader<Event>,
+    windows: Windows,
+    time: Res<bevy::time::Time>,
+    mut commands: Commands,
+) {
     if filter_window_operations(&mut messages, |op| {
         matches!(op, Operation::ToggleFullscreen)
     })
@@ -2180,11 +2185,19 @@ pub fn toggle_fullscreen_handler(mut messages: MessageReader<Event>, windows: Wi
     {
         return;
     }
-    let Some((window, _)) = windows.focused() else {
+    let Some((window, entity)) = windows.focused() else {
         return;
     };
     match window.fullscreenable() {
-        Ok(true) => window.set_full_screen(!window.is_full_screen()),
+        Ok(true) => {
+            let entering = !window.is_full_screen();
+            if entering && let Ok(mut entity_commands) = commands.get_entity(entity) {
+                entity_commands.try_insert(crate::ecs::FullscreenTransition {
+                    since: time.elapsed(),
+                });
+            }
+            window.set_full_screen(entering);
+        }
         Ok(false) => debug!("window {} can not go fullscreen", window.id()),
         Err(err) => tracing::warn!("fullscreen toggle on {}: {err}", window.id()),
     }

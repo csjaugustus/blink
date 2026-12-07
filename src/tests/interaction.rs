@@ -240,6 +240,84 @@ fn fullscreen_command_toggles_the_focused_window() {
         ]);
 }
 
+/// An app that animates its own way into fullscreen, as IINA does, resizes
+/// and moves its window on the strip's Space first. blink leaves that alone,
+/// rather than taking it for a hand at the window's edge and shoving the
+/// strip about, and takes the window's frame once it is on its fullscreen
+/// Space.
+#[test]
+fn fullscreen_command_lets_the_app_animate() {
+    const FULLSCREEN_SPACE: WorkspaceId = TEST_WORKSPACE_ID + 100;
+
+    fn frame_of(world: &mut World, id: WinID) -> (IVec2, IVec2, bool) {
+        let mut query = world.query::<(
+            &Window,
+            &crate::ecs::Position,
+            &crate::ecs::Bounds,
+            Has<crate::ecs::FullscreenTransition>,
+        )>();
+        query
+            .iter(world)
+            .find(|(window, ..)| window.id() == id)
+            .map(|(_, position, bounds, switching)| (position.0, bounds.0, switching))
+            .expect("the window")
+    }
+    let screen = IRect::new(0, 0, TEST_DISPLAY_WIDTH, TEST_DISPLAY_HEIGHT);
+    let animate = move |state: &MockState| {
+        state.update_window(1, |window| window.frame = screen);
+    };
+
+    let before = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (saved, checked) = (before.clone(), before.clone());
+    TestHarness::new()
+        .with_windows(2)
+        .on_iteration(0, |_world, state| state.focus_window(1))
+        .on_iteration(1, move |world, _state| {
+            assert_focused!(world, 1);
+            *saved.lock().unwrap() = Some((frame_of(world, 0), frame_of(world, 1)));
+        })
+        // The command sent, the app grows its window across the screen.
+        .on_iteration(2, move |_world, state| animate(&state))
+        .on_iteration(4, move |world, state| {
+            let (left, focused) = checked.lock().unwrap().expect("frames before");
+            assert_eq!(frame_of(world, 0), left, "the strip is left where it was");
+            let (position, size, switching) = frame_of(world, 1);
+            assert_eq!((position, size), (focused.0, focused.1));
+            assert!(switching, "still on its way");
+            assert!(
+                world
+                    .query::<&crate::ecs::autofill::WidthIntent>()
+                    .iter(world)
+                    .all(|intent| !matches!(intent, crate::ecs::autofill::WidthIntent::Manual)),
+                "not taken for a width set by hand"
+            );
+            state.update_window(1, |window| window.workspace_id = FULLSCREEN_SPACE);
+            state.activate_workspace(TEST_DISPLAY_ID, FULLSCREEN_SPACE, true);
+        })
+        .on_iteration(6, move |world, _state| {
+            let (_, size, switching) = frame_of(world, 1);
+            assert!(!switching, "done once on its fullscreen Space");
+            assert_eq!(size.x, screen.width(), "and its frame read then");
+        })
+        .run(vec![
+            Event::Command {
+                command: Command::PrintState,
+            },
+            Event::Command {
+                command: Command::PrintState,
+            },
+            Event::Command {
+                command: Command::Window(Operation::ToggleFullscreen),
+            },
+            Event::WindowResized { window_id: 1 },
+            Event::WindowMoved { window_id: 1 },
+            Event::SpaceChanged,
+            Event::Command {
+                command: Command::PrintState,
+            },
+        ]);
+}
+
 #[test]
 fn frontmost_floating_window_is_focused_after_setup() {
     let mut params = WindowParams::new(".*", None);

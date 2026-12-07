@@ -272,6 +272,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
             systems::add_launched_process.run_if(on_timer(APP_OBSERVABILITY_CHECK_FREQ)),
             systems::add_launched_application.run_if(on_timer(APP_OBSERVABILITY_CHECK_FREQ)),
             systems::recheck_after_wake.run_if(on_message::<Event>),
+            systems::end_fullscreen_transitions,
             (
                 systems::add_existing_process,
                 systems::add_existing_application,
@@ -558,6 +559,21 @@ pub struct NativeFullscreenMarker {
     pub index: usize,
     pub order: u64,
 }
+
+/// On a window blink is taking into native fullscreen, from `since` (elapsed
+/// time). Until it lands on its fullscreen Space, its moves and resizes are
+/// the app animating there, not a hand at its edges: following them shoved
+/// the strip about and fought the animation (IINA animates its own). Ends,
+/// taking the window's frame as it then is, once the window is in its
+/// fullscreen strip or after [`FULLSCREEN_TRANSITION_TIMEOUT`].
+#[derive(Component)]
+pub struct FullscreenTransition {
+    pub since: Duration,
+}
+
+/// The longest a [`FullscreenTransition`] lasts, should the window never go
+/// fullscreen after all.
+pub const FULLSCREEN_TRANSITION_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Component)]
 pub struct FullWidthMarker {

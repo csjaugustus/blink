@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 use tracing::{Level, debug, error, info, instrument, trace, warn};
 
 use super::{
-    APP_WINDOWS_TIMEOUT, ActiveDisplayMarker, BProcess, ExistingMarker, FreshMarker,
+    APP_WINDOWS_TIMEOUT, ActiveDisplayMarker, BProcess, ExistingMarker,
+    FULLSCREEN_TRANSITION_TIMEOUT, FreshMarker, FullscreenTransition, NativeFullscreenMarker,
     PROCESS_READY_TIMEOUT, Rechecking, RepositionMarker, ResizeMarker, RetryFrontSwitch,
     SpawnWindowTrigger, Timeout, VerifyWindowPosition,
 };
@@ -92,6 +93,7 @@ type MovableWindows<'w, 's> = Query<
         &'static Bounds,
         Option<&'static Unmanaged>,
         Has<RepositionMarker>,
+        Has<FullscreenTransition>,
     ),
     Without<LayoutStrip>,
 >;
@@ -109,6 +111,7 @@ type ResizableWindows<'w, 's> = Query<
         &'static mut Bounds,
         Option<&'static Unmanaged>,
         Has<ResizeMarker>,
+        Has<FullscreenTransition>,
     ),
     Without<LayoutStrip>,
 >;
@@ -947,12 +950,17 @@ pub(super) fn window_resized_update_frame(
             continue;
         };
 
-        let Some((mut window, entity, position, mut bounds, unmanaged, resizing)) = windows
-            .iter_mut()
-            .find(|window| window.0.id() == *window_id)
+        let Some((mut window, entity, position, mut bounds, unmanaged, resizing, switching)) =
+            windows
+                .iter_mut()
+                .find(|window| window.0.id() == *window_id)
         else {
             continue;
         };
+        // The app animating into fullscreen: see `FullscreenTransition`.
+        if switching {
+            continue;
+        }
         if matches!(unmanaged, Some(Unmanaged::Minimized | Unmanaged::Hidden)) {
             continue;
         }
@@ -1012,7 +1020,7 @@ pub(super) fn window_resized_update_frame(
         let diff = old_frame.min.y - new_frame.min.y;
         if diff.abs() > 0
             && let Some(above_entity) = strip.above(entity)
-            && let Ok((_, _, _, mut above_bounds, _, _)) = windows.get_mut(above_entity)
+            && let Ok((_, _, _, mut above_bounds, ..)) = windows.get_mut(above_entity)
             && above_bounds.0.y - diff > 200
         {
             above_bounds.0.y -= diff;
@@ -1030,12 +1038,16 @@ pub(crate) fn window_moved_update_frame(
             continue;
         };
 
-        let Some((mut window, mut position, bounds, unmanaged, repositioning)) = windows
+        let Some((mut window, mut position, bounds, unmanaged, repositioning, switching)) = windows
             .iter_mut()
             .find(|window| window.0.id() == *window_id)
         else {
             continue;
         };
+        // The app animating into fullscreen: see `FullscreenTransition`.
+        if switching {
+            continue;
+        }
         if matches!(unmanaged, Some(Unmanaged::Minimized | Unmanaged::Hidden)) {
             continue;
         }
@@ -1053,6 +1065,35 @@ pub(crate) fn window_moved_update_frame(
         if old_frame.min != new_frame.min {
             position.0 = new_frame.min;
         }
+    }
+}
+
+/// Ends each [`FullscreenTransition`] once its window is in its fullscreen
+/// strip, or once it has gone on too long, and has the window's frame read
+/// as it now is: what happened meanwhile was the app's animation.
+pub(super) fn end_fullscreen_transitions(
+    switching: Populated<(Entity, &Window, &FullscreenTransition)>,
+    strips: Query<&LayoutStrip, With<NativeFullscreenMarker>>,
+    time: Res<Time>,
+    mut messages: MessageWriter<Event>,
+    mut commands: Commands,
+) {
+    for (entity, window, transition) in &switching {
+        let landed = strips.iter().any(|strip| strip.contains(entity));
+        let overdue =
+            time.elapsed().saturating_sub(transition.since) > FULLSCREEN_TRANSITION_TIMEOUT;
+        if !landed && !overdue {
+            continue;
+        }
+        if overdue && !landed {
+            debug!("window {} did not reach a fullscreen Space", window.id());
+        }
+        if let Ok(mut entity_commands) = commands.get_entity(entity) {
+            entity_commands.try_remove::<FullscreenTransition>();
+        }
+        let window_id = window.id();
+        messages.write(Event::WindowResized { window_id });
+        messages.write(Event::WindowMoved { window_id });
     }
 }
 
